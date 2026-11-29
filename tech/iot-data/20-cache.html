@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>缓存设计：这条链上 Redis 到底怎么用 - IoT 高并发实时数据链路</title>
+  <meta name="description" string="true">12 个键族、三级读、三种写策略与三条不变量——把「缓存」这件事从概念落到具体的键结构和数字上。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>缓存设计——这条链上 Redis 到底怎么用</h1>
+    <div class="post-meta">IoT 高并发实时数据链路 · 第 20 篇</div>
+
+    <div class="takeaway">
+      <p>"加个 Redis 挡一挡"是一句话，真做起来是一堆具体决定：<strong>键怎么拼、装 Hash 还是 String、什么时候删、什么时候写穿、TTL 给多少</strong>。这一篇不聊概念，直接把生产里的键结构和数字摊开。</p>
+      <p>而最容易错的一步不在技术，在分类：<strong>有些东西叫缓存，其实不能当缓存用</strong>——丢了就真的没了。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先数一数：我们到底放了多少东西进 Redis</h2>
+
+    <p>这条链路上的 Redis 不是"一个缓存"，而是<strong>十来族键</strong>，分属三种完全不同的角色。先看全景，后面再逐个说结构：</p>
+
+    <table>
+      <thead>
+        <tr><th>键</th><th>结构</th><th>里面装什么</th><th>角色</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>pt:table:&lt;系统&gt;:&lt;采集设备&gt;</code></td><td>Hash</td><td>域＝原厂点号，值＝平台属性 id</td><td>元数据投影</td></tr>
+        <tr><td><code>pt:dev</code></td><td>Hash</td><td>域＝采集设备 id，值＝平台设备 id</td><td>元数据投影</td></tr>
+        <tr><td><code>model:dev:&lt;id&gt;</code></td><td>String</td><td>设备实体（JSON）</td><td>元数据投影</td></tr>
+        <tr><td><code>model:dev:&lt;id&gt;:props</code></td><td>Hash</td><td>域＝属性 id，值＝属性定义</td><td>元数据投影</td></tr>
+        <tr><td><code>alarm:rule:dev:&lt;id&gt;</code></td><td>Hash</td><td>域＝属性 id，值＝该点的规则集</td><td>元数据投影</td></tr>
+        <tr><td><code>alarm:rule:stale:dev</code></td><td>Hash</td><td>域＝设备 id，值＝配了失联规则的点</td><td>元数据投影</td></tr>
+        <tr><td><code>model:RT:&lt;deviceId&gt;</code></td><td>Hash</td><td>域＝属性 id，值＝当前值 + 时间戳</td><td><strong>Store，不是缓存</strong></td></tr>
+        <tr><td><code>alarm:shield:&lt;设备&gt;:&lt;属性&gt;:&lt;域&gt;</code></td><td>String</td><td>屏蔽标记</td><td>业务态</td></tr>
+        <tr><td><code>scope:user:&lt;id&gt;</code></td><td>String</td><td>该用户能看到哪些场站/设备</td><td>业务态</td></tr>
+        <tr><td><code>notify:*</code></td><td>多种</td><td>去重、限流桶、重试到期表、聚合窗口、升级状态</td><td>业务态</td></tr>
+      </tbody>
+    </table>
+
+    <p>三类角色的区别，比键名重要得多：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>元数据投影</th><th>业务态</th><th>Store</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>权威在哪</strong></td><td>关系库；Redis 是它的投影</td><td>就在 Redis，或由业务动作直接产生</td><td><strong>只有 Redis 这一份</strong></td></tr>
+        <tr><td><strong>丢了会怎样</strong></td><td>回源重建，只是慢</td><td>业务状态丢失（如"已承诺升级"）</td><td><strong>数据就是没了</strong></td></tr>
+        <tr><td><strong>有没有 TTL</strong></td><td>有（30 分钟 + 抖动）</td><td>各有各的 TTL</td><td><strong>没有，且禁止淘汰</strong></td></tr>
+        <tr><td><strong>参不参与失效广播</strong></td><td>参与</td><td>不参与</td><td>不参与</td></tr>
+      </tbody>
+    </table>
+
+    <blockquote>
+      把 Store 当缓存用，会静默丢数据；把缓存当 Store 用，会白花钱。<br>
+      判别只有一把尺：<b>丢了之后，能不能从权威库里立刻拿回来</b>。
+    </blockquote>
+
+    <p>实时值这一族还带来一个连带约束：线上的 Redis 必须配<strong>禁止淘汰</strong>。因为一旦内存吃紧、它按 LRU 删掉一批键，删掉的可能是缓存（无所谓），也可能是实时值（数据没了）——而这两种键在同一实例里，淘汰策略没法区分。</p>
+
+    <h2>二、为什么必须有缓存：两笔账</h2>
+
+    <h3>第一笔：点表查询</h3>
+
+    <p>接入层每收到一条报文，要把里面一百多个原厂点号翻译成平台属性。如果每次都去查共享的 Redis 会怎样？</p>
+
+    <p>算一下：峰值每秒约 170 万个点，每个点一次查表，就是<strong>每秒 85 万到 170 万次查询</strong>。而单实例 Redis 的简单命令处理能力大约在<strong>每秒十万到二十万</strong>这个量级。</p>
+
+    <p>差一个数量级。要接住，就得把这个键拆成十几个分片；而一旦拆了分片，<strong>同一条报文里的一百多个点会散落在不同分片上</strong>——原来一次往返能取完的东西，变成几次跨分片往返，而这条链路的收包是单线程的，等于把线程钉在等网络上。</p>
+
+    <p>所以结论很直白：<strong>本地缓存不是"优化"，而是这一层能不能存在的前提</strong>。它把 99% 以上的查询留在进程内，只让不到 1% 落到 Redis。</p>
+
+    <h3>第二笔：那些"查不到"的查询</h3>
+
+    <p>第二笔账更隐蔽。判断一个点有没有配规则——<strong>绝大多数点是没有的</strong>。如果每次都去问一次"有没有"，170 万点 × 每 10 秒一轮，就是每秒十几万次注定返回空的查询，它会直接成为全仓 Redis 命令量的第一名。</p>
+
+    <p>解法不是"少查"，而是把"<strong>权威明确说没有</strong>"这个结论也短期记住——也就是负缓存。这是第三类缓存，专门治"查不到但一直查"。</p>
+
+    <h2>三、三级：每一级放什么</h2>
+
+    <figure>
+      <svg viewBox="0 0 980 400" role="img" aria-label="三级缓存的层次与 Store 的位置">
+        <defs>
+          <marker id="a20" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <!-- 进程层 -->
+        <rect x="30" y="40" width="180" height="72" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="120" y="66" text-anchor="middle" font-size="13" fill="#2c3e50">接入前置</text>
+        <text x="120" y="86" text-anchor="middle" font-size="10" fill="#667eea">L1：Caffeine</text>
+        <text x="120" y="102" text-anchor="middle" font-size="10" fill="#7f8c8d">点表 · 设备映射</text>
+
+        <rect x="230" y="40" width="180" height="72" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="320" y="66" text-anchor="middle" font-size="13" fill="#2c3e50">实时 / 历史消费</text>
+        <text x="320" y="86" text-anchor="middle" font-size="10" fill="#667eea">L1：Caffeine</text>
+        <text x="320" y="102" text-anchor="middle" font-size="10" fill="#7f8c8d">设备实体 · 属性整表</text>
+
+        <rect x="430" y="40" width="180" height="72" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="520" y="66" text-anchor="middle" font-size="13" fill="#2c3e50">告警判定</text>
+        <text x="520" y="86" text-anchor="middle" font-size="10" fill="#667eea">L1：本地表 + 快照</text>
+        <text x="520" y="102" text-anchor="middle" font-size="10" fill="#7f8c8d">规则 · 判活索引</text>
+
+        <!-- Store 区 -->
+        <rect x="650" y="40" width="300" height="72" rx="8" fill="#fdf5f5" stroke="#d98b8b" stroke-dasharray="4 3"/>
+        <text x="800" y="64" text-anchor="middle" font-size="13" fill="#2c3e50">不走三级的东西</text>
+        <text x="800" y="84" text-anchor="middle" font-size="10" fill="#b06a6a">实时值 Store（无 TTL · 禁淘汰）</text>
+        <text x="800" y="100" text-anchor="middle" font-size="10" fill="#b06a6a">屏蔽 · 权限投影 · 通知链状态</text>
+
+        <!-- L2 -->
+        <rect x="140" y="170" width="380" height="66" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="330" y="196" text-anchor="middle" font-size="13" fill="#2c3e50">Redis（L2）：权威库的只读投影</text>
+        <text x="330" y="216" text-anchor="middle" font-size="10" fill="#3f9a63">30 分钟 TTL + 抖动 · 命中即止</text>
+
+        <!-- L3 -->
+        <rect x="140" y="300" width="380" height="62" rx="8" fill="#fafbfc" stroke="#9aa4b2"/>
+        <text x="330" y="325" text-anchor="middle" font-size="13" fill="#2c3e50">关系库（L3 回源）</text>
+        <text x="330" y="345" text-anchor="middle" font-size="10" fill="#8c8c8c">同步调用 · 必经熔断与限速闸门</text>
+
+        <path d="M120,112 L120,150 L300,150 L300,166" stroke="#9aa4b2" stroke-width="1.5" fill="none" marker-end="url(#a20)"/>
+        <path d="M420,112 L420,150 L360,150 L360,166" stroke="#9aa4b2" stroke-width="1.5" fill="none" marker-end="url(#a20)"/>
+        <path d="M520,112 L520,160 L400,160 L400,166" stroke="#9aa4b2" stroke-width="1.5" fill="none" marker-end="url(#a20)"/>
+        <text x="330" y="144" text-anchor="middle" font-size="10" fill="#8c8c8c">L1 未命中 → 读 L2</text>
+
+        <path d="M330,236 L330,296" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a20)"/>
+        <text x="342" y="270" font-size="10" fill="#8c8c8c">L2 未命中 → 回源</text>
+
+        <path d="M800,112 L800,203 L524,203" stroke="#3f9a63" stroke-width="1.5" stroke-dasharray="4 3" fill="none" marker-end="url(#a20)"/>
+        <text x="700" y="196" text-anchor="middle" font-size="10" fill="#3f9a63">写路径：投影 / afterCommit 后失效</text>
+
+        <text x="30" y="386" font-size="11" fill="#8c8c8c">越靠上越贵、越快、越私；越靠下越便宜、越慢、越权威。</text>
+      </svg>
+      <figcaption>三级缓存与「不走三级」的那几族：越靠上越贵越快，越靠下越权威</figcaption>
+    </figure>
+
+    <p><strong>L1 在进程内</strong>，用本地缓存实现：条目级 TTL、负缓存、以及"同一键的并发未命中只回源一次"的合并。它的定位是<strong>加速器，不是权威</strong>——只读、只接受失效通知、<strong>从不主动写</strong>。</p>
+
+    <p><strong>L2 是 Redis</strong>，是权威库的只读投影，跨进程共享。它存在的意义不是"比 L1 快"（它更慢），而是<strong>让 N 个进程不必各回源一次</strong>。</p>
+
+    <p><strong>L3 是回源</strong>，同步调用权威服务。它有一个容易被忽略的前提：调用点通常在<strong>不该久等的线程上</strong>——收包回调线程、消息消费线程。所以 L3 一律经过一道<strong>熔断 + 限速</strong>的闸门：上游挂了或突发未命中时，闸门把"等一个不会来的答复"换成"本次按取不到处理并计数"。</p>
+
+    <blockquote>
+      L1 的价值不在于它快，而在于<b>它让 L2 不必承受那个量级</b>。
+    </blockquote>
+
+    <h2>四、L2 的键怎么设计</h2>
+
+    <p>这一节是全篇最"生产"的部分：同一个信息，键结构选错，性能差一个数量级。</p>
+
+    <h3>整表还是逐点：Hash 的域</h3>
+
+    <p>属性定义、规则、点表映射，全都做成了<strong>一个设备一个 Hash</strong>，域是属性 id 或原厂点号。</p>
+
+    <p>为什么不是"一个点一个 key"？因为读端手里天然有设备 id：判定的输入是"这台设备的这一批点"，一次 <code>HGETALL</code> 就能把这个设备的所有规则取回来；如果按点建键，同一次判定要做上百次 <code>HGET</code>，往返次数直接放大一百倍。</p>
+
+    <p>反过来，也不是"整张表一个 key"。早期确实这么干过——一个系统一张大表，真仓里那个键到了 <strong>80MB</strong>：一次读取要搬 80MB、序列化 80MB，还把 Redis 的单线程卡住。所以粒度落在<strong>设备</strong>这一层：足够小可以整取，足够大可以摊开。</p>
+
+    <h3>键里放什么：采集设备 id 还是平台设备 id</h3>
+
+    <p>点表的键是 <code>pt:table:&lt;系统&gt;:&lt;采集设备 id&gt;</code>——注意是<strong>采集设备</strong>，不是平台设备。</p>
+
+    <p>因为翻译发生在接入层，而报文里带的只有采集设备 id；如果键按平台设备组织，接入层就得先做一次"设备解析"才能查表——这是把两步并成一步的反面：<strong>多了整整一跳</strong>。</p>
+
+    <p>代价是两套 id 需要一张映射表（<code>pt:dev</code>，域是采集设备 id、值是平台设备 id）。这张映射不是"热点缓存"，而是<strong>把同一份权威数据换一种组织方式</strong>——这类副产品在缓存体系里很常见，也常常被误当成"另一个缓存"。</p>
+
+    <h3>一个必须加的标记：完整性</h3>
+
+    <p>点表是按页重建的：先清旧键，再逐设备写入。那么在重建途中，读端看到的那张表可能是<strong>半张</strong>。</p>
+
+    <p>半张表的后果比"读不到"严重得多——读端会把"表里没有"理解成"这个点没有映射"，于是<strong>把本来正常的点当成未登记丢掉，而且不会再去问回源</strong>。一张半成品被缓存住一个 TTL，就是分钟级的静默丢点。</p>
+
+    <p>解法是给每张表配一个<strong>完成标记</strong>：重建结尾写入，读取时先确认标记在，才相信这张表；标记不在就走回源。一个几字节的标记，挡掉的是"缓存住了错误结论"这一类问题。</p>
+
+    <h2>五、三条不变量</h2>
+
+    <p>上面这些细节背后，其实只有三条规矩。它们是这套缓存能不能被信任的分界线：</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>不变量</th><th>违反之后的后果（都是静默的）</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>I1</strong></td>
+          <td><strong>L2 里的"表"要么不存在，要么完整</strong></td>
+          <td>读端把"半张表"当成"其余都不存在" → 接入层丢弃、判定漏判，而且回源也救不了（那次回源是成功的）</td>
+        </tr>
+        <tr>
+          <td><strong>I2</strong></td>
+          <td><strong>回源失败 ≠ 不存在</strong></td>
+          <td>一次上游抖动被记成"这批数据不存在" → 在负缓存窗口内整批取不到</td>
+        </tr>
+        <tr>
+          <td><strong>I3</strong></td>
+          <td><strong>L1 只读、只失效、不写</strong></td>
+          <td>读端各自"算一份"派生数据 → 一份事实两处存，之后一定会分叉</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第二条值得展开：读一个键其实有<strong>三种结果</strong>，而不是两种——取到了、权威明确说没有、<strong>没答上来</strong>（异常、超时、熔断、限速、坏数据）。只有第二种可以进负缓存；第三种必须当成"我不知道"，保住已经拿到的部分，并按各层的语义降级。</p>
+
+    <p>把这两者混为一谈，是这套体系里最容易犯、也最难查的错：它的表现是"某段时间这批设备的数据全没了"，而上游其实只是抖了一下。</p>
+
+    <h2>六、写侧：三种策略，别互抄</h2>
+
+    <p>缓存怎么更新，比怎么读更容易出事。我们用三种策略，各有各的理由：</p>
+
+    <table>
+      <thead>
+        <tr><th>策略</th><th>用在</th><th>为什么是它</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>删</strong>（cache-aside）</td>
+          <td>设备实体、属性整表</td>
+          <td>写缓存有竞态：两个写者交错就会<strong>永久留下旧值</strong>，此后再无事件纠正它。删是幂等的，代价只是一个空窗——而空窗会被"下一次读"填回去</td>
+        </tr>
+        <tr>
+          <td><strong>写穿</strong>（逐域 HSET / HDEL）</td>
+          <td>规则表</td>
+          <td>读端必须能分清"<strong>这个点没有规则</strong>"（域不存在）与"<strong>整张表不可用</strong>"（键消失）。若像属性那样"改一次删整表"，读端会把"表被删了"读成"这些点都没规则"——<strong>静默漏判</strong></td>
+        </tr>
+        <tr>
+          <td><strong>整族重建</strong>（覆盖写 + 事后删幽灵）</td>
+          <td>点表与设备映射</td>
+          <td>点表按采集设备分键、映射要整族一致，重建比增量维护可靠。关键是<strong>绝不允许"先清空再重灌"</strong>——空窗期内读端会把"清空中"读成"没有映射"</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>三条策略不能互换，原因不是风格，是<strong>读端的语义需求不同</strong>。同样是"元数据"，规则读端要的是"能分辨缺失"，属性读端要的是"整表一致"，点表读端要的是"整族重建不受增量影响"。</p>
+
+    <h3>所有失效都在事务提交之后</h3>
+
+    <p>写路径统一挂在"事务提交后"的回调上。理由很简单：<strong>读侧永远不该看到未提交的投影</strong>。如果在事务里就把缓存删了，而事务随后回滚，那缓存就会被一个不存在的变更冲掉——虽然下次读会回源补回，但那是一次无谓的回源风暴。</p>
+
+    <h3>触发点清单：漏一处就是静默错值</h3>
+
+    <p>这套机制最脆弱的地方，是"哪些写操作要触发失效"。它不是一个能靠推理得出的集合，而是一张必须逐条维护的清单。举两个最容易漏的：</p>
+
+    <ul>
+      <li><strong>属性改归属</strong>：把一个属性从 A 设备挪到 B 设备。看起来只是改一个字段，实际上点表映射是按设备组织的——不触发重投影，那条映射会<strong>一直指向旧设备</strong>；</li>
+      <li><strong>删采集点</strong>：链接表没有外键、不会级联，删完之后那些行成了孤儿。投影器只在"被触发重建"时才会剔除孤儿——不触发，就等于<strong>一个已删的点还在继续解析</strong>。</li>
+    </ul>
+
+    <p>这两条的共同点是：<strong>写操作本身看起来和缓存无关，但它改变了投影的输入</strong>。所以清单不能只按"改了哪张表"列，而要按"哪张表的变更会影响哪个投影"列。</p>
+
+    <h2>七、三种经典失效，与我们的防法</h2>
+
+    <p>下面三个名词经常被一起提，但它们其实是三件不同的事，触发原因和防法都不一样。</p>
+
+    <p><strong>缓存击穿</strong>：某一个<strong>热点键</strong>失效的瞬间，大量并发请求同时未命中，一起涌向回源。<br>
+    <strong>缓存雪崩</strong>：大量键在<strong>同一时刻</strong>集体失效，回源压力不是"一个点"而是"一整片"。<br>
+    <strong>缓存穿透</strong>：查询的键<strong>本来就不存在</strong>，所以永远不会被缓存住，每次都要回源。</p>
+
+    <p>我们的防法正好一一对应：</p>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>防法</th><th>具体到我们的参数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>击穿</strong></td>
+          <td>合并回源：同一个键的并发未命中，只放一个请求去打回源，其余等它的结果</td>
+          <td>实现在 L1 层；配合 L3 的熔断与限速，最坏情况也只是"这次取不到"</td>
+        </tr>
+        <tr>
+          <td><strong>雪崩</strong></td>
+          <td>TTL 加随机抖动，把到期时间摊开</td>
+          <td>基准 30 分钟、抖动比例 25% ⇒ 一万两千个键的到期被摊在 15 分钟里，不会集体到期</td>
+        </tr>
+        <tr>
+          <td><strong>穿透</strong></td>
+          <td>负缓存：把"权威明确说没有"这个结论短期记住</td>
+          <td>按族取值不同——见下一节的推导</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>八、TTL：把"永久陈旧"降成"有界陈旧"</h2>
+
+    <p>TTL 在这套体系里的定位，经常被误解成"省内存"。它真正的作用是<strong>兜底</strong>：万一某次失效没有传到某个进程，那个进程会在一段时间之后自己纠正。</p>
+
+    <p>换句话说，<strong>TTL 不是正确性手段，是把"错了之后永远错"降成"错一段时间"</strong>。所以它不能替代失效广播，只能垫在广播底下。</p>
+
+    <h3>哪些刻意不加 TTL</h3>
+
+    <table>
+      <thead>
+        <tr><th>键</th><th>为什么故意不过期</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>屏蔽标记</strong></td><td>"这条告警先别烦我"是一个<strong>承诺</strong>，不该静默过期。要解除得由人来做</td></tr>
+        <tr><td><strong>实时值</strong></td><td>它是 Store，不是缓存——没有"过一会自己回来"这回事</td></tr>
+        <tr><td><strong>判活索引</strong></td><td>它没有回源口。过期就意味着"取不到"，而取不到时必须<strong>沿用上一份</strong>而不是当成空——所以过期对它没有好处</td></tr>
+      </tbody>
+    </table>
+
+    <p>这三处正好对应第一节那张表的三类角色：Store 不加、业务态不加、没有回源的投影也不能随便加。<strong>"给所有键都配 TTL"是个看似稳妥、实则危险的习惯</strong>。</p>
+
+    <h3>负缓存的 TTL 是算出来的</h3>
+
+    <p>负缓存有一个反直觉的地方：<strong>TTL 太短，它自己会变成压力源</strong>。几个真实取值：</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>TTL</th><th>为什么是这个数</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>单点级别的"没有规则"</td><td><strong>300 秒</strong></td><td>绝大多数点没有规则。若取 10 秒，170 万点 ÷ 10 ≈ <strong>每秒十七万次</strong>空问，会直接成为全仓 Redis 命令量第一名</td></tr>
+        <tr><td>按设备整表的"没有属性"</td><td><strong>60 秒</strong></td><td>压测拓扑里"没有属性的设备"有一万两千台；10 秒会变成每秒一千二百次空问</td></tr>
+        <tr><td>未映射的点</td><td><strong>10 秒</strong></td><td>量小、且作用域是单台设备，短一点没关系</td></tr>
+      </tbody>
+    </table>
+
+    <p>三个数各不相同，但推导方式是同一个：<strong>用"这类查询有多少"除以"能容忍多久才知道它出现了"，得到 TTL 的下界</strong>。拍脑袋定一个统一值，要么把回源打爆，要么让新配置十分钟才生效。</p>
+
+    <h2>九、读侧收口：为什么不能各写一份</h2>
+
+    <p>这条链路上有四个消费进程，它们都要读点表和属性。一个很自然的做法是各自包一层缓存——毕竟需求看起来一样。</p>
+
+    <p>但"看起来一样"的东西，写四遍就是四套 TTL、四套失效逻辑、四种边界处理。更难查的是：<strong>四个进程对同一次失效的反应不一致</strong>——有的立刻清、有的等 TTL、有的压根没订阅广播。于是同一时刻，四个进程看到的是四个版本的元数据。</p>
+
+    <p>所以读侧最后收口成一套共享的读端：<strong>键怎么拼、三级怎么走、未命中怎么办、负缓存写不写</strong>，只在一个地方定义。各业务进程只调用它，不自己碰 Redis。</p>
+
+    <p>配套还有一条工程纪律：<strong>所有键名只能来自几个常量类</strong>，服务里不许手拼字符串。因为键名一旦散落，改一次键布局就要全仓搜索；而漏改的那一处不会报错，只会安静地读不到。</p>
+
+    <h2>十、边界：什么时候不需要这套</h2>
+
+    <ul>
+      <li><strong>量还没到。</strong>每秒几千次查询，直接查库就够——三级缓存是给"每秒百万次"准备的。</li>
+      <li><strong>没有跨进程共享需求。</strong>只有一个进程读，一个进程内 Map 就够，L2 是多余的。</li>
+      <li><strong>读极少的配置。</strong>一天改一次、一天读十次的东西，缓存它只是增加了一个会不一致的地方。</li>
+      <li><strong>强一致要求。</strong>如果"读到旧值"是不可接受的，那就不该用这套（我们这条链路上，只有权限投影是接近这个要求的——所以它刻意不做 L1）。</li>
+    </ul>
+
+    <p>最后留一个判断：<strong>判断要不要缓存，看的不是"这条查询慢不慢"，而是"它每秒被问多少次"</strong>。慢而稀少的查询，加一个缓存只是把一个确定的问题换成一个不确定的问题。</p>
+
+    <h2>下一篇</h2>
+
+    <p>缓存讲完，横向的技术面基本铺齐了。下一篇做一次盘点：这条链路上<strong>真正难的地方</strong>到底是什么——不是某个中间件不会用，而是几类反复出现的结构性矛盾。每条只给一个判据，不复述做法。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
