@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>IoT 高并发实时数据链路 - 系列文章</title>
-  <meta name="description" content="亿级报文从边缘采集到时序存储的架构设计与工程落地。二十四篇分三段：数据怎么流、告警怎么送达、系统怎么不出错。">
+  <meta name="description" content="亿级报文从边缘采集到时序存储的架构设计与工程落地。二十五篇分三段：数据怎么流、告警怎么送达、系统怎么不出错。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -40,7 +40,7 @@
       <div class="article-list">
 
         <div class="intro">
-          <p>这是一条从<strong>边缘设备</strong>一路讲到<strong>时序存储</strong>与<strong>告警送达</strong>的完整链路。二十四篇分三段：<strong>第一段跟一条数据走</strong>，从边缘一直走到存储；<strong>第二段跟一个告警走</strong>，从判定一直走到用户的手机；<strong>第三段横向收束</strong>，讲并发模型、端到端一致性、容量标定、缓存与可观测性，以及一个容易被忽略的问题——故障为什么常常是静默的。</p>
+          <p>这是一条从<strong>边缘设备</strong>一路讲到<strong>时序存储</strong>与<strong>告警送达</strong>的完整链路。二十五篇分三段：<strong>第一段跟一条数据走</strong>，从边缘一直走到存储；<strong>第二段跟一个告警走</strong>，从判定一直走到用户的手机；<strong>第三段横向收束</strong>，讲并发模型、端到端一致性、容量标定、缓存与可观测性，以及一个容易被忽略的问题——故障为什么常常是静默的。</p>
           <ul>
             <li>场景：四遥构成与量级传导</li>
             <li>边缘：上送策略与可靠性</li>
@@ -222,7 +222,14 @@
         </div>
 
         <div class="article-item">
-          <h3><a href="24-deployment.html">第 24 篇：部署形态——这个量级最终落地成什么</a></h3>
+          <h3><a href="24-scale-out.html">第 24 篇：业务规模涨十倍甚至百倍，我们又该怎么应对</a></h3>
+          <div class="meta">2026-11 · 已发布</div>
+          <p class="desc">先把「现在被压到多小」算清楚（点率 30×、消息率 30×、存储 20×）；十倍百倍的规模对照；逐层扫出两处「加机器也没用」的瓶颈——序列数与告警写入，以及各自的改造路径；为什么瓶颈会迁移。</p>
+          <p class="highlight">👉 核心观点：扩容难的不是加多少机器，而是认出那两处加机器也没用的地方</p>
+        </div>
+
+        <div class="article-item">
+          <h3><a href="25-deployment.html">第 25 篇：部署形态——这个量级最终落地成什么</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">为什么规格要跟着瓶颈走而不是跟着规范走；实例数算完之后还要留什么；中间件的「最小可运维规模」；拓扑三档与跨档信号；七条「错了不报错」的纪律；资源总量与装箱的两个坑。</p>
           <p class="highlight">👉 核心观点：规格表上每个数都要能回答「为什么是它」</p>
