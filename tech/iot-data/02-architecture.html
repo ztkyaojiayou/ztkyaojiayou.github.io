@@ -385,6 +385,77 @@
 
     <p>这条支流有一个和上半部分完全不同的性质：<strong>它可以主动"不发"</strong>。数据流必须每条都落库，而告警流在决议那一步可以决定不打扰任何人——这个"可以不做"的权力，正是后面第 12 篇大半篇幅在讲的东西。</p>
 
+    <h3>延伸：如果是直采型</h3>
+
+    <p>上面的图是<strong>对接型</strong>，也是已交付场站里的主流——新建场站基本都带站控或集控系统，直接对接最省事，也最不容易踩协议的坑。但直采不是"降级方案"，它在两类场站上不可替代：</p>
+
+    <ul>
+      <li><strong>小型站与分布式站点</strong>：分布式光伏、储能柜、分散式风机，本来就没有站控系统，几台到几十台设备，专门建一套 SCADA 不划算；</li>
+      <li><strong>老站改造</strong>：站控是厂商黑盒、不开放接口，或者它能给出的点比实际需要的少。</li>
+    </ul>
+
+    <p>判断标准就一句话：<strong>站点本来有站控就对接；没有、或者你愿意自己吃下协议，就直采。</strong>同一个平台里两种可以混着来，互不影响。</p>
+
+    <figure>
+      <svg viewBox="0 0 900 250" role="img" aria-label="直采型与对接型的对比：差别只在网关左边">
+        <defs>
+          <marker id="a02b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <text x="20" y="32" font-size="12" fill="#2c3e50">A · 直采（设备直连网关）</text>
+        <rect x="20" y="44" width="120" height="48" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="80" y="72" text-anchor="middle" font-size="12" fill="#2c3e50">现场设备 ×N</text>
+
+        <rect x="200" y="44" width="130" height="48" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="265" y="72" text-anchor="middle" font-size="12" fill="#2c3e50">边缘网关</text>
+
+        <path d="M140,68 L196,68" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02b)"/>
+        <text x="168" y="110" text-anchor="middle" font-size="10" fill="#8c8c8c">Modbus / IEC 104</text>
+
+        <text x="20" y="146" font-size="12" fill="#2c3e50">B · 对接型（经站控）</text>
+        <rect x="20" y="156" width="110" height="48" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="75" y="184" text-anchor="middle" font-size="12" fill="#2c3e50">现场设备 ×N</text>
+
+        <rect x="160" y="156" width="110" height="48" rx="6" fill="#f5f6f8" stroke="#9aa4b2"/>
+        <text x="215" y="184" text-anchor="middle" font-size="12" fill="#2c3e50">站控 SCADA</text>
+
+        <rect x="300" y="156" width="130" height="48" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="365" y="184" text-anchor="middle" font-size="12" fill="#2c3e50">边缘网关</text>
+
+        <path d="M130,180 L156,180" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02b)"/>
+        <path d="M270,180 L296,180" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02b)"/>
+        <text x="143" y="222" text-anchor="middle" font-size="10" fill="#8c8c8c">现场协议</text>
+        <text x="283" y="222" text-anchor="middle" font-size="10" fill="#8c8c8c">SDK</text>
+
+        <path d="M330,68 L694,68" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02b)"/>
+        <path d="M430,180 L694,180" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02b)"/>
+
+        <line x1="690" y1="24" x2="690" y2="210" stroke="#b06a6a" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <text x="690" y="234" text-anchor="middle" font-size="10" fill="#b06a6a">只改到这里为止</text>
+
+        <rect x="700" y="44" width="180" height="160" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="790" y="104" text-anchor="middle" font-size="12" fill="#2c3e50">平台上的一切</text>
+        <text x="790" y="128" text-anchor="middle" font-size="10" fill="#8c8c8c">MQTT Broker → FEP → Kafka</text>
+        <text x="790" y="146" text-anchor="middle" font-size="10" fill="#8c8c8c">→ 四路消费 / 告警 / 存储</text>
+        <text x="790" y="176" text-anchor="middle" font-size="10" fill="#3f9a63">与接入形态无关</text>
+      </svg>
+      <figcaption>直采还是对接，差别只在网关左边；红线右边一个字都不用改</figcaption>
+    </figure>
+
+    <p>具体到网关这一侧，直采的差别也只有一处：<strong>设备直接连网关，物理层级对网关可见了，那条红色虚线消失</strong>。再往右——MQTT、FEP、Kafka、四路消费、告警——一个字都不用改。</p>
+
+    <p>代价也是真的，三条：</p>
+
+    <ul>
+      <li><strong>要自己吃协议</strong>。Modbus 只是名字统一，各家对寄存器地址、字节序、数据类型都有自己的方言；IEC 104 还要处理总召、变化上送、时钟同步。</li>
+      <li><strong>要维护驱动</strong>。每一类新设备都可能是一个新适配器，而它跑在现场，升级是最贵的一步。</li>
+      <li><strong>变更半径变大</strong>。点表调整、新增设备，都要动网关配置甚至固件——这正是第 6 篇说"翻译不能放在边缘"的原因之一。</li>
+    </ul>
+
+    <p>反过来说，这也是分层的价值所在：<strong>直采还是对接，是一个"网关往下连谁"的问题，不该影响上面任何一层。</strong>如果换一种接入形态就要改 FEP 的翻译逻辑、或者改消费侧的幂等键，那说明分层没分对——现场的差异漏到下游去了。</p>
+
     <h2>五、接入层：先把「每秒该发多少」降下来</h2>
 
     <p>绝大多数容量问题的正确答案不在下游，而在源头：<strong>先把量级降下来，再谈怎么扛</strong>。</p>
