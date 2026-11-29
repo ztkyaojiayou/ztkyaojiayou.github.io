@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>难点盘点：这条链上真正难的是什么 - IoT 高并发实时数据链路</title>
+  <meta name="description" content="难点几乎都不是「不会用某个组件」，而是两件各自正确的事撞在一起。六类难点，每条只给一个判据。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </nav>
+
+  <article class="post-body">
+
+    <h1>难点盘点——这条链上真正难的是什么</h1>
+    <div class="post-meta">IoT 高并发实时数据链路 · 第 23 篇</div>
+
+    <div class="takeaway">
+      <p>把这条链上所有让人卡住的地方摊开看，会发现它们有同一个形状：<strong>两件各自正确的事撞在一起</strong>。不是 Kafka 不会用，也不是时序库选错了。</p>
+      <p>这一篇不复述做法——前面各篇已经讲透了。这里只回答两个问题：<strong>它为什么难</strong>，以及<strong>换个场景还成不成立</strong>。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先给一个判断</h2>
+
+    <p>技术上"难"的东西通常有两种：一种是<strong>不会</strong>——某个组件没学过、某个概念没搞懂；另一种是<strong>没有正确答案</strong>——怎么做都要付代价，只能选一种付法。</p>
+
+    <p>这条链路上的难点，几乎全是第二种。而且它们的形状高度一致：<strong>两件各自正确的事，在这条链上必须同时成立，但它们互相拆台。</strong></p>
+
+    <p>看清这一点有实际好处：一旦把难点还原成"哪两件事撞了"，讨论就能收敛到"我选哪一边、另一边怎么补"；而如果只记结论（"要用分区键"、"要有界缓冲"），换个场景就不知道还能不能照搬。</p>
+
+    <figure>
+      <svg viewBox="0 0 980 430" role="img" aria-label="六类难点分别在哪几层发作">
+        <defs></defs>
+
+        <text x="20" y="52" font-size="11" fill="#8c8c8c">难点</text>
+        <text x="200" y="52" text-anchor="middle" font-size="11" fill="#8c8c8c">边缘接入</text>
+        <text x="350" y="52" text-anchor="middle" font-size="11" fill="#8c8c8c">接入前置</text>
+        <text x="500" y="52" text-anchor="middle" font-size="11" fill="#8c8c8c">消息层</text>
+        <text x="650" y="52" text-anchor="middle" font-size="11" fill="#8c8c8c">存储与消费</text>
+        <text x="800" y="52" text-anchor="middle" font-size="11" fill="#8c8c8c">告警与推送</text>
+        <line x1="20" y1="64" x2="880" y2="64" stroke="#e3e6ec"/>
+
+        <text x="20" y="104" font-size="12" fill="#2c3e50">单位</text>
+        <circle cx="200" cy="100" r="6" fill="#667eea"/><circle cx="350" cy="100" r="6" fill="#667eea"/>
+        <circle cx="500" cy="100" r="6" fill="#667eea"/><circle cx="650" cy="100" r="6" fill="#667eea"/>
+        <circle cx="800" cy="100" r="6" fill="#667eea"/>
+
+        <text x="20" y="154" font-size="12" fill="#2c3e50">顺序</text>
+        <circle cx="200" cy="150" r="6" fill="#3f9a63"/><circle cx="500" cy="150" r="6" fill="#3f9a63"/>
+        <circle cx="650" cy="150" r="6" fill="#3f9a63"/><circle cx="800" cy="150" r="6" fill="#3f9a63"/>
+
+        <text x="20" y="204" font-size="12" fill="#2c3e50">状态</text>
+        <circle cx="350" cy="200" r="6" fill="#d9a441"/><circle cx="650" cy="200" r="6" fill="#d9a441"/>
+        <circle cx="800" cy="200" r="6" fill="#d9a441"/>
+
+        <text x="20" y="254" font-size="12" fill="#2c3e50">有界</text>
+        <circle cx="200" cy="250" r="6" fill="#b06a6a"/><circle cx="350" cy="250" r="6" fill="#b06a6a"/>
+        <circle cx="500" cy="250" r="6" fill="#b06a6a"/><circle cx="650" cy="250" r="6" fill="#b06a6a"/>
+
+        <text x="20" y="304" font-size="12" fill="#2c3e50">静默</text>
+        <circle cx="200" cy="300" r="6" fill="#8a5a5a"/><circle cx="350" cy="300" r="6" fill="#8a5a5a"/>
+        <circle cx="500" cy="300" r="6" fill="#8a5a5a"/><circle cx="650" cy="300" r="6" fill="#8a5a5a"/>
+        <circle cx="800" cy="300" r="6" fill="#8a5a5a"/>
+
+        <text x="20" y="354" font-size="12" fill="#2c3e50">变更半径</text>
+        <circle cx="350" cy="350" r="6" fill="#7f8c8d"/><circle cx="500" cy="350" r="6" fill="#7f8c8c"/>
+        <circle cx="800" cy="350" r="6" fill="#7f8c8d"/>
+
+        <line x1="20" y1="384" x2="880" y2="384" stroke="#e3e6ec"/>
+        <text x="20" y="408" font-size="11" fill="#8c8c8c">圆点＝这一类难点主要在哪几层发作。「单位」和「静默」是全链路性的，其余都集中在某几段。</text>
+      </svg>
+      <figcaption>六类难点的发作位置：前两类是全局性的，后四类集中在特定几层</figcaption>
+    </figure>
+
+    <h2>二、单位：同一条链上并存七种「每秒」</h2>
+
+    <p><strong>为什么难。</strong>人脑默认"每秒多少"只有一个含义，而这条链上至少并存七种：点、条、字节、事件、序列数、连接数、条/分钟。它们之间的换算系数不是常数——一条报文装 142 个点，一个场站只有一条连接，一台设备有一百多个序列。</p>
+
+    <p><strong>撞的是什么。</strong>直觉（"数据很多，那就是每秒很多条"）× 实际（多的是点，不是条；连接更少）。</p>
+
+    <p><strong>我们撞到的现象。</strong>同样的规模，用"点"看是每秒 170 万，用"条"看是 1.2 万——差 140 倍；连接数只有场站那么多，再差 100 倍。任何一次容量讨论，只要双方没先说清"你数的是哪个单位"，结论就必然对不上。</p>
+
+    <p><strong>判据。</strong>讨论容量之前，先问一句：<strong>这个数字的单位是什么，它在链路的哪一段成立？</strong>答不上来的，先别算。详见第 1 篇与第 16 篇。</p>
+
+    <h2>三、顺序：要保序就得串行，要并行就得放弃全局顺序</h2>
+
+    <p><strong>为什么难。</strong>流处理天然要求"同一台设备的数据按产生顺序处理"，而吞吐又要求尽可能并行。这两件事在数学上是对立的：并行意味着多个处理单元同时推进，而"同时"就意味着没有全局先后。</p>
+
+    <p><strong>撞的是什么。</strong>正确性（顺序）× 吞吐（并行）。</p>
+
+    <p><strong>我们撞到的现象。</strong>唯一的出路是<strong>把顺序的单位缩小</strong>——不要求全局有序，只要求"同一台设备有序"。于是分区键选设备，一举同时满足保序与并行。但这笔交易有一个不可逆的代价：<strong>键一旦定了，改一次就要重排已有数据的顺序</strong>。</p>
+
+    <p><strong>判据。</strong>问一句：<strong>谁必须有序？</strong>答案就是分区键，也就是并行度的单位。这个决定应该在做第一版时就定下来，因为它几乎不可回退。详见第 7 篇与第 11 篇。</p>
+
+    <h2>四、状态：放本地才快，放本地就扩不动</h2>
+
+    <p><strong>为什么难。</strong>判定、去重、窗口聚合都需要"记住上一次"，而每一次读取都要花时间。放在进程内是纳秒级，放在共享存储是微秒加一次网络——差三个数量级。但进程内的东西，实例一换就没了，而且没法跨实例共享。</p>
+
+    <p><strong>撞的是什么。</strong>低延迟（本地状态）× 可伸缩（无状态才能随便扩）。</p>
+
+    <p><strong>我们撞到的现象。</strong>这条链上的状态最后分成三档，各有各的位置：</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>放哪</th><th>为什么不能换</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>上一拍的值</td><td>进程内</td><td>逐点逐周期都要读；放远端会把整个缓存预算吃光</td></tr>
+        <tr><td>屏蔽 / 抑制</td><td>共享存储</td><td>必须全局一致：一个人点了屏蔽，所有实例立刻生效</td></tr>
+        <tr><td>告警记录</td><td>关系库</td><td>要长期保留、可审计、可查询</td></tr>
+      </tbody>
+    </table>
+
+    <p>而这三档的代价是递增的：进程内的最快但扩缩容会丢；共享存储能一致但每次都要问；关系库最稳但最慢。<strong>真正的难点不是"选一个"，而是"同一份状态在不同阶段可能要换档"</strong>——比如实例重启后，进程内那份要从共享存储重建。</p>
+
+    <p><strong>判据。</strong>问两句：<strong>这份状态能不能重建？它需不需要所有实例看到同一个答案？</strong>两个答案决定了它该放哪一档。详见第 10、11、20 篇。</p>
+
+    <h2>五、有界：缓冲一定有界，满了一定要丢点什么</h2>
+
+    <p><strong>为什么难。</strong>缓冲是为了吸收峰值，但只要缓冲有界（必须有界，否则内存会被吃光），就一定会满；一旦满了，系统必须做选择——而没有一个选项是"什么都不损失"。</p>
+
+    <p><strong>撞的是什么。</strong>不丢（可靠性）× 内存有限（工程现实）。</p>
+
+    <p><strong>我们撞到的现象。</strong>这条链上至少有四处在过载时做选择，而它们的"坏法"完全不同：</p>
+
+    <ul>
+      <li><strong>丢最旧</strong>：数据永久丢失，只留一个计数器；</li>
+      <li><strong>暂停消费</strong>：不丢，但积压会涨，且受上游留存期约束；</li>
+      <li><strong>掐断连接</strong>：订阅者被踢下线，缺席期间全丢，而发布侧毫无感知；</li>
+      <li><strong>静默拉长周期</strong>：看起来一切正常，采样率悄悄降了一半。</li>
+    </ul>
+
+    <p>真正有价值的转变是：<strong>从"怎么不丢"改成"选哪一种坏法，并让它可见"</strong>。我们后来把历史写入从"丢最旧"改成了背压，同一场过载就从"事后对账才发现"变成了"当场看见积压"——机制没变复杂，变的是坏法的可见性。</p>
+
+    <p><strong>判据。</strong>问一句：<strong>这里满了之后会发生什么，三个月后有人能查出来吗？</strong>详见第 9 篇与第 16 篇。</p>
+
+    <h2>六、静默：保护做得越好，坏得越安静</h2>
+
+    <p><strong>为什么难。</strong>这条链上大部分"坏"，不会抛异常、不会报错、健康检查还是绿的。因为坏的方式大多是我们自己设计的保护机制：丢最旧、掐断、拒绝、降级——每一个都是"优雅地少做一点"，而"少做一点"在产品界面上看不出来。</p>
+
+    <p><strong>撞的是什么。</strong>保护机制（让系统别被拖垮）× 可观测性（出了问题要能知道）。</p>
+
+    <p><strong>我们撞到的现象。</strong>进程活着、接口返回 200、日志干净、吞吐曲线平滑，而某段时间的数据少了一半。后来发现，这类失败有五个来源：保护、优化、边界跨越、度量本身、配置默认值——<strong>其中四个是我们主动做对的事</strong>。</p>
+
+    <p>这也是为什么"加强代码审查"救不了它：它们不是 bug，是正确设计的副作用。</p>
+
+    <p><strong>判据。</strong>问一句：<strong>这处"少做一点"，留下了计数、原因码和时间点吗？</strong>三样缺一，事后就判断不了该不该补。详见第 21 篇与第 22 篇。</p>
+
+    <h2>七、变更半径：改动离数据源越近，代价越大</h2>
+
+    <p><strong>为什么难。</strong>同一次变更，放在链路的不同位置，代价差两个数量级。改一个测点的定义：放在边缘，要动上万台设备；放在平台侧的一层翻译，只改一处配置。</p>
+
+    <p><strong>撞的是什么。</strong>边缘效率（就近处理）× 平台可演进（变更可控）。</p>
+
+    <p><strong>我们撞到的现象。</strong>最终选择是"边缘只上原厂点号，翻译锁在中间一层"。代价是链路多了一跳、多了一个要维护的组件；换来的是<strong>模型可以改</strong>——如果翻译下沉到边缘，平台会慢慢不敢改模型，数据的定义最终被现场硬件冻结。</p>
+
+    <p>这条难点有个特别之处：<strong>它是这六类里唯一一个"不做也不会立刻出事"的</strong>。选错了不会报错，只会让后面的每一次变更都变贵，直到某天没人愿意改。</p>
+
+    <p><strong>判据。</strong>问一句：<strong>这件事改一次，要动多少台设备／多少个服务？</strong>答案超过个位数的，就该考虑把它挪到变更半径更小的地方。详见第 6 篇。</p>
+
+    <h2>八、如果重来：判断顺序比结论更值钱</h2>
+
+    <p>这六类难点，回过头看，真正让我后悔的不是"某个决定选错了"，而是<strong>决定做得太晚</strong>——有些东西一旦定了就改不动，而当时并不知道它有多贵。</p>
+
+    <p>所以比起"应该选什么"，更值得记的是<strong>判断顺序</strong>：先定不可逆的，再定可以调的。</p>
+
+    <table>
+      <thead>
+        <tr><th>顺序</th><th>要定什么</th><th>为什么必须早</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>第一</strong></td>
+          <td>分区键（谁是顺序单位）</td>
+          <td>它同时决定并行度、状态能不能本地化、回放的粒度；改一次要重排已有数据</td>
+        </tr>
+        <tr>
+          <td><strong>第二</strong></td>
+          <td>序列空间（元数据怎么组织）</td>
+          <td>序列数决定时序库的堆占用，而它不随点率下降；划细了就是永久成本</td>
+        </tr>
+        <tr>
+          <td><strong>第三</strong></td>
+          <td>留存期与降采样档位</td>
+          <td>它同时决定磁盘、可重算范围、以及"出错了能不能补"</td>
+        </tr>
+        <tr>
+          <td><strong>第四</strong></td>
+          <td>翻译/校验放在哪一层</td>
+          <td>决定变更半径；做晚了会形成"没人敢改"的僵局</td>
+        </tr>
+        <tr>
+          <td><strong>之后</strong></td>
+          <td>实例数、并发、批量大小、TTL</td>
+          <td>这些都是可调的，调错了当天就能发现，也当天能改回来</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>前四行有一个共同点：<strong>它们都是"一旦有数据流过就很难回头"的决定</strong>。而后一行那些参数，之所以敢天天调，恰恰是因为它们不动数据。</p>
+
+    <blockquote>
+      架构决定的价值，不在于当时选得多对，<br>
+      而在于它有没有把「以后还能改」这件事留下来。
+    </blockquote>
+
+    <h2>九、边界：什么时候这些难点不存在</h2>
+
+    <ul>
+      <li><strong>规模小。</strong>几百台设备、每秒几千点，一个进程从采集到入库全做完，上面六类里有四类根本不会出现。</li>
+      <li><strong>允许丢数据。</strong>"有界"和"静默"两类的痛感直接归零——都没有"应当到达"的概念了。</li>
+      <li><strong>不需要跨场站对比。</strong>"单位"和"变更半径"的难点主要来自多源异构；单场站、单厂家时它们会消失。</li>
+      <li><strong>不承诺时效。</strong>分钟级刷新就够的话，大量问题可以用批处理绕开，顺序与状态的矛盾也随之减弱。</li>
+    </ul>
+
+    <p>最后留一句判断：<strong>如果你发现一个难点怎么优化都绕不过去，那多半不是技术问题，而是两件正确的事在打架</strong>——这时候该做的不是继续优化，而是明确选一边，并给另一边留一个能看见的账。</p>
+
+    <h2>下一篇</h2>
+
+    <p>这一篇把难点摊开，下一篇回到落地：这些取舍最后要落成什么样的部署形态——每个组件几个实例、什么规格、为什么是这个数。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
