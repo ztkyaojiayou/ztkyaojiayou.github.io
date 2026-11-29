@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>IoT 高并发实时数据链路 - 系列文章</title>
-  <meta name="description" content="亿级报文从边缘采集到时序存储的架构设计与工程落地。二十五篇分三段：数据怎么流、告警怎么送达、系统怎么不出错。">
+  <meta name="description" content="亿级报文从边缘采集到时序存储的架构设计与工程落地。二十六篇分三段：数据怎么流、告警怎么送达、系统怎么不出错。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -40,7 +40,7 @@
       <div class="article-list">
 
         <div class="intro">
-          <p>这是一条从<strong>边缘设备</strong>一路讲到<strong>时序存储</strong>与<strong>告警送达</strong>的完整链路。二十五篇分三段：<strong>第一段跟一条数据走</strong>，从边缘一直走到存储；<strong>第二段跟一个告警走</strong>，从判定一直走到用户的手机；<strong>第三段横向收束</strong>，讲并发模型、端到端一致性、容量标定、缓存与可观测性，以及一个容易被忽略的问题——故障为什么常常是静默的。</p>
+          <p>这是一条从<strong>边缘设备</strong>一路讲到<strong>时序存储</strong>与<strong>告警送达</strong>的完整链路。二十六篇分三段：<strong>第一段跟一条数据走</strong>，从边缘一直走到存储；<strong>第二段跟一个告警走</strong>，从判定一直走到用户的手机；<strong>第三段横向收束</strong>，讲并发模型、端到端一致性、容量标定、缓存与可观测性，以及一个容易被忽略的问题——故障为什么常常是静默的。</p>
           <ul>
             <li>场景：四遥构成与量级传导</li>
             <li>边缘：上送策略与可靠性</li>
@@ -126,15 +126,22 @@
           <p class="highlight">👉 核心观点：它是最新的当前值权威，不是可丢的缓存副本</p>
         </div>
 
-        <div class="article-item">
-          <h3><a href="11-alarm-engine.html">第 11 篇：告警判定——瓶颈不在规则而在全量逐点都要判对</a></h3>
+                <div class="article-item">
+          <h3><a href="11-derive.html">第 11 篇：派生层——把高频变低频</a></h3>
+          <div class="meta">2026-11 · 已发布</div>
+          <p class="desc">为什么时序库自带聚合却还要单独降采样（保留期、扫描量、语义固化）；为什么它必须独立成一路；时间加权为什么不等于算术平均；风向这种环形量为什么不能直接平均；迟到数据要不要重开窗口。</p>
+          <p class="highlight">👉 核心观点：降采样不是性能优化，而是长期保存的唯一形态</p>
+        </div>
+
+<div class="article-item">
+          <h3><a href="12-alarm-engine.html">第 12 篇：告警判定——瓶颈不在规则而在全量逐点都要判对</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">加规则不涨成本、加点才涨；为什么判定必须吃全量；把「上次值」放进进程内为什么是性能关键；七类事件七套状态机；判定为什么只产生事件。</p>
           <p class="highlight">👉 核心观点：瓶颈不在规则求值，而在「每个点都要读一次状态」——而这一读放哪由分区键决定</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="12-alarm-notify.html">第 12 篇：告警触达——入库、决议、推送</a></h3>
+          <h3><a href="13-alarm-notify.html">第 13 篇：告警触达——入库、决议、推送</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">三段式：告警记录（有状态）为什么必须在投递之前；决议为什么做成纯函数、四个手段如何互相打架；推送分站内与站外两条路，站内怎么广播、站外怎么交接。</p>
           <p class="highlight">👉 核心观点：最值钱的一步是「决定不通知」——它保护的是剩下的告警还有人看</p>
@@ -145,91 +152,91 @@
         
 
         <div class="article-item">
-          <h3><a href="13-ws-push.html">第 13 篇：站内推送——WebSocket 订阅与广播</a></h3>
+          <h3><a href="14-ws-push.html">第 14 篇：站内推送——WebSocket 订阅与广播</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">三级 destination 与扇出控制；「该订什么」必须由服务端算；先订阅后拉快照；断开重连为什么每次都是冷启动；多副本下广播范围是正确性问题；中继与扩容顺序。</p>
           <p class="highlight">👉 核心观点：在线推送的难点不是「推得快」，而是「推给对的人、且他知道自己看全了」</p>
         </div>
 
 <div class="article-item">
-          <h3><a href="14-delivery.html">第 14 篇：站外投递——地址、渠道与不重复</a></h3>
+          <h3><a href="15-delivery.html">第 15 篇：站外投递——地址、渠道与不重复</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">地址是可失效的引用；渠道分池与单独降级；限流保护的是接收方；为什么必须 at-most-once；outbox 两种形态与谁来扫；台账状态机与回执对账。</p>
           <p class="highlight">👉 核心观点：投递不可撤销，所以选 at-most-once——靠「先记账、再动手」，而不是靠重试</p>
         </div>
 
 <div class="article-item">
-          <h3><a href="15-alarm-audit.html">第 15 篇：告警审计存储——分区、归档与时间锚幂等键</a></h3>
+          <h3><a href="16-alarm-audit.html">第 16 篇：告警审计存储——分区、归档与时间锚幂等键</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">三种记录为何不能混成一张；分区的真正价值是整段丢弃；PG 拿不到全局唯一；时间锚怎么让分区与幂等兼得；同库该用事务、跨库才用 outbox；归档四步的顺序。</p>
           <p class="highlight">👉 核心观点：分区与唯一性的矛盾，靠给幂等键加时间锚解决</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="16-concurrency.html">第 16 篇：高并发设计——哪里必须串行，哪里才该并行</a></h3>
+          <h3><a href="17-concurrency.html">第 17 篇：高并发设计——哪里必须串行，哪里才该并行</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">12 个串行点清单；七种不同的「每秒」与全链路索引表；并行三手段；逐层「加机器有没有用」；过载不是变慢而是换一种坏法；传导链与隔离的代价。</p>
           <p class="highlight">👉 核心观点：高并发的第一步是数清「必须串行的地方」</p>
         </div>
 
                 <div class="article-item">
-          <h3><a href="17-performance.html">第 17 篇：性能优化——这个场景的「高并发」是哪一种</a></h3>
+          <h3><a href="18-performance.html">第 18 篇：性能优化——这个场景的「高并发」是哪一种</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">高并发写与高 QPS 的差别；六种通用策略与各自的代价；九条「试过但没用」的证伪清单及其三个原因；一类特殊的优化——消除错误默认值；一个完整的优化序列。</p>
           <p class="highlight">👉 核心观点：最难的不是知道有哪些手段，而是知道哪些对当前的你没用</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="18-consistency.html">第 18 篇：端到端一致性——没有事务，靠什么收敛</a></h3>
+          <h3><a href="19-consistency.html">第 19 篇：端到端一致性——没有事务，靠什么收敛</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">横向收束，不复述机制：一张一致性总表（每处保证什么 / 放弃什么 / 怎么观测）、三个可复用模式（本地事实表＋追认、幂等键的选择依据、对账兜底）、一份诚实清单，以及强求强一致要付的三笔账。</p>
           <p class="highlight">👉 核心观点：没有分布式事务，一致性靠「每一步幂等 + 每一步可重放 + 每一段留账」</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="19-capacity.html">第 19 篇：容量与压测——怎么标定每一层的上限</a></h3>
+          <h3><a href="20-capacity.html">第 20 篇：容量与压测——怎么标定每一层的上限</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">六个让整轮压测作废的坑；阶梯法的四条纪律与一条真实阶梯；四种拐点四种坏法；为什么「提升 48 倍」上线只兑现 3.4 倍；从单实例上限到实例数的三步推导。</p>
           <p class="highlight">👉 核心观点：离线基准只能定位瓶颈，不能外推容量</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="20-cache.html">第 20 篇：缓存设计——两级缓存，抗下每秒百万次查表</a></h3>
+          <h3><a href="21-cache.html">第 21 篇：缓存设计——两级缓存，抗下每秒百万次查表</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">十来个键族与三种角色（投影 / 业务态 / Store）；两笔账说明为什么必须有 L1；L1 与 L2 的数据结构；三条不变量；删与重建两种写策略；失效传播的三步与分布式锁；击穿、雪崩、穿透的防法。</p>
           <p class="highlight">👉 核心观点：先分清它是缓存还是存储，再谈怎么优化</p>
         </div>
 
                 <div class="article-item">
-          <h3><a href="21-silent-failure.html">第 21 篇：静默失败——故障为什么看不见，怎么让它可见</a></h3>
+          <h3><a href="22-silent-failure.html">第 22 篇：静默失败——故障为什么看不见，怎么让它可见</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">静默失败与可观测性的区别；它的五个来源（保护、优化、边界、度量、默认值）；每一层该对什么账；账的三种形态与同源要求；四种让沉默发声的手法；健康检查的三层；十个自查问题。</p>
           <p class="highlight">👉 核心观点：可靠性取决于最沉默的那一环，而不是最健壮的那一环</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="22-observability.html">第 22 篇：可观测性——从「有没有坏」到「坏在哪」</a></h3>
+          <h3><a href="23-observability.html">第 23 篇：可观测性——从「有没有坏」到「坏在哪」</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">先定问题再定指标；四类指标（损失 / 积压 / 时延 / 正确性）各自回答什么；四条口径纪律与监控自身的监控；日志的真实成本账；看板的三层；追踪在这类系统里的三处断点。</p>
           <p class="highlight">👉 核心观点：说不出「它非零时我该做什么」的指标，不该放在面板上</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="23-hard-parts.html">第 23 篇：难点盘点——这条链上真正难的是什么</a></h3>
+          <h3><a href="24-hard-parts.html">第 24 篇：难点盘点——这条链上真正难的是什么</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">六个真难点，每个只回答「为什么难 / 我们的答案 / 详见哪一篇」；六条之间的牵动关系；以及三条看起来像难点、其实靠业务约定就能消掉的伪难点。</p>
           <p class="highlight">👉 核心观点：判断一条难点是真是假，先问「这是技术问题，还是没约定清楚的业务问题」</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="24-scale-out.html">第 24 篇：业务规模涨十倍甚至百倍，我们又该怎么应对</a></h3>
+          <h3><a href="25-scale-out.html">第 25 篇：业务规模涨十倍甚至百倍，我们又该怎么应对</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">先把「现在被压到多小」算清楚（点率 30×、消息率 30×、存储 20×）；十倍百倍的规模对照；逐层扫出两处「加机器也没用」的瓶颈——序列数与告警写入，以及各自的改造路径；为什么瓶颈会迁移。</p>
           <p class="highlight">👉 核心观点：扩容难的不是加多少机器，而是认出那两处加机器也没用的地方</p>
         </div>
 
         <div class="article-item">
-          <h3><a href="25-deployment.html">第 25 篇：部署形态——这个量级最终落地成什么</a></h3>
+          <h3><a href="26-deployment.html">第 26 篇：部署形态——这个量级最终落地成什么</a></h3>
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">为什么规格要跟着瓶颈走而不是跟着规范走；实例数算完之后还要留什么；中间件的「最小可运维规模」；拓扑三档与跨档信号；七条「错了不报错」的纪律；资源总量与装箱的两个坑。</p>
           <p class="highlight">👉 核心观点：规格表上每个数都要能回答「为什么是它」</p>
