@@ -187,7 +187,205 @@
 
     <p>这张表最有用的一列是最后一列。当有人问「这里能不能改」，先看它属于哪一层，再看这次改动的失败会传染给谁——不会传染的，就是可以快速试错的地方。</p>
 
-    <h2>四、接入层：先把「每秒该发多少」降下来</h2>
+    <h2>四、全景：一条数据和一个告警，各自走到哪</h2>
+
+    <p>上一节那张图只画了「层的边界」，没画「量从哪来」。把镜头拉远，从场站里的一个测点，一直看到手机上的一条通知，整条链路长这样：</p>
+
+    <figure>
+      <svg viewBox="0 0 1180 640" role="img" aria-label="从场站测点到告警通知的系统全景架构图">
+        <defs>
+          <marker id="a02" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <!-- ===== 物理世界 ===== -->
+        <rect x="20" y="56" width="280" height="176" rx="10" fill="#fbfbfc" stroke="#c9cfd8" stroke-dasharray="5 4"/>
+        <text x="32" y="76" font-size="11" fill="#8c8c8c">物理世界</text>
+
+        <rect x="34" y="86" width="252" height="132" rx="8" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="160" y="106" text-anchor="middle" font-size="13" fill="#2c3e50">场站</text>
+
+        <rect x="48" y="114" width="224" height="92" rx="6" fill="#ffffff" stroke="#d6dae3"/>
+        <text x="160" y="132" text-anchor="middle" font-size="12" fill="#2c3e50">设备 × 100–200</text>
+
+        <rect x="64" y="144" width="192" height="50" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="160" y="165" text-anchor="middle" font-size="12" fill="#2c3e50">测点 × ≈140</text>
+        <text x="160" y="183" text-anchor="middle" font-size="10" fill="#7f8c8d">值 · 时间戳 · 质量位</text>
+
+        <!-- 网关边界 -->
+        <line x1="312" y1="56" x2="312" y2="232" stroke="#b06a6a" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <text x="312" y="250" text-anchor="middle" font-size="10" fill="#b06a6a">网关看不到这一层</text>
+
+        <!-- ===== 主链路 ===== -->
+        <rect x="336" y="90" width="140" height="64" rx="8" fill="#f5f6f8" stroke="#9aa4b2"/>
+        <text x="406" y="115" text-anchor="middle" font-size="13" fill="#2c3e50">站控 SCADA</text>
+        <text x="406" y="135" text-anchor="middle" font-size="10" fill="#7f8c8d">真正的采集在这一层</text>
+
+        <rect x="506" y="90" width="140" height="64" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="576" y="112" text-anchor="middle" font-size="13" fill="#2c3e50">边缘网关 ×1/场站</text>
+        <text x="576" y="130" text-anchor="middle" font-size="10" fill="#7f8c8d">对接取点 · 三旋钮</text>
+        <text x="576" y="145" text-anchor="middle" font-size="10" fill="#7f8c8d">缓冲与补发</text>
+
+        <rect x="676" y="90" width="140" height="64" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="746" y="115" text-anchor="middle" font-size="13" fill="#2c3e50">MQTT Broker</text>
+        <text x="746" y="135" text-anchor="middle" font-size="10" fill="#7f8c8d">长连接 · QoS1</text>
+
+        <rect x="846" y="90" width="124" height="64" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="908" y="115" text-anchor="middle" font-size="13" fill="#2c3e50">FEP 前置</text>
+        <text x="908" y="135" text-anchor="middle" font-size="10" fill="#3f9a63">点号 → propertyId</text>
+
+        <rect x="1000" y="90" width="150" height="64" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="1075" y="115" text-anchor="middle" font-size="13" fill="#2c3e50">Kafka</text>
+        <text x="1075" y="135" text-anchor="middle" font-size="10" fill="#7f8c8d">设备为分区键</text>
+
+        <path d="M290,122 L332,122" stroke="#9aa4b2" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a02)"/>
+        <path d="M476,122 L502,122" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M646,122 L672,122" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M816,122 L842,122" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M970,122 L996,122" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+
+        <text x="320" y="80" text-anchor="middle" font-size="10" fill="#8c8c8c">Modbus / 104</text>
+        <text x="489" y="172" text-anchor="middle" font-size="10" fill="#8c8c8c">SCADA 点号</text>
+        <text x="659" y="172" text-anchor="middle" font-size="10" fill="#8c8c8c">MQTT ×1</text>
+        <text x="829" y="172" text-anchor="middle" font-size="10" fill="#8c8c8c">原厂点号</text>
+        <text x="985" y="172" text-anchor="middle" font-size="10" fill="#8c8c8c">propertyId</text>
+
+        <!-- 扇出 -->
+        <path d="M1075,154 L1075,182 L415,182" stroke="#9aa4b2" stroke-width="1.5" fill="none"/>
+        <path d="M415,182 L415,192" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M615,182 L615,192" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M815,182 L815,192" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M1015,182 L1015,192" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+
+        <rect x="330" y="196" width="170" height="52" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="415" y="220" text-anchor="middle" font-size="12" fill="#2c3e50">历史消费</text>
+        <text x="415" y="238" text-anchor="middle" font-size="10" fill="#7f8c8d">at-least-once</text>
+
+        <rect x="530" y="196" width="170" height="52" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="615" y="220" text-anchor="middle" font-size="12" fill="#2c3e50">实时消费</text>
+        <text x="615" y="238" text-anchor="middle" font-size="10" fill="#7f8c8d">快照 · 防回跳</text>
+
+        <rect x="730" y="196" width="170" height="52" rx="8" fill="#fdf5f5" stroke="#d98b8b"/>
+        <text x="815" y="220" text-anchor="middle" font-size="12" fill="#2c3e50">告警判定</text>
+        <text x="815" y="238" text-anchor="middle" font-size="10" fill="#b06a6a">全量逐点 · 有状态</text>
+
+        <rect x="930" y="196" width="170" height="52" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="1015" y="220" text-anchor="middle" font-size="12" fill="#2c3e50">指标派生</text>
+        <text x="1015" y="238" text-anchor="middle" font-size="10" fill="#7f8c8d">内存窗口聚合</text>
+
+        <!-- 三路落库 -->
+        <rect x="330" y="300" width="170" height="52" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="415" y="322" text-anchor="middle" font-size="12" fill="#2c3e50">时序库</text>
+        <text x="415" y="339" text-anchor="middle" font-size="10" fill="#8c8c8c">原始序列</text>
+
+        <rect x="530" y="300" width="170" height="52" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="615" y="322" text-anchor="middle" font-size="12" fill="#2c3e50">Redis</text>
+        <text x="615" y="339" text-anchor="middle" font-size="10" fill="#8c8c8c">实时快照</text>
+
+        <rect x="930" y="300" width="170" height="52" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="1015" y="322" text-anchor="middle" font-size="12" fill="#2c3e50">时序库</text>
+        <text x="1015" y="339" text-anchor="middle" font-size="10" fill="#8c8c8c">降采样序列</text>
+
+        <path d="M415,248 L415,296" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M615,248 L615,296" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M1015,248 L1015,296" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+
+        <!-- ===== 告警支流 ===== -->
+        <rect x="740" y="300" width="150" height="48" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="815" y="322" text-anchor="middle" font-size="12" fill="#2c3e50">Kafka</text>
+        <text x="815" y="339" text-anchor="middle" font-size="10" fill="#667eea">alarm.event</text>
+
+        <path d="M815,248 L815,296" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+
+        <rect x="700" y="384" width="230" height="56" rx="8" fill="#fdf5f5" stroke="#d98b8b"/>
+        <text x="815" y="408" text-anchor="middle" font-size="12" fill="#2c3e50">告警业务（入库 + 决议 + 推送）</text>
+        <text x="815" y="426" text-anchor="middle" font-size="10" fill="#b06a6a">先固定状态，再决定打扰谁</text>
+
+        <path d="M815,348 L815,380" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+
+        <rect x="950" y="384" width="180" height="56" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="1040" y="408" text-anchor="middle" font-size="12" fill="#2c3e50">告警记录 · 审计流水</text>
+        <text x="1040" y="426" text-anchor="middle" font-size="10" fill="#8c8c8c">同一个本地事务</text>
+
+        <path d="M930,412 L946,412" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+
+        <rect x="700" y="484" width="105" height="48" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="752" y="504" text-anchor="middle" font-size="12" fill="#2c3e50">站内 WS</text>
+        <text x="752" y="521" text-anchor="middle" font-size="10" fill="#7f8c8d">订阅与广播</text>
+
+        <rect x="830" y="484" width="120" height="48" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="890" y="504" text-anchor="middle" font-size="12" fill="#2c3e50">站外投递</text>
+        <text x="890" y="521" text-anchor="middle" font-size="10" fill="#7f8c8d">短信 · 电话 · 邮件</text>
+
+        <path d="M790,440 L752,480" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+        <path d="M845,440 L890,480" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+
+        <rect x="830" y="560" width="120" height="44" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="890" y="580" text-anchor="middle" font-size="12" fill="#2c3e50">通知台账</text>
+        <text x="890" y="596" text-anchor="middle" font-size="10" fill="#8c8c8c">回执与对账</text>
+
+        <path d="M890,532 L890,556" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a02)"/>
+
+        <!-- ===== 数量刻度 ===== -->
+        <line x1="20" y1="612" x2="1150" y2="612" stroke="#e3e6ec"/>
+        <text x="585" y="632" text-anchor="middle" font-size="11" fill="#8c8c8c">60–120 个场站 · 1.2 万台设备 · 170 万测点 · 1.2 万条/秒　——　而 MQTT 连接只有 60–120 条（一个场站一条）</text>
+      </svg>
+      <figcaption>从场站里的一个测点，到一个值班人员手机上的通知：上半是数据流，下半是从数据流里长出来的告警流</figcaption>
+    </figure>
+
+    <p>这张图上有四处细节，值得单独说明，因为它们决定了后面很多设计。</p>
+
+    <h3>① 网关看不到设备和测点</h3>
+
+    <p>图的左边是物理世界：一个场站里有 100–200 台设备，每台设备上有大约 140 个测点。而我们的边缘网关是<strong>对接型</strong>——真正做采集的是站控 SCADA，网关从它那里取点。</p>
+
+    <p>所以「场站 ⊃ 设备 ⊃ 测点」这层嵌套虽然在物理上真实存在，但<strong>对网关不可见</strong>：它手里只有一串点号，不知道这些点属于哪台设备、代表什么物理量。这也是为什么翻译必须在网关之上做（第 6 篇）——网关没有那份语义。</p>
+
+    <h3>② SCADA 的「标准点」不是我们的标准点</h3>
+
+    <p>这是图里最容易误会的一处。SCADA 会把现场各种协议统一成它自己的点表，所以 Gateway 拿到手时数据已经是"标准的"了——那为什么还要 FEP 再翻译一次？</p>
+
+    <p>因为<strong>两次标准化的目标不同</strong>：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>SCADA 的统一</th><th>FEP 的统一</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>统一成什么</strong></td>
+          <td>它能管的一组点号（四遥体系）</td>
+          <td>我们物模型里的「设备 + 测点 + 类型 + 单位」</td>
+        </tr>
+        <tr>
+          <td><strong>为谁服务</strong></td>
+          <td>站内监控、操作票、就地控制</td>
+          <td>平台的存储、判定、展示与跨场站对比</td>
+        </tr>
+        <tr>
+          <td><strong>跨场站一致吗</strong></td>
+          <td>不一致——每个厂家的点号命名各有一套</td>
+          <td>一致——这就是它存在的意义</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>一句话：<strong>SCADA 把现场统一成了「它能管的点」，FEP 把它统一成「我们能用的点」</strong>。少了后面这一步，两个不同厂家的场站在平台里就没法用同一套规则去判、去比、去存。</p>
+
+    <h3>③ 连接数按场站算，报文数按设备算</h3>
+
+    <p>看图的底部那行刻度：1.2 万台设备、1.2 万条/秒，而 MQTT 连接只有 60–120 条。因为一个场站只有一条上行连接，<strong>网关把"很多设备"收成了"一条连接"，但没有把它们收成"一条消息"</strong>——每台设备每个周期仍然各发一条。</p>
+
+    <p>这个区分在第 5 篇会用到：broker 的容量要按连接算，而订阅者的容量要按条数算，两者差将近一百倍，混了就会得出完全相反的结论。</p>
+
+    <h3>④ 告警是从数据流里长出来的</h3>
+
+    <p>下半部分是告警这条支流。它的起点不是"另一套系统"，而是四路消费里的<strong>告警判定</strong>：判定只产生事件、写进另一个消息 Topic，再由业务段完成入库、决议和推送。</p>
+
+    <p>这条支流有一个和上半部分完全不同的性质：<strong>它可以主动"不发"</strong>。数据流必须每条都落库，而告警流在决议那一步可以决定不打扰任何人——这个"可以不做"的权力，正是后面第 12 篇大半篇幅在讲的东西。</p>
+
+    <h2>五、接入层：先把「每秒该发多少」降下来</h2>
 
     <p>绝大多数容量问题的正确答案不在下游，而在源头：<strong>先把量级降下来，再谈怎么扛</strong>。</p>
 
@@ -242,7 +440,7 @@
 
     <p>有意思的是量级：进程内命中率约 96.5%，而 Redis 这一级<strong>累计只命中了四百多次</strong>。也就是说 L2 几乎不承担正常流量，它存在的意义主要是「进程内被清空后别去打数据库」。<strong>缓存分级的价值不在命中率，而在失效瞬间。</strong></p>
 
-    <h2>五、消费层：一份数据，四种节奏</h2>
+    <h2>六、消费层：一份数据，四种节奏</h2>
 
     <h3>键的选择，先于消费者的编写</h3>
 
@@ -299,7 +497,7 @@
       <li><strong>broker 侧必须关闭压缩</strong>。否则 broker 收到压缩批后解压、再按自己的配置重压、再写多个副本——等于把 CPU 和 IO 都乘了一遍。</li>
     </ul>
 
-    <h2>六、存储层：先算账，再谈分层</h2>
+    <h2>七、存储层：先算账，再谈分层</h2>
 
     <h3>批量写不是优化，是红线</h3>
 
@@ -335,7 +533,7 @@
 
     <p>而业务上又需要一个全局幂等键。最后解法是让幂等键<strong>自带时间锚</strong>——把时间栅格编进键里，使「同分区唯一」自动等价于「业务唯一」。这是个很小的技巧，但它把「不能兼得」变成了「换个编码就能兼得」。</p>
 
-    <h2>七、证据：怎么证明每一层达标</h2>
+    <h2>八、证据：怎么证明每一层达标</h2>
 
     <p>架构写完只是开始，接下来要回答：<strong>每一层的上限是多少，超了会以什么形式坏</strong>。</p>
 
@@ -362,7 +560,7 @@
 
     <p>这也顺带解释了一件事：为什么「性能提升 30 倍」这类数字常常不可复用——不是数字假，而是<strong>没有交代它是在哪个瓶颈前测的</strong>，也没有说打掉这个瓶颈之后，下一个瓶颈在多远处。</p>
 
-    <h2>八、边界：什么时候不要做这套</h2>
+    <h2>九、边界：什么时候不要做这套</h2>
 
     <p>这套分层不是默认答案。以下情况它会是负债：</p>
 
