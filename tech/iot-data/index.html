@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>IoT 高并发实时数据链路 - 系列文章</title>
-  <meta name="description" content="亿级报文从边缘采集到时序存储的架构设计与工程落地。二十一篇分三段：数据怎么流、告警怎么送达、系统怎么不出错。">
+  <meta name="description" content="亿级报文从边缘采集到时序存储的架构设计与工程落地。二十四篇分三段：数据怎么流、告警怎么送达、系统怎么不出错。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -40,7 +40,7 @@
       <div class="article-list">
 
         <div class="intro">
-          <p>这是一条从<strong>边缘设备</strong>一路讲到<strong>时序存储</strong>与<strong>告警送达</strong>的完整链路。二十一篇分三段：<strong>第一段跟一条数据走</strong>，从边缘一直走到存储；<strong>第二段跟一个告警走</strong>，从判定一直走到用户的手机；<strong>第三段横向收束</strong>，讲并发模型、端到端一致性、容量标定，以及一个容易被忽略的问题——故障为什么常常是静默的。</p>
+          <p>这是一条从<strong>边缘设备</strong>一路讲到<strong>时序存储</strong>与<strong>告警送达</strong>的完整链路。二十四篇分三段：<strong>第一段跟一条数据走</strong>，从边缘一直走到存储；<strong>第二段跟一个告警走</strong>，从判定一直走到用户的手机；<strong>第三段横向收束</strong>，讲并发模型、端到端一致性、容量标定、缓存与可观测性，以及一个容易被忽略的问题——故障为什么常常是静默的。</p>
           <ul>
             <li>场景：四遥构成与量级传导</li>
             <li>边缘：上送策略与可靠性</li>
@@ -193,11 +193,11 @@
           <p class="highlight">👉 核心观点：离线基准只能定位瓶颈，不能外推容量</p>
         </div>
 
-        <div class="article-item">
-          <h3><a href="20-deployment.html">第 20 篇：部署形态——这个量级最终落地成什么</a></h3>
-          <div class="meta">2026-11 · 已发布</div>
-          <p class="desc">为什么规格要跟着瓶颈走而不是跟着规范走；实例数算完之后还要留什么；中间件的「最小可运维规模」；拓扑三档与跨档信号；七条「错了不报错」的纪律；资源总量与装箱的两个坑。</p>
-          <p class="highlight">👉 核心观点：规格表上每个数都要能回答「为什么是它」</p>
+        <div class="article-item disabled">
+          <h3><a>第 20 篇：缓存设计——这条链上有几份缓存，各自能扛什么</a></h3>
+          <div class="meta">即将发布</div>
+          <p class="desc">三类东西要分清：Store（丢了就是没了）、Cache（丢了能回源）、负缓存；三级结构与命中率；失效纪律；击穿、雪崩、穿透的三种防法；读侧为什么要收口。</p>
+          <p class="highlight">👉 核心观点：先分清它是缓存还是存储，再谈怎么优化</p>
         </div>
 
                 <div class="article-item">
@@ -205,6 +205,27 @@
           <div class="meta">2026-11 · 已发布</div>
           <p class="desc">静默失败与可观测性的区别；它的五个来源（保护、优化、边界、度量、默认值）；每一层该对什么账；账的三种形态与同源要求；四种让沉默发声的手法；健康检查的三层；十个自查问题。</p>
           <p class="highlight">👉 核心观点：可靠性取决于最沉默的那一环，而不是最健壮的那一环</p>
+        </div>
+
+        <div class="article-item">
+          <h3><a href="22-observability.html">第 22 篇：可观测性——从「有没有坏」到「坏在哪」</a></h3>
+          <div class="meta">2026-11 · 已发布</div>
+          <p class="desc">先定问题再定指标；四类指标（损失 / 积压 / 时延 / 正确性）各自回答什么；四条口径纪律与监控自身的监控；日志的真实成本账；看板的三层；追踪在这类系统里的三处断点。</p>
+          <p class="highlight">👉 核心观点：说不出「它非零时我该做什么」的指标，不该放在面板上</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 23 篇：难点盘点——这条链上真正难的是什么</a></h3>
+          <div class="meta">即将发布</div>
+          <p class="desc">不复述做法：按「难点从哪来」分成六类——单位、顺序与并行、本地状态与扩缩容、有界与不丢、静默性、变更半径，每条只给一个判据。</p>
+          <p class="highlight">👉 核心观点：难点几乎都不是「不会用某个组件」，而是两件各自正确的事撞在一起</p>
+        </div>
+
+        <div class="article-item">
+          <h3><a href="24-deployment.html">第 24 篇：部署形态——这个量级最终落地成什么</a></h3>
+          <div class="meta">2026-11 · 已发布</div>
+          <p class="desc">为什么规格要跟着瓶颈走而不是跟着规范走；实例数算完之后还要留什么；中间件的「最小可运维规模」；拓扑三档与跨档信号；七条「错了不报错」的纪律；资源总量与装箱的两个坑。</p>
+          <p class="highlight">👉 核心观点：规格表上每个数都要能回答「为什么是它」</p>
         </div>
 
       </div>

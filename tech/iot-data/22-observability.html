@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>可观测性：从「有没有坏」到「坏在哪」 - IoT 高并发实时数据链路</title>
+  <meta name="description" content="监控不是把能埋的都埋上，而是先想清楚要回答哪几个问题。四类指标、四条纪律、日志的真实成本，以及追踪在这类系统里的三处断点。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>可观测性——从「有没有坏」到「坏在哪」</h1>
+    <div class="post-meta">IoT 高并发实时数据链路 · 第 22 篇</div>
+
+    <div class="takeaway">
+      <p>监控不是"能埋的都埋上"，而是<strong>先想清楚要回答哪几个问题</strong>，再倒推要什么指标。埋得越多、看得越少，是这类系统最常见的浪费。</p>
+      <p>而在一条异步链路上，三类信号的地位并不平等：<strong>指标最可靠、日志最贵、追踪最容易断</strong>。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <p><em>上一篇讲的是「故障为什么看不见」——那是一类缺陷。这一篇反过来讲手段：信号怎么产生、怎么存、怎么用。两篇的分工是「哪里不会响」和「响了以后怎么用」。</em></p>
+
+    <h2>一、先定问题，再定指标</h2>
+
+    <p>见过很多监控面板：CPU、内存、QPS、线程数、连接数、GC 次数……一屏能放二十个图，但真出事的时候，没人知道该看哪一个。</p>
+
+    <p>问题不在指标少，在于<strong>它们是按"能采集什么"堆上去的，不是按"要回答什么"设计的</strong>。这条链路上真正要回答的只有四个问题：</p>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>它在问什么</th><th>坏的时候表现</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>有没有坏</strong></td><td>有多少数据/告警在这条路上掉了</td><td>系统一切正常，只是少了一些</td></tr>
+        <tr><td><strong>跟不跟得上</strong></td><td>消费速度还压得住生产速度吗</td><td>延迟变大，积压上涨</td></tr>
+        <tr><td><strong>数据新不新</strong></td><td>我们看到的是现在的，还是十分钟前的</td><td>数字没变，但已经不是"现在"</td></tr>
+        <tr><td><strong>对不对</strong></td><td>该看到的看到了吗，不该看到的没看到吧</td><td>什么都不报错</td></tr>
+      </tbody>
+    </table>
+
+    <p>四个问题的性质完全不同：前两个坏了会<b>变慢</b>，第三个坏了会<b>变旧</b>，而第四个坏了<b>什么都不会变</b>——它才是最难的一类，也是上一篇通篇在讲的东西。</p>
+
+    <figure>
+      <svg viewBox="0 0 1000 330" role="img" aria-label="三类信号在链路上的覆盖与断点">
+        <defs>
+          <marker id="a22" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <!-- 链路 -->
+        <rect x="96" y="40" width="120" height="44" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="156" y="67" text-anchor="middle" font-size="12" fill="#2c3e50">边缘网关</text>
+        <rect x="252" y="40" width="120" height="44" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="312" y="67" text-anchor="middle" font-size="12" fill="#2c3e50">MQTT Broker</text>
+        <rect x="408" y="40" width="120" height="44" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="468" y="67" text-anchor="middle" font-size="12" fill="#2c3e50">FEP 前置</text>
+        <rect x="564" y="40" width="120" height="44" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="624" y="67" text-anchor="middle" font-size="12" fill="#2c3e50">Kafka</text>
+        <rect x="720" y="40" width="120" height="44" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="780" y="67" text-anchor="middle" font-size="12" fill="#2c3e50">四路消费</text>
+        <rect x="876" y="40" width="100" height="44" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
+        <text x="926" y="67" text-anchor="middle" font-size="12" fill="#2c3e50">存储</text>
+
+        <!-- 指标 -->
+        <text x="16" y="132" font-size="12" fill="#3f9a63">指标</text>
+        <line x1="96" y1="128" x2="976" y2="128" stroke="#3f9a63" stroke-width="2"/>
+        <circle cx="156" cy="128" r="4" fill="#3f9a63"/>
+        <circle cx="312" cy="128" r="4" fill="#3f9a63"/>
+        <circle cx="468" cy="128" r="4" fill="#3f9a63"/>
+        <circle cx="624" cy="128" r="4" fill="#3f9a63"/>
+        <circle cx="780" cy="128" r="4" fill="#3f9a63"/>
+        <circle cx="926" cy="128" r="4" fill="#3f9a63"/>
+        <text x="96" y="152" font-size="11" fill="#8c8c8c">每层都埋了计数：损失、积压、时延、正确性</text>
+
+        <!-- 日志 -->
+        <text x="16" y="196" font-size="12" fill="#667eea">日志</text>
+        <line x1="96" y1="192" x2="976" y2="192" stroke="#667eea" stroke-width="2" stroke-dasharray="2 5"/>
+        <circle cx="156" cy="192" r="4" fill="#667eea"/>
+        <circle cx="468" cy="192" r="4" fill="#667eea"/>
+        <circle cx="780" cy="192" r="4" fill="#667eea"/>
+        <text x="96" y="216" font-size="11" fill="#8c8c8c">只有少数几处打：30 秒一行汇总 + 异常事件，不是每条数据一行</text>
+
+        <!-- trace -->
+        <text x="16" y="260" font-size="12" fill="#b06a6a">追踪</text>
+        <line x1="96" y1="256" x2="560" y2="256" stroke="#b06a6a" stroke-width="2"/>
+        <line x1="572" y1="256" x2="976" y2="256" stroke="#c9cfd8" stroke-width="2" stroke-dasharray="5 4"/>
+        <line x1="566" y1="244" x2="566" y2="268" stroke="#b06a6a" stroke-width="2"/>
+        <text x="566" y="288" text-anchor="middle" font-size="11" fill="#b06a6a">跨 Kafka 之后，父子关系断了</text>
+        <text x="700" y="240" font-size="11" fill="#aab1bb">需要显式把 traceId 放进消息头才能续上</text>
+      </svg>
+      <figcaption>三类信号在同一根链路上的覆盖：指标最全、日志最省、追踪最容易断</figcaption>
+    </figure>
+
+    <h2>二、我们实际在看的四类指标</h2>
+
+    <p>按上面四个问题，指标也就分成了四组。下面这些不是"可选项"，而是每一层真正挂在面板上的东西。</p>
+
+    <h3>① 有没有坏：损失类</h3>
+
+    <table>
+      <thead>
+        <tr><th>位置</th><th>在看什么</th><th>它回答的问题</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>边缘网关</strong></td>
+          <td>发送失败、丢弃条数、补发条数、离线时长</td>
+          <td>断链期间丢了多少、恢复后补回来多少</td>
+        </tr>
+        <tr>
+          <td><strong>接入前置</strong></td>
+          <td>未映射点、重复序号、死信、闸门丢弃</td>
+          <td>有多少数据在翻译这一步就没过去</td>
+        </tr>
+        <tr>
+          <td><strong>告警判定</strong></td>
+          <td>产事件失败</td>
+          <td>判定出来了，但没发到下游</td>
+        </tr>
+        <tr>
+          <td><strong>告警推送</strong></td>
+          <td>中继发布失败、中继解码失败、推送失败</td>
+          <td>告警在最后一段掉了多少</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这一类里最有价值的是<strong>推送那三个数</strong>，因为那里丢一条不会有任何报错——连接正常、消费正常、进程健康。判读法是一个等式链：单实例时，<strong>收到的 ≈ 发布的、推出去的 ≈ 收到的</strong>；如果"收到"恒为零而"发布"在涨，说明中继没接上，各实例在自己跟自己玩。</p>
+
+    <h3>② 跟不跟得上：积压类</h3>
+
+    <p>这一类只有三个层次，但每一层的单位不同，看错了就会得出相反结论：</p>
+
+    <ul>
+      <li><strong>消息层的积压</strong>：每分区 lag，十五秒刷新一次。它是唯一能反映"消费落后多少"的权威数字；</li>
+      <li><strong>进程内的积压</strong>：待处理点数、缓冲批数、以及<strong>最旧一条等了多久</strong>。前两个是"有多少"，最后一个是"有多急"——数据量大的时候前者吓人但无害，后者才是要报警的；</li>
+      <li><strong>边缘的积压</strong>：缓冲字节数、缓冲批数、最旧未发序号距今秒数。断链之后这三个会一起涨，恢复后要一起落。</li>
+    </ul>
+
+    <blockquote>
+      积压要看「最旧的那一条等了多久」，不是「一共有多少条」。<br>
+      一万条各等一秒，和一条等了十分钟，是两种完全不同的故障。
+    </blockquote>
+
+    <h3>③ 数据新不新：时延类</h3>
+
+    <p>这一组只有三个数，但每一个都必须在：</p>
+
+    <ul>
+      <li><strong>端到端延迟的分位</strong>：按路线分开（实时 / 告警 / 历史 / 补发），各算 p50 / p95 / p99。分位必须用直方图或计时器算，<strong>瞬时读数算不出 p99</strong>——这是一个很容易一次性做错、之后一直错下去的地方；</li>
+      <li><strong>时钟偏移计数</strong>：端到端延迟算出来是负数，说明两端时钟没对上。这类错误不该被当成"延迟很低"，应该单独计数；</li>
+      <li><strong>陈旧设备数</strong>：有多少台设备的最后一个值已经过期。它回答的是"页面上的数字到底有多新"。</li>
+    </ul>
+
+    <p>第三个数值得单独说：它不看"有没有数据"，只看"多旧"。一条永远返回旧值的链路，在所有"有没有"的检查里都是健康的。</p>
+
+    <h3>④ 对不对：正确性类（最容易被漏掉）</h3>
+
+    <p>前三类回答"系统好不好"，这一类回答"数据对不对"。前者坏了会变慢、会积压；后者坏了<strong>什么都不显示</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>非零意味着什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>可见范围读取缺失</strong></td><td>上游没有给这个用户投影——不是"他没权限"，两者前端表现完全一样：都收不到告警</td></tr>
+        <tr><td><strong>订阅被拒</strong></td><td>前端在自己拼 topic，绕过了服务端算出来的那份清单</td></tr>
+        <tr><td><strong>快照被截断</strong></td><td>重连后拉到的活跃集<strong>不完整</strong>，该分页或按场站过滤，而不是调大上限</td></tr>
+        <tr><td><strong>确认门拦掉的告警</strong></td><td>持续确认窗口把真实故障的边沿吃掉了——这是该功能<strong>唯一的漏报留痕</strong></td></tr>
+        <tr><td><strong>结果被截断</strong></td><td>算出来的数偏小，而且看着完全正常</td></tr>
+        <tr><td><strong>联调注入计数</strong></td><td>非零 = 有人打开了联调端点。生产环境它必须恒为零</td></tr>
+      </tbody>
+    </table>
+
+    <p>这六个指标有一个共同点：<strong>它们平时都是零</strong>。零是好事，但"零"和"这条管线根本没接上"长得一样——所以每一个都要能被验证一次（这一点上一篇讲过，这里不重复）。</p>
+
+    <h2>三、从这些指标里长出来的四条纪律</h2>
+
+    <p>上面那张清单不是一次设计出来的，是被坑出来的。归纳成四条：</p>
+
+    <p><strong>第一条：同一个名字，可能不是同一件事。</strong>比如"死区里被拦下的点数"——一个是<strong>每次评估都加一</strong>的周期计数，只回答"死区在不在动"；另一个是<strong>首次进入死区</strong>的精确次数，回答"到底省下了多少条告警"。两个都叫"拦下"，混用就会得出差一个数量级的结论。</p>
+
+    <p><strong>第二条：窗口量不要挂成瞬时读数。</strong>有些量是"窗口内取走即清零"的，比如抖动统计。挂成仪表以后，抓到的很可能是刚清零那一刻的 0，于是看起来一切正常。这类量要么暴露成累计值，要么就不要挂。</p>
+
+    <p><strong>第三条：分布里带零会拉低分位。</strong>一次调用返回多少条——这个分布如果每次都记（包括返回 0 的那些），p50 会被大量零拉下来。判断风暴要看<strong>上尾</strong>，不是看中位数。</p>
+
+    <p><strong>第四条：客户端算的分位，不能跨实例聚合。</strong>分位不是可加的。多副本各自算 p99 再平均，得到一个没有意义的数。要真实的分位，只能把直方图桶聚上来再算。</p>
+
+    <p>还有一条不算纪律但很实用：<strong>同名指标可能来自两个进程</strong>。判定段和业务段共用一个前缀，靠全局标签区分。看推送相关的东西时如果看错了进程，会得出"一条都没推出去"的惊悚结论。</p>
+
+    <h3>最后：监控自己的监控</h3>
+
+    <p>指标管线本身也会坏——采集断了、某个计数器恒为零、看板查询写错了。这时候最危险的不是看不到，而是<strong>看到一片平静</strong>：所有曲线都很平，所有数都是零，而系统其实早就没人看了。</p>
+
+    <p>三个办法，从便宜到贵：</p>
+
+    <ul>
+      <li><strong>自证心跳</strong>：每个进程上报一个"我还活着、而且在上报"的计数，而不是靠"没有异常上报"去推断。前者坏了看得见，后者坏了看不出来；</li>
+      <li><strong>盯住基数</strong>：指标自己的序列数要监控——它和业务数据一样会膨胀，而膨胀的后果是整个监控系统一起变慢，最后连"哪里慢"都查不出来；</li>
+      <li><strong>定期对账</strong>：指标说"处理了一万条"，就找上游的计数比一次。两边对不上，说明中间某一段的计数是假的——这比任何阈值都可靠。</li>
+    </ul>
+
+    <h2>四、日志：成本不在常态，在故障态</h2>
+
+    <p>日志这一块，最容易犯的错是"按常态估成本"。真实情况是反的。</p>
+
+    <h3>常态账</h3>
+
+    <p>这条链路的日志策略是<strong>每层每 30 秒打一行汇总</strong>，加上关键事件（首现的异常、结构变更、启动参数）。按六七个组件算，一天大约一万七千行，几十兆——完全可以忽略。</p>
+
+    <h3>故障账</h3>
+
+    <p>真正的问题是故障态。<strong>我们实测过一次：某个下游完全不可用，每次写入失败都打一整段异常堆栈——四十分钟，日志涨到 9.8G</strong>，连 `grep` 都被 OOM 杀掉了。</p>
+
+    <p>算一下：9.8G / 40 分钟 ≈ <strong>4 MB/s</strong>。如果这个故障持续一天，就是 350 GB；持续一个月，是 10 TB 级。而它发生的时候，恰恰是磁盘可能已经紧张的时候。</p>
+
+    <blockquote>
+      日志的成本不由平时的量决定，由「一次故障能写多少」决定。
+    </blockquote>
+
+    <h3>所以控制点不在存储，在打印</h3>
+
+    <p>我们的日志没有配落盘与滚动——输出交给 systemd 或容器运行时，应用层控制不了总量。这不是疏忽，而是承认一件事：<strong>只要允许"每次失败都打全栈"，任何滚动策略都会被冲垮。</strong></p>
+
+    <p>三条做法，按重要性排序：</p>
+
+    <ol>
+      <li><strong>同一个异常只打一次全栈</strong>，之后每 N 次打一行摘要。上面那次 9.8G，靠的就是这一条止住的；</li>
+      <li><strong>高频路径禁止逐条打日志</strong>。每秒百万点的路径上，"每条一行"不是性能问题，是直接把日志系统写死；</li>
+      <li><strong>把"想知道的事"做成指标，而不是日志。</strong>日志用于事后定位一条具体的记录，指标用于回答"有多少"——用错了，量级差六七个数量级。</li>
+    </ol>
+
+    <h2>五、追踪：这类系统里默认是断的</h2>
+
+    <p>三类信号里，追踪在同步调用链上最成熟，在这条链路上却最脆弱。原因不是工具不好，是<strong>链路上有三处断点</strong>。</p>
+
+    <h3>断点一：入口的 trace 来自别处</h3>
+
+    <p>链路的起点是一条 MQTT 报文。它没有 trace 头，也不该有——设备不会为你的链路埋点。所以追踪的第一个 span 是<strong>订阅端凭空起的</strong>，它不知道自己承接了谁的因果。</p>
+
+    <p>更麻烦的是断链补发：一批数据可能是十分钟前产生的，如果按到达时间起 trace，时间轴会整体错位。</p>
+
+    <h3>断点二：跨消息队列，父子关系消失</h3>
+
+    <p>这是最典型的一处。同步调用里，下游的 span 由上游的 header 带出来；而消息队列是<strong>存储转发</strong>的——生产完就返回了，消费发生在几秒甚至几小时后，从属于另一个进程的另一条线程。</p>
+
+    <p>所以默认情况下，消费端的 span 是一棵新的树的根，而不是生产端的子节点。要接上，必须<strong>把 trace 标识塞进消息头</strong>，由消费端读出来重新挂接。这不是框架能自动解决的问题，是一条必须在协议层做的约定。</p>
+
+    <h3>断点三：定时任务没有上游</h3>
+
+    <p>这一层还有一类由时间驱动的处理：通信中断判定、窗口聚合、对账扫描。它们不是被某条数据触发的，因此天然没有上游 span——如果强行要求"每条链路都有根"，这类任务只能造假。</p>
+
+    <p>正确的做法是让它们<strong>自成一棵树</strong>，根节点标注"定时触发"，而不是硬挂到某条数据下面。</p>
+
+    <h3>三条路，成本递增</h3>
+
+    <table>
+      <thead>
+        <tr><th>做法</th><th>能回答</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>业务 id 贯穿</strong><br>（事件 id / 设备序号）</td>
+          <td>「这条数据/这条告警，在各层留下了什么」</td>
+          <td>最低，只需在各层日志与指标里带上同一个 id</td>
+        </tr>
+        <tr>
+          <td><strong>trace 标识透传</strong><br>（写进消息头）</td>
+          <td>同上，且能自动串成一张调用图</td>
+          <td>要改生产与消费两端，且要约定标识的传播规则</td>
+        </tr>
+        <tr>
+          <td><strong>全链路采集</strong><br>（OTLP 上报 + 存储）</td>
+          <td>完整的时序与耗时分布，能看扇出与热点</td>
+          <td>最高：采集开销、存储成本、采样策略都要设计</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>我的经验是：<strong>在这类系统里，第一条的性价比远高于后两条</strong>。因为排障时真正的问题是"这条数据去哪了"，而不是"哪一段慢了 3 毫秒"——而且业务 id 本来就要在消息里传，不增加任何传输成本。</p>
+
+    <p>反过来，如果连业务 id 都没有，那先别急着上追踪工具：一条链路里存在三种 id（设备、批次、事件），谁也追不上谁，接上追踪也只是把三棵树画在一张图上。</p>
+
+    <h2>六、看板分三层</h2>
+
+    <p>指标齐了不等于能看懂。同一个数放在不同的屏上，作用完全不同。我们最后按"回答哪个问题"把看板分了三层：</p>
+
+    <table>
+      <thead>
+        <tr><th>层</th><th>放什么</th><th>谁看</th><th>最常见的错误</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>L1 现在怎么样</strong></td>
+          <td>最新数据距今多久、今天的告警发出多少条、当前活跃告警数</td>
+          <td>值班</td>
+          <td>把 CPU、GC、线程数塞进这一层</td>
+        </tr>
+        <tr>
+          <td><strong>L2 有没有坏</strong></td>
+          <td>各层损失计数、积压、重连、失败数</td>
+          <td>值班 + 开发</td>
+          <td>用成功率代替差量</td>
+        </tr>
+        <tr>
+          <td><strong>L3 坏在哪</strong></td>
+          <td>每实例、每分区、每设备的明细</td>
+          <td>开发</td>
+          <td>把明细全堆在 L1，导致没人看</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>三层之间是"下钻"的关系，不是并列的：<strong>L1 发现不对 → L2 判断是哪一类 → L3 定位到具体实例</strong>。</p>
+
+    <p>举个具体的路径：L1 上看到"最新数据距今 12 分钟"，知道有问题，但它不告诉你在哪。下到 L2，看到消费积压在涨、而损失计数没动——说明不是丢数据，是跟不上。再下到 L3，看到积压集中在某三个分区，而它们恰好落在同一个实例上，那就是那个实例的问题。</p>
+
+    <p>两个容易犯的错：</p>
+
+    <ul>
+      <li><strong>把 L3 的图设成告警。</strong>它太细，设为告警会天天响；它的用途是"人已经知道有问题了，来这里找位置"；</li>
+      <li><strong>在 L1 上放资源指标。</strong>CPU 高不高是工程师关心的事，值班的人关心的是"数据还新不新"。混在一起，第一层就失去了"一眼判断"的价值。</li>
+    </ul>
+
+    <h2>七、边界：什么时候不必这么细</h2>
+
+    <ul>
+      <li><strong>规模小、人肉可见。</strong>几台设备、一面屏、一个人值班，肉眼看比任何看板都快。</li>
+      <li><strong>数据可丢。</strong>损失类指标的价值直接归零——都没有"应当到达"的概念了，也就谈不上"少了多少"。</li>
+      <li><strong>只有一条链路、没有异步。</strong>追踪的复杂度主要来自跨进程与跨存储；同步单体里，一张调用栈就够了。</li>
+      <li><strong>还没到需要"回答四个问题"的阶段。</strong>先有一组能复现的压测数据，比先建一套指标更值钱。</li>
+    </ul>
+
+    <p>最后留一句判断：<strong>如果一个指标你说不出"它非零时我该做什么"，那它就不该在面板上。</strong>面板上的每一个数，都应该对应一个动作——要么报警，要么定位，要么验收。答不出来的，删掉比留着好。</p>
+
+    <h2>下一篇</h2>
+
+    <p>这一篇讲的是"信号怎么用"。下一篇换个角度，把这条链路上<strong>真正难的地方</strong>摊开：不是某个中间件不会用，而是几类反复出现的结构性矛盾——单位、顺序、状态、边界。每条给一个判据，而不是一份操作手册。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
