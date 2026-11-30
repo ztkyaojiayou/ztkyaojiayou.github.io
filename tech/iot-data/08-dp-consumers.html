@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DP 五路消费：为什么一份数据要读五遍 - IoT 高并发实时数据链路</title>
+  <title>DP 五路消费：为什么一份数据要读五遍 - IoT 高并发实时数据系统</title>
   <meta name="description" content="历史、实时、告警、派生四条消费链路的节奏完全不同，更关键的是：它们的幂等语义必须不一样。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -29,7 +29,7 @@
   <article class="post-body">
 
     <h1>DP 五路消费——为什么一份数据要读五遍</h1>
-    <div class="post-meta">IoT 高并发实时数据链路 · 第 8 篇</div>
+    <div class="post-meta">IoT 高并发实时数据系统 · 第 8 篇</div>
 
     <div class="takeaway">
       <p>同一份报文，被四个消费者各读一遍。看起来是重复劳动，实际上是<strong>把四种节奏拆开</strong>——如果合并成一路，最慢的那件事会绑住所有人。</p>

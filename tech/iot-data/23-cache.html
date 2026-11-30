@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>缓存设计：两级缓存，抗下每秒百万次查表 - IoT 高并发实时数据链路</title>
+  <title>缓存设计：两级缓存，抗下每秒百万次查表 - IoT 高并发实时数据系统</title>
   <meta name="description" string="true">本地一级挡住每秒百万次查表，共享一级让 N 个进程不必各回源一次——两级缓存怎么分工、键怎么设计、失效怎么传播。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -29,7 +29,7 @@
   <article class="post-body">
 
     <h1>缓存设计——两级缓存，抗下每秒百万次查表</h1>
-    <div class="post-meta">IoT 高并发实时数据链路 · 第 23 篇</div>
+    <div class="post-meta">IoT 高并发实时数据系统 · 第 23 篇</div>
 
     <div class="takeaway">
       <p>"加个 Redis 挡一挡"是一句话，真做起来是一堆具体决定：<strong>键怎么拼、装 Hash 还是 String、什么时候删、什么时候写穿、TTL 给多少</strong>。这一篇不聊概念，直接把生产里的键结构和数字摊开。</p>
