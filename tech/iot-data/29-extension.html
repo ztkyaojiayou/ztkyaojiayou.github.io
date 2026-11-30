@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>延伸篇：C 端 IoT——同样是海量设备，为什么架构几乎相反 - IoT 高并发实时数据链路</title>
+  <meta name="description" content="亿级设备、设备直连、只回答「现在是什么」。把 C 端的数算一遍，会得到两个看似矛盾的结果：写入多三个数量级，主存储少两个半数量级。差别不在技术，在数据语义。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>延伸篇——C 端 IoT：同样是海量设备，为什么架构几乎相反</h1>
+    <div class="post-meta">IoT 高并发实时数据链路 · 延伸篇</div>
+
+    <div class="takeaway">
+      <p>前面二十八篇讲的是一条 B 端链路：万级设备、百万测点、数据要留三年。这篇换一个场景——<strong>亿级设备，只回答「现在是什么」</strong>。</p>
+      <p>结论不是「哪边更先进」，而是：<strong>只要数据语义不同，存储介质、保留期、幂等位置、补发方向、甚至心跳去哪，全部要重排</strong>。中间的差别，一条判据就能推完。</p>
+    </div>
+
+    <p><em>说明：本文是一次<strong>推演</strong>，不是某个平台实现细节的说明——C 端平台的内情公开得很少，写具体了就是编。所有假设我都标在文中，读者可以换成自己的参数重算。系统与规模做过脱敏处理。</em></p>
+
+    <h2>一、两个场景摆在一起</h2>
+
+    <p>我们这个场景，前面二十八篇已经讲透，这里只留一句话：<strong>1.2 万台设备、170 万个测点、一个场站一个边缘网关、数据留三年</strong>。整条链路都在回答一个问题——「三个月前那一刻是多少」。</p>
+
+    <p>C 端家居是另一回事。假设一亿台设备：灯、插座、空调、门锁、温湿度计、摄像头。用户点一下 App 或者喊一声，要的是<strong>一秒内有反应</strong>；他想看的是「客厅灯现在是开着的」；他基本不关心三天前灯是不是开着的。整条链路在回答另一个问题——「现在是什么」。</p>
+
+    <p>把两边画在一起，结构的差别一眼就出来了：</p>
+
+    <figure>
+      <svg viewBox="0 0 960 600" role="img" aria-label="B 端集控与 C 端家居的链路结构对照">
+        <defs>
+          <marker id="ex1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <!-- 列标题 -->
+        <text x="230" y="28" text-anchor="middle" font-size="15" fill="#2c3e50">我们：B 端集控</text>
+        <text x="730" y="28" text-anchor="middle" font-size="15" fill="#2c3e50">C 端家居</text>
+
+        <!-- 中缝 -->
+        <line x1="480" y1="16" x2="480" y2="486" stroke="#e3e6ec" stroke-width="1" stroke-dasharray="4 4"/>
+
+        <!-- ===== 左列 ===== -->
+        <rect x="40" y="48" width="380" height="46" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="230" y="70" text-anchor="middle" font-size="13" fill="#2c3e50">现场设备</text>
+        <text x="230" y="87" text-anchor="middle" font-size="11" fill="#8a9199">Modbus / IEC 104，本身没有应用层 TCP/IP</text>
+
+        <path d="M230,96 L230,120" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+        <text x="240" y="113" font-size="11" fill="#667eea">60–120 条连接</text>
+
+        <rect x="40" y="126" width="380" height="46" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="230" y="148" text-anchor="middle" font-size="13" fill="#2c3e50">边缘网关（一个场站一个）</text>
+        <text x="230" y="165" text-anchor="middle" font-size="11" fill="#8a9199">采集、变位、死区、兜底、补发</text>
+
+        <path d="M230,174 L230,198" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+
+        <rect x="40" y="204" width="380" height="46" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="230" y="226" text-anchor="middle" font-size="13" fill="#2c3e50">MQTT 接入</text>
+        <text x="230" y="243" text-anchor="middle" font-size="11" fill="#8a9199">1–3 个节点，是全链路最闲的一层</text>
+
+        <path d="M230,252 L230,276" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+
+        <rect x="40" y="282" width="380" height="46" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="230" y="304" text-anchor="middle" font-size="13" fill="#2c3e50">Kafka</text>
+        <text x="230" y="321" text-anchor="middle" font-size="11" fill="#8a9199">存住 · 削峰 · 解耦 · 回放</text>
+
+        <path d="M230,330 L230,354" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+
+        <rect x="40" y="360" width="380" height="46" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="230" y="382" text-anchor="middle" font-size="13" fill="#2c3e50">五路消费 + 批算</text>
+        <text x="230" y="399" text-anchor="middle" font-size="11" fill="#8a9199">历史 / 快照 / 告警 / 派生 / 实时计算</text>
+
+        <path d="M230,408 L230,432" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+
+        <rect x="40" y="438" width="380" height="46" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="230" y="460" text-anchor="middle" font-size="13" fill="#2c3e50">时序库：追加写</text>
+        <text x="230" y="477" text-anchor="middle" font-size="11" fill="#3f9a63">34 GB/日 → 三年 37 TB</text>
+
+        <!-- ===== 右列 ===== -->
+        <rect x="540" y="48" width="380" height="46" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="730" y="70" text-anchor="middle" font-size="13" fill="#2c3e50">设备</text>
+        <text x="730" y="87" text-anchor="middle" font-size="11" fill="#8a9199">Wi-Fi / BLE 模组，本身就是 TCP/IP + TLS</text>
+
+        <path d="M730,96 L730,120" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+        <text x="740" y="113" font-size="11" fill="#c5851a">≈ 1 亿条连接</text>
+
+        <rect x="540" y="126" width="380" height="46" rx="8" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="730" y="148" text-anchor="middle" font-size="13" fill="#2c3e50">接入集群（几百个节点）</text>
+        <text x="730" y="165" text-anchor="middle" font-size="11" fill="#8a9199">连接数决定节点数，与吞吐无关</text>
+
+        <path d="M730,174 L730,198" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+
+        <rect x="540" y="204" width="380" height="46" rx="8" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="730" y="226" text-anchor="middle" font-size="13" fill="#2c3e50">连接路由表</text>
+        <text x="730" y="243" text-anchor="middle" font-size="11" fill="#8a9199">deviceId → 节点地址，下行必读</text>
+
+        <path d="M730,252 L730,276" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+
+        <rect x="540" y="282" width="380" height="46" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="730" y="304" text-anchor="middle" font-size="13" fill="#2c3e50">转发层</text>
+        <text x="730" y="321" text-anchor="middle" font-size="11" fill="#8a9199">要"转得动、别堵住"，不要求"存得住"</text>
+
+        <path d="M730,330 L730,354" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+
+        <rect x="540" y="360" width="380" height="46" rx="8" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="730" y="382" text-anchor="middle" font-size="13" fill="#2c3e50">设备影子：覆盖写</text>
+        <text x="730" y="399" text-anchor="middle" font-size="11" fill="#8a9199">desired / reported / delta</text>
+
+        <path d="M730,408 L730,432" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
+
+        <rect x="540" y="438" width="380" height="46" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="730" y="460" text-anchor="middle" font-size="13" fill="#2c3e50">窄通道：安全事件 / OTA</text>
+        <text x="730" y="477" text-anchor="middle" font-size="11" fill="#8a9199">量很小，但一条都不能丢</text>
+
+        <!-- ===== 底部对照 ===== -->
+        <text x="230" y="512" text-anchor="middle" font-size="12" fill="#3f9a63">写入 400 条/秒 · 主存储 37 TB</text>
+        <text x="230" y="532" text-anchor="middle" font-size="12" fill="#8a9199">数据的量由时间决定</text>
+
+        <text x="730" y="512" text-anchor="middle" font-size="12" fill="#c5851a">写入 17 万条/秒 · 主存储 100 GB</text>
+        <text x="730" y="532" text-anchor="middle" font-size="12" fill="#8a9199">数据的量由设备数决定</text>
+
+        <text x="480" y="578" text-anchor="middle" font-size="13" fill="#2c3e50">写入多三个数量级，主存储少两个半数量级</text>
+      </svg>
+      <figcaption>左边每一层都在为「留得下」服务，右边每一层都在为「找得到」服务。数字由下一节的推演得出</figcaption>
+    </figure>
+
+    <h2>二、先算一遍 C 端的数</h2>
+
+    <p>这一节不给结论，给算法。这类对照最容易变成「我听说某家平台怎么怎么样」，而那种说法既无法复核、也无法迁移。所以先把假设摆出来，每一步都能算第二遍——这也是第 3 篇和第 9 篇的做法：<strong>算不清的量级，说出来也不算数</strong>。</p>
+
+    <h3>六个假设</h3>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>假设</th><th>取值</th><th>为什么这么取</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>A1</td><td>活跃设备数</td><td>1 亿</td><td>量级假设，不指向任何具体厂商</td></tr>
+        <tr><td>A2</td><td>每设备状态上报频率</td><td>10 分钟一次</td><td>用户操作、传感器变化、周期上报混合后的均值</td></tr>
+        <tr><td>A3</td><td>心跳周期</td><td>5 分钟</td><td>C 端普遍偏长——原因在第 2 步就能看见</td></tr>
+        <tr><td>A4</td><td>单条状态消息</td><td>200 字节</td><td>MQTT 固定头 2 + topic 约 50 + JSON 载荷约 150</td></tr>
+        <tr><td>A5</td><td>单节点长连接数</td><td>20 万</td><td>受内存约束，第 1 步验证</td></tr>
+        <tr><td>A6</td><td>单连接内存开销</td><td>50 KB</td><td>TLS 会话状态 + 读写缓冲</td></tr>
+      </tbody>
+    </table>
+
+    <p>假设本身是可以被反驳的，这是故意的。比如 A2 在常在线推流的摄像头上完全不成立，但那种设备本来就不走「上报」模型，得单独算。这一节算的是<strong>典型家居设备</strong>：灯、插座、空调、传感器。</p>
+
+    <h3>第 1 步：连接数决定接入节点数</h3>
+
+    <blockquote>
+      1 亿条连接 ÷ 20 万条/节点 = <b>500 个节点</b><br>
+      单节点内存：20 万 × 50 KB = <b>10 GB</b>（仅连接本身，不含业务）
+    </blockquote>
+
+    <p>算到这里就能看出 A5 是不是合理：10 GB 只够放下连接，还没有任何业务对象。如果每连接再多存几十字节的会话状态，节点内存在 20–30 GB 量级，这已经是一个吃内存的进程了。所以 20 万条/节点不是保守估计，是偏乐观的。</p>
+
+    <p>这个结果有两层含义。<strong>第一层是量级</strong>：接入层是一个由几百个节点组成的集群，不是"多开几台机器"。<strong>第二层更重要</strong>：节点数由<strong>连接数</strong>决定，跟吞吐无关——这 500 个节点的 CPU 可能全都很闲，但一个都不能少，因为每个节点都持有一部分连接，而连接一旦断了，那台设备就"失联"了。</p>
+
+    <p>而我们的接入层是 1–3 个节点，第 5 篇里把它排在"全链路余量最大的一层"。同一个组件，在两端的位置完全相反。</p>
+
+    <h3>第 2 步：心跳是最大的流量源</h3>
+
+    <p>这一步是整篇推演里最反直觉的。先看三个周期的差别：</p>
+
+    <blockquote>
+      5 分钟一次：1e8 ÷ 300s ≈ <b>33.3 万条/秒</b><br>
+      1 分钟一次：1e8 ÷ 60s ≈ 167 万条/秒（×5）<br>
+      30 秒一次：1e8 ÷ 30s ≈ 333 万条/秒（×10）
+    </blockquote>
+
+    <p>也就是说，<strong>心跳周期每缩短一半，就多出一条百万级的流量线</strong>。它比状态上报本身还大——第 3 步会算出状态上报只有 16.7 万条/秒。所以 C 端的第一成本杠杆不是"把消息压小"，是"把心跳拉长"。</p>
+
+    <p>但更关键的不是周期，是<strong>心跳去哪</strong>。33 万条/秒如果全部转成后端消息，等于每天 288 亿条"设备还在"的记录——它不携带任何状态，却要占用接入、转发、消费、存储的每一环，而且没有任何业务价值。</p>
+
+    <p>所以 C 端的接入层必须让心跳<strong>就地终结</strong>：MQTT 的 PINGREQ 在 broker 内部处理、TCP keepalive 在内核处理，一条都不往后传。这不是优化，是架构前提——心跳一旦进了后端，后面所有层的成本都要乘上一个跟业务无关的系数。</p>
+
+    <p>对照一下我们：1.2 万 ÷ 30 秒 = 400 条/秒，而且<strong>必须进后端</strong>。因为在我们这里，心跳不是"连接保活"，而是"设备还活着"这个事实的唯一证据——它要参与判活、要触发通信中断告警、要写进运行日志。</p>
+
+    <blockquote>
+      同样是心跳：在一端是连接保活，在另一端是业务数据。
+    </blockquote>
+
+    <h3>第 3 步：状态上报进后端的量</h3>
+
+    <blockquote>
+      1e8 ÷ 600s ≈ <b>16.7 万条/秒</b><br>
+      16.7 万 × 200 B ≈ <b>34 MB/s</b><br>
+      34 MB/s × 86400s ≈ <b>2.9 TB/日</b>
+    </blockquote>
+
+    <p>注意最后一行：这是<strong>线上字节</strong>，不是落盘字节。这两者差得很远，下一步专门说。</p>
+
+    <h3>第 4 步：先把口径对齐，再下结论</h3>
+
+    <p>拿 2.9 TB/日 去和我们的 34 GB/日 比，会得出"C 端存储量是我们 85 倍"的荒唐结论。问题出在口径：我们的 34 GB/日是<strong>压缩后落盘</strong>的，而 2.9 TB/日 是<strong>未压缩的线上流量</strong>。这类错误在第 9 篇算容量时踩过——<strong>两个不同口径的数字放在一起，比出来的东西没有意义</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>口径</th><th>我们</th><th>C 端（推演）</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>线上字节</strong></td>
+          <td>≈1.1 MB/s（400 条 × 400 点 × 6.9 B，压缩后）</td>
+          <td>≈34 MB/s（16.7 万条 × 200 B，未压缩）</td>
+        </tr>
+        <tr>
+          <td><strong>落盘字节</strong></td>
+          <td><strong>34 GB/日</strong>，且随天数线性增长</td>
+          <td>影子约 <strong>100 GB</strong>，且<strong>不随天数增长</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>口径对齐之后，那个荒唐的结论消失了，取而代之的是一个真正值得解释的现象——它在下一条里。</p>
+
+    <h3>第 5 步：主存储差在哪</h3>
+
+    <blockquote>
+      C 端影子：1e8 × 1 KB = <b>100 GB</b>（覆盖写，跑一年还是 100 GB）<br>
+      我们时序库：34 GB/日 × 365 × 3 ≈ <b>37 TB</b>（追加写，跑三年就是 37 TB）<br>
+      37 TB ÷ 100 GB ≈ <b>370 倍</b>
+    </blockquote>
+
+    <p>这一步的关键不在数，在两个式子的形状：</p>
+
+    <blockquote>
+      状态的量由<b>设备数</b>决定，跟跑了多久无关；<br>
+      流水的量由<b>时间</b>决定，跟设备数无关。
+    </blockquote>
+
+    <p>这句话是整个对照的地基。后面所有的差异——存储介质、保留期、幂等方向、补发策略、能不能用 retained——都是它的推论。</p>
+
+    <h3>第 6 步：把两个反差并排</h3>
+
+    <blockquote>
+      进后端报文：16.7 万 ÷ 400 ≈ <b>×425</b>（含心跳则 ×1250）<br>
+      主存储：100 GB ÷ 37 TB ≈ <b>÷370</b>
+    </blockquote>
+
+    <p>写入多三个数量级，主存储少两个半数量级。这两个数放在一起像是矛盾，但它们量的不是同一种东西——一个是<strong>流量</strong>，一个是<strong>留存</strong>。一个系统可以流量极大而留存极小，这正是"状态"的定义。</p>
+
+    <h3>第 7 步：成本落在哪，决定优化单位</h3>
+
+    <blockquote>
+      我们：一条报文 400 个点，减 10% 的点 ≈ 省 <b>0.11 MB/s</b><br>
+      C 端：一条消息 200 字节，减 10% 的条 ≈ 省 <b>3.4 MB/s</b>
+    </blockquote>
+
+    <p>这就是为什么两边的"优化"长得完全不一样：我们的旋钮是<strong>死区、变位、兜底</strong>，调的是"每个点发不发"；C 端的旋钮是<strong>心跳周期、上报合并</strong>，调的是"每条消息值不值得发"。它们是同一件事的两种计量单位——<strong>我们的单位是点，C 端的单位是条</strong>。</p>
+
+    <h3>推演的三句结论</h3>
+
+    <ol>
+      <li>接入层的规模由<strong>连接数</strong>决定，跟吞吐无关；</li>
+      <li>主存储的量由<strong>数据语义</strong>决定，跟写入量无关；</li>
+      <li>优化单位由<strong>计费口径</strong>决定，跟技术难度无关。</li>
+    </ol>
+
+    <p>后面三节，就是这三句话各自的展开。</p>
+
+    <h2>三、判据一：数据是流水，还是状态</h2>
+
+    <p>把第二节的数放在一起看，会得到一件怪事：C 端的写入量是我们的四百多倍，主存储却只有我们的三百七十分之一。要解释它，只需要问一个关于单条数据的问题：</p>
+
+    <blockquote>
+      这一条，会被下一条覆盖吗？
+    </blockquote>
+
+    <p>会——那就是<strong>状态</strong>。灯现在是开是关，来一条新状态就顶掉旧的，旧的那条没有任何保留价值。<br>
+    不会——那就是<strong>流水</strong>。某一秒的有功功率是一个独立事实，后面再来一百条也顶不掉它，因为"三个月前那一刻是多少"这个问题只能靠它回答。</p>
+
+    <p>这一条判据，能推出至少五件事：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>流水（我们）</th><th>状态（C 端）</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>存储</strong></td>
+          <td>追加写，时序库</td>
+          <td>覆盖写，KV / 文档库</td>
+        </tr>
+        <tr>
+          <td><strong>保留期</strong></td>
+          <td>三年，因为业务要回答"三个月前"</td>
+          <td>覆盖即清；历史是附属品，只看几天</td>
+        </tr>
+        <tr>
+          <td><strong>幂等方向</strong></td>
+          <td><strong>上行</strong>去重：seq 落盘，重启后接着判</td>
+          <td><strong>下行</strong>去重：指令 id，防用户重复点</td>
+        </tr>
+        <tr>
+          <td><strong>断网恢复</strong></td>
+          <td><strong>必须补发</strong>，还要独立 Topic 隔离</td>
+          <td>直接丢弃，重连后报一次当前状态就够</td>
+        </tr>
+        <tr>
+          <td><strong>MQTT retained</strong></td>
+          <td><strong>禁用</strong></td>
+          <td><strong>正好就是它</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>最后一行值得单独说，因为它是一个可以被验证的具体配置，而不是抽象原则。retained 的语义是「这个 topic 上只保留最后一条消息，新订阅者一进来就拿到它」——<strong>它天生就是状态语义的实现</strong>。</p>
+
+    <p>在我们的链路上开 retained，等于每台设备只留最后一帧：历史全被顶掉，第 9 篇那套三年时序一天都存不下来。而在 C 端，用户刚打开 App 时，他需要立刻知道灯的状态——如果不开 retained、又不查影子，他就只能等下一次上报，页面先空十秒钟。</p>
+
+    <blockquote>
+      同一个开关，在一端是事故，在另一端是首选。
+    </blockquote>
+
+    <p>还有一个推论容易被忽略：<strong>消费者数量</strong>。我们的五路之所以成立，是因为同一份数据要回答五个不同的问题——存三年、看现在、判越限、换密度、算指标。C 端只有"现在是什么"这一个问题，所以五路塌缩成一路：更新影子。派生、批算、实时计算在 C 端基本不存在，因为没有考核、没有结算，也就没有"区间累计"这种需求。</p>
+
+    <blockquote>
+      多路消费不是架构的高级形态，是业务问题的数量决定的。
+    </blockquote>
+
+    <h2>四、判据二：设备有没有 IP 能力</h2>
+
+    <p>第三节解释的是"存什么"。这一节解释"怎么连进来"，而它的答案几乎完全由物理条件决定。</p>
+
+    <p>我们的设备说的是 Modbus-RTU、IEC 104 这样的现场总线/规约。它们自己不会说 TCP/IP——一根串口线上挂着十几台设备，靠地址轮询，谁也没有 IP 地址。所以<strong>必须有一个东西替它们说话</strong>，那就是边缘网关。它不是我们为了架构好看加的中间层，是设备能力的直接后果。</p>
+
+    <p>消费设备的处境正好相反。Wi-Fi 模组、BLE 模组、Cat.1 模组本身就是"TCP/IP 栈 + TLS"，它出厂就会连云。所以那边不需要网关替它说话——Zigbee、Thread 那种户内网关确实存在，但它的数量跟<strong>户数</strong>走，不跟设备数走，那是完全另一个量级。</p>
+
+    <p>于是有了第一节图里那个最刺眼的差异：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>我们</th><th>C 端</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>连接端点</strong></td><td>边缘网关</td><td>设备本身</td></tr>
+        <tr><td><strong>连接数跟谁走</strong></td><td><strong>场站</strong>（60–120）</td><td><strong>设备</strong>（≈1 亿）</td></tr>
+        <tr><td><strong>两者差</strong></td><td colspan="2" style="text-align:center">六个数量级</td></tr>
+      </tbody>
+    </table>
+
+    <p>由此推出两件事。</p>
+
+    <p><strong>第一，接入层的位置反转。</strong>第 5 篇里我们算过：接入层只有百来条连接、几条报文级别的吞吐，是全链路余量最大的一层，所以那篇的重点是"MQTT 管接进来、Kafka 管存得住"，而不是怎么扛住连接。在 C 端，这一层是整个系统最贵的部分——几百个节点、每个节点几万到几十万条 TLS 长连接、心跳就在这一层终结。</p>
+
+    <p><strong>第二，"有状态"从无所谓的属性变成了组织原则。</strong>我们的 MQTT broker 其实也是持有连接的，但因为只有一百来条，这个"有状态"不带来任何设计压力。当连接变成一亿条，<strong>"这条连接现在挂在哪个节点上"</strong>就变成了一条必须能被全局查询的信息——因为下行指令得送到那台设备所在的节点。这就是下一节的第一块。</p>
+
+    <h2>五、C 端独有的三块</h2>
+
+    <h3>① 连接路由表</h3>
+
+    <p>它的形态极简单：一个全局 KV，键是设备 id，值是"它现在连在哪个接入节点"。但简单的东西在这个量级上会变得不简单，因为读写两边的要求不同：</p>
+
+    <ul>
+      <li><strong>读</strong>：每次下发指令都要读一次。按 5000 万用户、人均每天 20 次操作估算，平均 1.2 万次/秒，高峰再乘两三倍；</li>
+      <li><strong>写</strong>：每次连接建立或断开都写一次。假设每天 5% 的设备重连，1e8 × 5% ÷ 86400 ≈ 58 次/秒，峰值几百次；</li>
+      <li><strong>要求</strong>：不是"最终一致"，而是<strong>必须准到能路由</strong>——读到旧值，指令就发到了错误的节点，那台设备永远收不到，而发送方收到的可能还是一个"已投递"。</li>
+    </ul>
+
+    <p>读远多于写，所以可以用缓存和一致性策略去扛；但"读到旧值就静默丢失"这件事，决定了它不能像普通缓存那样容忍过期。这是一个典型的<strong>读多写少、但写不能错</strong>的结构。</p>
+
+    <p>我们体系里没有这个位置，理由很干脆：<strong>我们的数据是广播给消费者的。</strong>一条遥测上来的事，历史和快照都要，但它们不关心这条数据来自哪台网关、连在哪个节点。既然没有点对点的下行，就不需要一个"设备在哪"的全局索引。</p>
+
+    <h3>② desired / reported / delta</h3>
+
+    <p>C 端的下行动作会遇到一个我们很少面对的处境：<strong>设备可能不在线</strong>。用户按了"关灯"，但灯离线了。指令不能丢，也不能报错——用户不关心技术细节，他只想知道"我按了到底算不算数"。</p>
+
+    <p>解法是把两份状态分开存：</p>
+
+    <ul>
+      <li><strong>desired</strong>：用户想要的状态（关）；</li>
+      <li><strong>reported</strong>：设备上次上报的状态（开）；</li>
+      <li><strong>delta</strong>：两者的差异（需要关）。</li>
+    </ul>
+
+    <p>设备上线后先比对 delta，发现要关，就自己执行。整个过程里，云端从不"重试一条指令"——它只是维护了一个"期望"与"事实"的差值，让设备在能执行的时候自己收敛。</p>
+
+    <p>这套东西在我们这儿是<strong>刻意不做的</strong>。原因不是技术，是规矩：工业现场的遥控必须由人确认结果，不能允许设备凭一份"期望状态"自己去动。所以我们的遥控靠的是"发出去、等回执、失败人工重试"，而不是影子收敛。</p>
+
+    <p>有意思的是，这和第 21 篇是同一个哲学问题的两种答案：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>我们的答案</th><th>C 端的答案</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>要解决什么</strong></td><td>没有分布式事务，怎么让多路消费最终一致</td><td>设备离线，怎么让用户意图最终生效</td></tr>
+        <tr><td><strong>靠什么收敛</strong></td><td>幂等 + 可重放 + 每一段留账</td><td>desired 与 reported 的版本比较</td></tr>
+        <tr><td><strong>谁负责收敛</strong></td><td>服务端</td><td><strong>设备端</strong></td></tr>
+        <tr><td><strong>为什么这么选</strong></td><td>每一步都要能对账</td><td>用户按了就必须算数</td></tr>
+      </tbody>
+    </table>
+
+    <h3>③ OTA</h3>
+
+    <p>C 端的固件升级是日常动作：海量设备并发下载、分批灰度、版本上报、失败回滚。它是一个独立的巨型子系统——分发要走 CDN，灰度要按批次和地域控制，每一台设备当前跑什么版本要能查、要能统计。</p>
+
+    <p>我们这边的对应物是<strong>点表变更</strong>：改一次测点映射，要确保上万台设备在某个时刻之后对得上。但处理方式完全不同——我们是"人工排期 + 先同步再上送"，一年改几次，靠流程保证；C 端升级的是<strong>设备里的代码</strong>，风险高得多（升坏了设备变砖，要现场返修），所以必须自动化、必须灰度、必须能回滚。</p>
+
+    <blockquote>
+      配置扩散可以靠流程，代码扩散只能靠机制。
+    </blockquote>
+
+    <h2>六、判据三：人在不在控制回路里</h2>
+
+    <p>这一条跟技术无关，但它决定了哪些组件存在、哪些组件不能存在。</p>
+
+    <p>我们在第 14 篇立过一条纪律：<strong>告警判定只产生事件，不执行动作。</strong>这条纪律的根因不在架构，在现场——工业设备的误动作会损坏设备，甚至伤人。所以判定与执行之间必须站一个人。</p>
+
+    <p>C 端不需要这个人。温度超过 30 度就开空调，检测到人走就关灯——这类"场景联动"在误动作时的代价是"空调开早了"，完全可接受。所以 C 端一定会有一个规则引擎，而且它是闭环的：命中的规则直接下发控制指令。</p>
+
+    <p>由此还带来一个关于告警的反转。<strong>我们的告警是运维工具，C 端的告警是产品功能。</strong></p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>我们</th><th>C 端</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>典型告警</strong></td><td>通信中断、越限、设备故障</td><td>烟雾报警、门锁被撬、水浸</td></tr>
+        <tr><td><strong>谁看</strong></td><td>运维值班</td><td>业主本人</td></tr>
+        <tr><td><strong>误报的代价</strong></td><td>一次无效出勤，可以接受</td><td>半夜被吓醒、信任崩塌，不可接受</td></tr>
+        <tr><td><strong>漏报的代价</strong></td><td>故障恶化</td><td>可能危及人身</td></tr>
+      </tbody>
+    </table>
+
+    <p>所以 C 端的告警通道是"量很小、但一条都不能丢"的窄通道，跟我们那套要处理告警风暴、要决议、要抑制的体系完全不同——它在结构上就简单得多，因为触发源少、接收方少。</p>
+
+    <p>还有一个反直觉的推论：<strong>C 端的"设备离线"根本不是一个告警。</strong>用户拔插头、换路由器、把设备送人，都是常态。如果把它当告警，等于天天误报，用户一个月就会关掉这个功能。所以那边只记录"最后在线时间"，页面上标灰，不报、不推、不算故障。</p>
+
+    <p>我们这边正相反：通信中断是我们最重要的告警之一，因为设备上了台账就是要连续运行的，掉线就是异常。同一个事件，一端的"常态"，就是另一端的"故障"。</p>
+
+    <h2>七、哪些其实是一样的</h2>
+
+    <p>讲了这么多差异，容易得出"两边是两套完全不同的技术"的印象。不是。真正被换掉的只是少数几个决策，其余的部分结构是共通的：</p>
+
+    <table>
+      <thead>
+        <tr><th>点</th><th>为什么两端都躲不掉</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>变化 + 死区 + 兜底</td><td>C 端叫"状态上报策略"，本质一样：温度变化没超过 0.5℃ 就不发</td></tr>
+        <tr><td>快照 / 影子</td><td>同一个组件，只是我们是附属、它是主存储</td></tr>
+        <tr><td>两段式（接入 + 转发）</td><td>结构都在，但<strong>理由相反</strong>：我们靠消息层"存住"流水，C 端只要求"转得动、别堵住"</td></tr>
+        <tr><td>「该订阅什么」由服务端算</td><td>我们第 16 篇是三级 destination，C 端是家庭 / 群组订阅</td></tr>
+        <tr><td>静默失败</td><td>C 端更隐蔽：用户以为是"设备离线"，其实是后台挂了</td></tr>
+        <tr><td>幂等 + 对账</td><td>位置不同，但都必须有一套</td></tr>
+      </tbody>
+    </table>
+
+    <p>收成一句：<strong>共性是"什么时候必须收敛"，差异是"收敛什么"。</strong>两端都在消除无信息量的传输——我们的标准是"值没变"，C 端的标准是"我早就知道了"。判据不同，机制就不同。</p>
+
+    <h2>八、边界与判据</h2>
+
+    <p>这张对照表不是万能钥匙，它有明确的失效区。最典型的是<strong>车联网</strong>：轨迹是流水（要能回放某一段走了哪里）、车况是状态（现在电量多少）、还有高频下行（远程控车）。三样它全有。真实系统大多是混合体，纯流水和纯状态只是两个端点。</p>
+
+    <p>所以别拿这张表去套系统，拿它去问三个问题：</p>
+
+    <ol>
+      <li><strong>一条数据丢了，下一条能顶上吗？</strong>能——状态，存储可以覆盖写、补发可以省；不能——流水，保留期、补发、幂等一样都不能少。</li>
+      <li><strong>你的设备能自己说 TCP/IP 吗？</strong>不能——网关是物理必然，连接数跟汇聚点走；能——连接数跟设备走，接入层会成为最贵的一层。</li>
+      <li><strong>误动作的代价是"多花点电"还是"设备损坏"？</strong>后者——判定只能出事件，人在回路里；前者——闭环联动是合理设计。</li>
+    </ol>
+
+    <p>三个问题的答案，基本决定了这套系统的形状。剩下的都是实现细节。</p>
+
+    <h2>最容易踩的坑</h2>
+
+    <p>这一节的坑，全部来自"把一端的正确答案搬到另一端"。</p>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>正确做法</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>历史只剩最后一帧，回放全空</td>
+          <td>把状态语义套到了流水上，用了 retained 或覆盖写</td>
+          <td>流水一律禁用 retained；确认介质是追加写</td>
+          <td>接收条数 vs 上送条数</td>
+        </tr>
+        <tr>
+          <td>百级连接却上了一套路由表</td>
+          <td>照抄 C 端组件，没先看连接数量级</td>
+          <td>按连接数选拓扑，不按"看起来更先进"选</td>
+          <td>连接数</td>
+        </tr>
+        <tr>
+          <td>自动联动误动了现场设备</td>
+          <td>把闭环控制搬进了工业场景</td>
+          <td>判定只产生事件，决策留给人</td>
+          <td>自动下发次数（应为 0）</td>
+        </tr>
+        <tr>
+          <td>心跳把后端压垮，业务数据反而没事</td>
+          <td>保活消息进了业务链路</td>
+          <td>心跳在接入层就地终结；或在边缘侧聚合</td>
+          <td>心跳消息占后端总量的比例</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>收尾</h2>
+
+    <p>主线二十八篇讲的是同一件事：<strong>一条每秒上百万点的链路，凭什么敢说自己没丢数据。</strong>而这一篇换了个问法：<strong>如果数据本来就不需要"不丢"，这套系统会长成什么样。</strong></p>
+
+    <p>答案是它会长得很不一样，但不是因为技术更先进，而是因为它要回答的问题更少。少掉"留三年"，就少掉了时序库、派生、批算；少掉"每个点都要判对"，就少掉了五路消费；多出"用户按了必须算数"，就多出了路由表和影子收敛。</p>
+
+    <p>所以最后留一句判断：<strong>架构不是审美，是问题清单的形状。</strong>看到一套自己不熟悉的架构，先别问"它为什么这么做"，先问"它在回答什么问题"——大多数看起来很怪的决策，在它自己的问题清单里都合情合理；大多数照抄失败，都是因为只搬了答案，没搬问题。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
