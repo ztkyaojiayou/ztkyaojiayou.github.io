@@ -176,6 +176,12 @@
           <td>温层（独立的序列空间）</td>
           <td><strong>从不重试</strong>——见下一节</td>
         </tr>
+<tr>
+<td><strong>实时计算</strong></td>
+<td>多个测点合成一个新测点</td>
+<td><strong>回灌同一条消息流</strong>（派生点就是普通点）</td>
+<td>不重试——这一帧算不出就等下一帧</td>
+</tr>
       </tbody>
     </table>
 
@@ -320,6 +326,7 @@
         <tr><td>实时路 lag 涨</td><td>页面上的值正在变旧，但数据没丢</td><td>先确认缓存可用，再考虑扩容</td></tr>
         <tr><td>告警路 lag 涨</td><td>告警正在延迟——这是五路里最要紧的</td><td>优先级最高，必要时先降规格保延迟</td></tr>
         <tr><td>派生路 lag 涨</td><td>窗口计算跟不上；<strong>超过一个窗口长度就会算错</strong></td><td>警惕"算错"而不只是"算慢"</td></tr>
+<tr><td>实时计算路 lag 涨</td><td>派生指标在变旧，而它是前四路的输入，会一起滞后</td><td>注意它<strong>净增</strong>点率，扩容要按总量算</td></tr>
       </tbody>
     </table>
 
