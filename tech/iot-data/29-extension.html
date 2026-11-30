@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>延伸篇：C 端 IoT——同样是海量设备，为什么架构几乎相反 - IoT 高并发实时数据链路</title>
-  <meta name="description" content="亿级设备、设备直连、只回答「现在是什么」。把 C 端的数算一遍，会得到两个看似矛盾的结果：写入多三个数量级，主存储少两个半数量级。差别不在技术，在数据语义。">
+  <meta name="description" content="亿级设备、Wi-Fi 直连与户内网关并存、只回答「现在是什么」。把 C 端的数算一遍，会得到两个看似矛盾的结果：写入多三个数量级，主存储少两个半数量级。差别不在技术，在数据语义。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -100,7 +100,7 @@
         <!-- ===== 右列 ===== -->
         <rect x="540" y="48" width="380" height="46" rx="8" fill="#fff" stroke="#d6dae3"/>
         <text x="730" y="70" text-anchor="middle" font-size="13" fill="#2c3e50">设备</text>
-        <text x="730" y="87" text-anchor="middle" font-size="11" fill="#8a9199">Wi-Fi / BLE 模组，本身就是 TCP/IP + TLS</text>
+        <text x="730" y="87" text-anchor="middle" font-size="11" fill="#8a9199">Wi-Fi 直连；BLE / Zigbee 经户内网关</text>
 
         <path d="M730,96 L730,120" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ex1)"/>
         <text x="740" y="113" font-size="11" fill="#c5851a">≈ 1 亿条连接</text>
@@ -347,7 +347,11 @@
 
     <p>我们的设备说的是 Modbus-RTU、IEC 104 这样的现场总线/规约。它们自己不会说 TCP/IP——一根串口线上挂着十几台设备，靠地址轮询，谁也没有 IP 地址。所以<strong>必须有一个东西替它们说话</strong>，那就是边缘网关。它不是我们为了架构好看加的中间层，是设备能力的直接后果。</p>
 
-    <p>消费设备的处境正好相反。Wi-Fi 模组、BLE 模组、Cat.1 模组本身就是"TCP/IP 栈 + TLS"，它出厂就会连云。所以那边不需要网关替它说话——Zigbee、Thread 那种户内网关确实存在，但它的数量跟<strong>户数</strong>走，不跟设备数走，那是完全另一个量级。</p>
+    <p>消费设备要分两类看。<strong>Wi-Fi、Cat.1 这类模组本身就是"TCP/IP 栈 + TLS"</strong>，出厂就会连云，确实不需要任何中间物。但 <strong>BLE Mesh、Zigbee、Thread 这些低功耗协议的设备，同样没有 IP 能力，同样必须有个东西替它们说话</strong>——户内网关做的，就是我们边缘网关做的同一件事。</p>
+
+    <p>所以准确的划分不是"有没有网关"，而是<strong>谁是那个说 TCP/IP 的端点</strong>：Wi-Fi 设备是它自己，低功耗设备是户内网关。连接数因此是「直连设备数 + 网关数」，而不是设备总数。</p>
+
+    <p>那这一层为什么还是最贵的？因为两边的<strong>汇聚密度</strong>差两个数量级。我们的一个边缘网关后面挂 100–200 台设备、约 2.8 万个测点，一台设备都不直连；一个户内网关后面挂十几到几十台设备，每台只有几个字段。同样是"把一批设备聚成一条连接"，密度差这么多，结果就是：一边连接数比设备数小两个数量级（60–120 比 1.2 万），另一边基本持平——网关只吃掉了小头，大头是 Wi-Fi 直连。</p>
 
     <p>于是有了第一节图里那个最刺眼的差异：</p>
 
@@ -356,8 +360,8 @@
         <tr><th></th><th>我们</th><th>C 端</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>连接端点</strong></td><td>边缘网关</td><td>设备本身</td></tr>
-        <tr><td><strong>连接数跟谁走</strong></td><td><strong>场站</strong>（60–120）</td><td><strong>设备</strong>（≈1 亿）</td></tr>
+        <tr><td><strong>连接端点</strong></td><td>边缘网关（唯一路径）</td><td>Wi-Fi 设备自己；低功耗设备走户内网关</td></tr>
+        <tr><td><strong>连接数跟谁走</strong></td><td><strong>场站</strong>（60–120）</td><td><strong>设备</strong>（≈1 亿，网关只占小头）</td></tr>
         <tr><td><strong>两者差</strong></td><td colspan="2" style="text-align:center">六个数量级</td></tr>
       </tbody>
     </table>
@@ -367,6 +371,24 @@
     <p><strong>第一，接入层的位置反转。</strong>第 5 篇里我们算过：接入层只有百来条连接、几条报文级别的吞吐，是全链路余量最大的一层，所以那篇的重点是"MQTT 管接进来、Kafka 管存得住"，而不是怎么扛住连接。在 C 端，这一层是整个系统最贵的部分——几百个节点、每个节点几万到几十万条 TLS 长连接、心跳就在这一层终结。</p>
 
     <p><strong>第二，"有状态"从无所谓的属性变成了组织原则。</strong>我们的 MQTT broker 其实也是持有连接的，但因为只有一百来条，这个"有状态"不带来任何设计压力。当连接变成一亿条，<strong>"这条连接现在挂在哪个节点上"</strong>就变成了一条必须能被全局查询的信息——因为下行指令得送到那台设备所在的节点。这就是下一节的第一块。</p>
+
+    <h3>一个我们体系里没有的概念：本地也是一条路</h3>
+
+    <p>户内网关还有第二份职责，而这份职责我们完全没有：<strong>断网的时候，本地也要能用</strong>。人体传感器触发走廊灯，这个动作可以整个在网关里走完，云根本不参与——它要等到设备下一次上报，才知道那盏灯亮过。</p>
+
+    <p>我们的网关不承担这个角色。它做采集、做上送、做补发，但所有"判断"都在平台侧：告警判定、指标计算、联动，一个都不下放。原因有两条——数据要集中才能判（延迟、越限、跨设备），以及<strong>不该有第二份权威</strong>：判断权一旦拆成两份，两边就都会有一份自己以为对的答案。</p>
+
+    <p>这个差别有三个很实际的设计后果：</p>
+
+    <ul>
+      <li><strong>同一份状态可能有两个来源。</strong>本地触发开的灯，云端是事后才知道的。所以影子的 reported 必须由设备说出来，云端不能因为"我下发过"就假设它开了——这一点在上一节讲超时的时候已经露过一次头。</li>
+      <li><strong>离线可用是产品要求，不是优化。</strong>用户家里网断了，灯还得能开。我们的系统断网就是断网：数据在网关缓冲、恢复后补发，但现场不会因为断网就"自己动起来"。</li>
+      <li><strong>协议里要有"本地"这个概念。</strong>Matter 这类标准把本地控制写进了设计目标；而 Modbus、IEC 104 的语义里根本没有"云端"，也就谈不上"云端不可用时怎么办"。</li>
+    </ul>
+
+    <blockquote>
+      云端能相信的，只有设备说出来的那件事。
+    </blockquote>
 
     <h2>五、C 端独有的三块</h2>
 
@@ -619,7 +641,7 @@
 
     <ol>
       <li><strong>一条数据丢了，下一条能顶上吗？</strong>能——状态，存储可以覆盖写、补发可以省；不能——流水，保留期、补发、幂等一样都不能少。</li>
-      <li><strong>你的设备能自己说 TCP/IP 吗？</strong>不能——网关是物理必然，连接数跟汇聚点走；能——连接数跟设备走，接入层会成为最贵的一层。</li>
+      <li><strong>你的设备能自己说 TCP/IP 吗？</strong>全都不能——网关是唯一路径，连接数跟汇聚点走；全部能——连接数跟设备走，接入层会成为最贵的一层；两种混着——先算直连占比，再决定要不要那个全局路由表。</li>
       <li><strong>误动作的代价是"多花点电"还是"设备损坏"？</strong>后者——判定只能出事件，人在回路里；前者——闭环联动是合理设计。</li>
     </ol>
 
