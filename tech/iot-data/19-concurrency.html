@@ -29,7 +29,7 @@
   <article class="post-body">
 
     <h1>高并发设计——哪里必须串行，哪里才该并行</h1>
-    <div class="post-meta">IoT 高并发实时数据链路 · 第 18 篇</div>
+    <div class="post-meta">IoT 高并发实时数据链路 · 第 20 篇</div>
 
     <div class="takeaway">
       <p>遇到瓶颈，大多数人的第一反应是加机器。但吞吐上限往往不在机器数量，而在<strong>那条最窄的串行段</strong>——我们实测过：整机只用掉 3.4/16 核，链路已经崩了。</p>
@@ -132,10 +132,10 @@
         <tr><td><strong>消息层</strong></td><td>条/秒（受盘约束）</td><td>单节点约 12 万条/秒</td><td>第 7 篇</td></tr>
         <tr><td><strong>历史写入</strong></td><td>点/秒</td><td>单实例约 57 万点/秒</td><td>第 9 篇</td></tr>
         <tr><td><strong>实时快照</strong></td><td>命令/秒 · 设备数（消费侧）</td><td>存储侧余量约九倍；消费侧 4G 堆 ≈ 4,000 台</td><td>第 10 篇</td></tr>
-        <tr><td><strong>告警判定</strong></td><td>点/秒（受状态查询约束）</td><td>单实例约 170 万点/秒，但随越限率恶化</td><td>第 13 篇</td></tr>
-        <tr><td><strong>告警业务</strong></td><td>事件/秒</td><td>单实例约 2,000 事件/秒</td><td>第 14 篇</td></tr>
-        <tr><td><strong>站内推送</strong></td><td>条 × 连接</td><td>受扇出支配</td><td>第 15 篇</td></tr>
-        <tr><td><strong>站外投递</strong></td><td>条/分钟</td><td>受外部配额支配</td><td>第 16 篇</td></tr>
+        <tr><td><strong>告警判定</strong></td><td>点/秒（受状态查询约束）</td><td>单实例约 170 万点/秒，但随越限率恶化</td><td>第 15 篇</td></tr>
+        <tr><td><strong>告警业务</strong></td><td>事件/秒</td><td>单实例约 2,000 事件/秒</td><td>第 16 篇</td></tr>
+        <tr><td><strong>站内推送</strong></td><td>条 × 连接</td><td>受扇出支配</td><td>第 17 篇</td></tr>
+        <tr><td><strong>站外投递</strong></td><td>条/分钟</td><td>受外部配额支配</td><td>第 18 篇</td></tr>
       </tbody>
     </table>
 
