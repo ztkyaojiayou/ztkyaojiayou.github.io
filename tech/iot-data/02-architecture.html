@@ -132,7 +132,7 @@
         <path d="M336,172 L370,172" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
         <path d="M506,172 L540,172" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
 
-        <!-- 四路消费 -->
+        <!-- 多路消费 -->
         <rect x="706" y="28" width="150" height="56" rx="8" fill="#fff" stroke="#d6dae3"/>
         <text x="781" y="52" text-anchor="middle" font-size="14" fill="#2c3e50">历史消费</text>
         <text x="781" y="71" text-anchor="middle" font-size="11" fill="#7f8c8d">at-least-once</text>
@@ -394,7 +394,7 @@
 
     <h3>④ 告警是从数据流里长出来的</h3>
 
-    <p>下半部分是告警这条支流。它的起点不是"另一套系统"，而是四路消费里的<strong>告警判定</strong>：判定只产生事件、写进另一个消息 Topic，再由业务段完成入库、决议和推送。</p>
+    <p>下半部分是告警这条支流。它的起点不是"另一套系统"，而是五路消费里的<strong>告警判定</strong>：判定只产生事件、写进另一个消息 Topic，再由业务段完成入库、决议和推送。</p>
 
     <p>这条支流有一个和上半部分完全不同的性质：<strong>它可以主动"不发"</strong>。数据流必须每条都落库，而告警流在决议那一步可以决定不打扰任何人——这个"可以不做"的权力，正是后面第 15 篇大半篇幅在讲的东西。</p>
 
@@ -451,13 +451,13 @@
         <rect x="700" y="44" width="180" height="160" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
         <text x="790" y="104" text-anchor="middle" font-size="12" fill="#2c3e50">平台上的一切</text>
         <text x="790" y="128" text-anchor="middle" font-size="10" fill="#8c8c8c">MQTT Broker → FEP → Kafka</text>
-        <text x="790" y="146" text-anchor="middle" font-size="10" fill="#8c8c8c">→ 四路消费 / 告警 / 存储</text>
+        <text x="790" y="146" text-anchor="middle" font-size="10" fill="#8c8c8c">→ 多路消费 / 告警 / 存储</text>
         <text x="790" y="176" text-anchor="middle" font-size="10" fill="#3f9a63">与接入形态无关</text>
       </svg>
       <figcaption>直采还是对接，差别只在网关左边；红线右边一个字都不用改</figcaption>
     </figure>
 
-    <p>具体到网关这一侧，直采的差别也只有一处：<strong>设备直接连网关，物理层级对网关可见了，那条红色虚线消失</strong>。再往右——MQTT、FEP、Kafka、四路消费、告警——一个字都不用改。</p>
+    <p>具体到网关这一侧，直采的差别也只有一处：<strong>设备直接连网关，物理层级对网关可见了，那条红色虚线消失</strong>。再往右——MQTT、FEP、Kafka、多路消费、告警——一个字都不用改。</p>
 
     <p>代价也是真的，三条：</p>
 
@@ -532,9 +532,9 @@
 
     <p>还有一个容易被忽略的量级差：一条报文里可能有上百个测点，但在消息队列里它只是<strong>一条消息</strong>。所以「报文率」与「点率」差两个数量级（我们的场景是 142 倍）。很多容量估算在这里张冠李戴——用点率去算分区数，或者用报文率去估写入压力。</p>
 
-    <h3>为什么是四路，而不是一路写四个地方</h3>
+    <h3>为什么是五路，而不是一路写五个地方</h3>
 
-    <p>同一份报文，被四个消费者各自消费一遍。这看起来是重复劳动，实际是<strong>把四种节奏拆开</strong>：</p>
+    <p>同一份报文，被五个消费者各自消费一遍。这看起来是重复劳动，实际是<strong>把五种节奏拆开</strong>：</p>
 
     <table>
       <thead>
@@ -565,10 +565,16 @@
           <td><strong>at-most-once</strong>（重投会把窗口算错）</td>
           <td>绝不回读时序库；不可回补</td>
         </tr>
+        <tr>
+          <td><strong>实时计算</strong></td>
+          <td>多个测点合成一个新测点，回灌消息流</td>
+          <td>at-least-once（不靠重试，靠下一帧）</td>
+          <td><strong>禁止跨设备</strong>：按设备分区，跨了会各算一份</td>
+        </tr>
       </tbody>
     </table>
 
-    <p>这张表里最反直觉的是最后一列：<strong>四路的幂等语义必须不一样</strong>。原始点可以容忍重复（覆盖写）；派生指标不能（重投导致窗口算两遍）；通知类更不行（下游第三方网关多数没有幂等键，重复一条短信就是真金白银加一次投诉）。</p>
+    <p>这张表里最反直觉的是最后一列：<strong>五路的幂等语义必须不一样</strong>。原始点可以容忍重复（覆盖写）；派生指标不能（重投导致窗口算两遍）；通知类更不行（下游第三方网关多数没有幂等键，重复一条短信就是真金白银加一次投诉）。</p>
 
     <p>所以「统一幂等策略」这种看起来很整洁的想法，在这个场景里是错的。<strong>幂等语义是跟着「重复的代价」走的，不是跟着代码风格走的。</strong></p>
 

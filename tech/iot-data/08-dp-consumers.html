@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DP 四路消费：为什么一份数据要读四遍 - IoT 高并发实时数据链路</title>
+  <title>DP 五路消费：为什么一份数据要读五遍 - IoT 高并发实时数据链路</title>
   <meta name="description" content="历史、实时、告警、派生四条消费链路的节奏完全不同，更关键的是：它们的幂等语义必须不一样。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -28,93 +28,85 @@
 
   <article class="post-body">
 
-    <h1>DP 四路消费——为什么一份数据要读四遍</h1>
+    <h1>DP 五路消费——为什么一份数据要读五遍</h1>
     <div class="post-meta">IoT 高并发实时数据链路 · 第 8 篇</div>
 
     <div class="takeaway">
       <p>同一份报文，被四个消费者各读一遍。看起来是重复劳动，实际上是<strong>把四种节奏拆开</strong>——如果合并成一路，最慢的那件事会绑住所有人。</p>
-      <p>更关键的是另一件事：这四路的<strong>幂等语义必须不一样</strong>。原始点可以重复，派生指标不能，通知更不能。<strong>幂等语义跟着「重复的代价」走，不跟代码风格走。</strong></p>
+      <p>更关键的是另一件事：这五路的<strong>幂等语义必须不一样</strong>。原始点可以重复，派生指标不能，通知更不能。<strong>幂等语义跟着「重复的代价」走，不跟代码风格走。</strong></p>
     </div>
 
     <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
 
-    <h2>一、同一份数据，四个去处</h2>
+    <h2>一、同一份数据，五个去处</h2>
 
-    <p>消息层里躺着的每一条报文，会被四组消费者分别读走。它们在代码里都以 <code>dp-</code> 开头，我按用途把它们叫历史、实时、告警、派生：</p>
+    <p>一条报文从消息层出来之后，会被<strong>五条互不相干的消费链路</strong>各自读一遍。它们读的是同一份数据，但要做的事、能容忍的延迟、失败之后的处理方式，全都不一样。</p>
 
     <figure>
-      <svg viewBox="0 0 900 300" role="img" aria-label="一份数据分给四路消费者">
+      <svg viewBox="0 0 900 290" role="img" aria-label="同一份数据的五条独立消费链路">
         <defs>
           <marker id="a8" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
             <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
           </marker>
         </defs>
 
-        <rect x="16" y="122" width="130" height="56" rx="8" fill="#f2f4ff" stroke="#667eea"/>
-        <text x="81" y="148" text-anchor="middle" font-size="14" fill="#2c3e50">消息队列</text>
-        <text x="81" y="167" text-anchor="middle" font-size="11" fill="#7f8c8d">按设备分区</text>
+        <rect x="16" y="105" width="120" height="76" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="76" y="135" text-anchor="middle" font-size="13" fill="#2c3e50">up.telemetry</text>
+        <text x="76" y="155" text-anchor="middle" font-size="11" fill="#7f8c8d">设备为分区键</text>
 
-        <path d="M146,150 L196,150" stroke="#9aa4b2" stroke-width="1.5"/>
-        <path d="M196,150 L196,54" stroke="#9aa4b2" stroke-width="1.5"/>
-        <path d="M196,150 L196,246" stroke="#9aa4b2" stroke-width="1.5"/>
-        <path d="M196,54 L206,54" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
-        <path d="M196,118 L206,118" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
-        <path d="M196,182 L206,182" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
-        <path d="M196,246 L206,246" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <line x1="140" y1="143" x2="152" y2="143" stroke="#9aa4b2" stroke-width="1.5"/>
+        <line x1="152" y1="36" x2="152" y2="244" stroke="#9aa4b2" stroke-width="1.5"/>
 
-        <rect x="212" y="28" width="180" height="52" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="302" y="50" text-anchor="middle" font-size="14" fill="#2c3e50">历史消费</text>
-        <text x="302" y="69" text-anchor="middle" font-size="11" fill="#7f8c8d">批量写时序库</text>
+        <rect x="176" y="14" width="180" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="266" y="42" text-anchor="middle" font-size="13" fill="#2c3e50">历史消费</text>
+        <rect x="400" y="14" width="230" height="44" rx="6" fill="#f4f8f5" stroke="#c9e0d2"/>
+        <text x="515" y="42" text-anchor="middle" font-size="12" fill="#2c3e50">时序库 · 原始点（至少一次）</text>
 
-        <rect x="212" y="92" width="180" height="52" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="302" y="114" text-anchor="middle" font-size="14" fill="#2c3e50">实时消费</text>
-        <text x="302" y="133" text-anchor="middle" font-size="11" fill="#7f8c8d">当前值快照</text>
+        <rect x="176" y="66" width="180" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="266" y="94" text-anchor="middle" font-size="13" fill="#2c3e50">实时消费</text>
+        <rect x="400" y="66" width="230" height="44" rx="6" fill="#f4f8f5" stroke="#c9e0d2"/>
+        <text x="515" y="94" text-anchor="middle" font-size="12" fill="#2c3e50">缓存 · 最新值（写失败重投）</text>
 
-        <rect x="212" y="156" width="180" height="52" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="302" y="178" text-anchor="middle" font-size="14" fill="#2c3e50">告警判定</text>
-        <text x="302" y="197" text-anchor="middle" font-size="11" fill="#7f8c8d">逐点状态计算</text>
+        <rect x="176" y="118" width="180" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="266" y="146" text-anchor="middle" font-size="13" fill="#2c3e50">告警判定</text>
+        <rect x="400" y="118" width="230" height="44" rx="6" fill="#f4f8f5" stroke="#c9e0d2"/>
+        <text x="515" y="146" text-anchor="middle" font-size="12" fill="#2c3e50">告警事件（唯一键收敛）</text>
 
-        <rect x="212" y="220" width="180" height="52" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="302" y="242" text-anchor="middle" font-size="14" fill="#2c3e50">指标派生</text>
-        <text x="302" y="261" text-anchor="middle" font-size="11" fill="#7f8c8d">窗口降采样</text>
+        <rect x="176" y="170" width="180" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="266" y="198" text-anchor="middle" font-size="13" fill="#2c3e50">指标派生</text>
+        <rect x="400" y="170" width="230" height="44" rx="6" fill="#fdf6f6" stroke="#e7c6c6"/>
+        <text x="515" y="198" text-anchor="middle" font-size="12" fill="#2c3e50">温层 · 聚合值（至多一次）</text>
 
-        <path d="M392,54 L440,54" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
-        <path d="M392,118 L440,118" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
-        <path d="M392,182 L440,182" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
-        <path d="M392,246 L440,246" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <rect x="176" y="222" width="180" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="266" y="250" text-anchor="middle" font-size="13" fill="#2c3e50">指标实时计算</text>
+        <rect x="400" y="222" width="230" height="44" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="515" y="250" text-anchor="middle" font-size="12" fill="#2c3e50">回灌消息流（派生点即普通点）</text>
 
-        <rect x="446" y="28" width="200" height="52" rx="8" fill="#f4f8f5" stroke="#c9e0d2"/>
-        <text x="546" y="50" text-anchor="middle" font-size="13" fill="#2c3e50">时序库 · 原始点</text>
-        <text x="546" y="69" text-anchor="middle" font-size="11" fill="#3f9a63">at-least-once · 可回补</text>
+        <path d="M152,36 L172,36" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M152,88 L172,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M152,140 L172,140" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M152,192 L172,192" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M152,244 L172,244" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M356,36 L396,36" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M356,88 L396,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M356,140 L396,140" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M356,192 L396,192" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
+        <path d="M356,244 L396,244" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a8)"/>
 
-        <rect x="446" y="92" width="200" height="52" rx="8" fill="#f4f8f5" stroke="#c9e0d2"/>
-        <text x="546" y="114" text-anchor="middle" font-size="13" fill="#2c3e50">缓存 · 最新值</text>
-        <text x="546" y="133" text-anchor="middle" font-size="11" fill="#3f9a63">写失败必须重投</text>
-
-        <rect x="446" y="156" width="200" height="52" rx="8" fill="#f4f8f5" stroke="#c9e0d2"/>
-        <text x="546" y="178" text-anchor="middle" font-size="13" fill="#2c3e50">告警事件</text>
-        <text x="546" y="197" text-anchor="middle" font-size="11" fill="#3f9a63">唯一键 · 状态在规则内</text>
-
-        <rect x="446" y="220" width="200" height="52" rx="8" fill="#fdf6f6" stroke="#e7c6c6"/>
-        <text x="546" y="242" text-anchor="middle" font-size="13" fill="#2c3e50">温层 · 聚合值</text>
-        <text x="546" y="261" text-anchor="middle" font-size="11" fill="#b06a6a">at-most-once · 不可回补</text>
-
-        <rect x="666" y="28" width="220" height="244" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
-        <text x="776" y="96" text-anchor="middle" font-size="13" fill="#2c3e50">四路各自独立</text>
-        <text x="776" y="120" text-anchor="middle" font-size="12" fill="#7f8c8d">独立消费组</text>
-        <text x="776" y="142" text-anchor="middle" font-size="12" fill="#7f8c8d">独立位点</text>
-        <text x="776" y="164" text-anchor="middle" font-size="12" fill="#7f8c8d">独立扩容</text>
-        <text x="776" y="186" text-anchor="middle" font-size="12" fill="#7f8c8d">独立降级</text>
-        <text x="776" y="216" text-anchor="middle" font-size="11" fill="#b06a6a">一路慢，不拖累其它三路</text>
+        <rect x="660" y="66" width="220" height="130" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="770" y="96" text-anchor="middle" font-size="13" fill="#2c3e50">五路各自独立</text>
+        <text x="770" y="120" text-anchor="middle" font-size="12" fill="#7f8c8d">独立消费组 · 独立位点</text>
+        <text x="770" y="142" text-anchor="middle" font-size="12" fill="#7f8c8d">独立扩容 · 独立降级</text>
+        <text x="770" y="172" text-anchor="middle" font-size="11" fill="#b06a6a">一路慢，不拖累其它五路</text>
       </svg>
-      <figcaption>同一份报文，四条独立的消费链路，四种不同的写入语义</figcaption>
+      <figcaption>同一份报文，五条独立的消费链路，五种不同的写入语义</figcaption>
     </figure>
 
-    <p>四路做的事情差异很大：历史路要完整留痕、实时路只要最新值、告警路只关心状态变化、派生路把高频点压成低频聚合。但真正决定它们必须分开的，不是"要做四件事"，而是<strong>"这四件事的节奏根本不一样"</strong>。</p>
+    <p>五路做的事情差异很大：历史路要完整留痕、实时路只要最新值、告警路只关心状态变化、派生路把高频点压成低频、实时计算路用多个点算出新点。但真正决定它们必须分开的，不是"要做五件事"，而是<strong>"这五件事的节奏根本不一样"</strong>。</p>
 
-    <h3>四路各自喂给了谁</h3>
+    <h3>五路各自喂给了谁</h3>
 
-    <p>换个角度看这四路会更清楚——它们的数据最终被谁消费：</p>
+    <p>换个角度看会更清楚——它们的数据最终被谁消费：</p>
 
     <table>
       <thead>
@@ -125,10 +117,11 @@
         <tr><td>实时</td><td>页面看板、实时接口</td><td><strong>秒级，越新越好</strong></td></tr>
         <tr><td>告警</td><td>通知链路 → 值班人员</td><td>秒级，且宁快勿全</td></tr>
         <tr><td>派生</td><td>温层聚合、长期趋势、容量分析</td><td>分钟级，但要准</td></tr>
+        <tr><td>实时计算</td><td>派生指标本身，再回到前五路</td><td>同上，但它是<strong>净增</strong>点率</td></tr>
       </tbody>
     </table>
 
-    <p>这张表把"节奏不同"落到了实处：<strong>历史路可以慢、实时路不能慢、告警路不能漏、派生路不能错</strong>。四个不同的要求，指向四个不同的设计，也自然解释了为什么它们不能被同一条链路承载。</p>
+    <p>这张表把"节奏不同"落到了实处：<strong>历史路可以慢、实时路不能慢、告警路不能漏、派生路不能错、实时计算路不能假</strong>。五个不同的要求，指向五个不同的设计，也自然解释了为什么它们不能被同一条链路承载。</p>
 
     <h2>二、为什么不合并成一路</h2>
 
@@ -142,17 +135,17 @@
 
     <h3>坏法二：失败处理互相污染</h3>
 
-    <p>四路的写入目标不一样，失败方式也不一样：时序库可能因为磁盘满而拒绝写入；缓存可能瞬断；告警的状态计算可能因为某条规则异常而抛错。</p>
+    <p>五路的写入目标不一样，失败方式也不一样：时序库可能因为磁盘满而拒绝写入；缓存可能瞬断；告警的状态计算可能因为某条规则异常而抛错。</p>
 
-    <p>合并之后，任何一处失败都意味着<strong>整条消息处理失败</strong>——于是位点不前进，四路一起重来。缓存抖一下，历史数据也跟着不写了。这显然不合理，但合并方案没有别的选择：一条消息要么整体成功，要么整体失败。</p>
+    <p>合并之后，任何一处失败都意味着<strong>整条消息处理失败</strong>——于是位点不前进，五路一起重来。缓存抖一下，历史数据也跟着不写了。这显然不合理，但合并方案没有别的选择：一条消息要么整体成功，要么整体失败。</p>
 
     <h3>坏法三：幂等语义没法统一</h3>
 
-    <p>这是最根本的一条，也是下一篇小节的伏笔：四路对"重复"的容忍度完全不同。合并成一路，就只能选一种幂等策略——而那必然对某些路是错的。</p>
+    <p>这是最根本的一条，也是下一篇小节的伏笔：五路对"重复"的容忍度完全不同。合并成一路，就只能选一种幂等策略——而那必然对某些路是错的。</p>
 
-    <p>所以四路分开不是为了"看起来解耦"，而是因为<strong>它们对同一件事（重复投递）有互相冲突的要求</strong>。</p>
+    <p>所以五路分开不是为了"看起来解耦"，而是因为<strong>它们对同一件事（重复投递）有互相冲突的要求</strong>。</p>
 
-    <h2>三、四路各自在做什么</h2>
+    <h2>三、五路各自在做什么</h2>
 
     <table>
       <thead>
@@ -186,9 +179,9 @@
       </tbody>
     </table>
 
-    <p>最后一列「失败怎么办」看起来只是个技术细节，实际上是这四路设计里最见功力的地方。特别是最后一行：为什么一条消费链路会<strong>故意选择不重试</strong>？</p>
+    <p>最后一列「失败怎么办」看起来只是个技术细节，实际上是这五路设计里最见功力的地方。特别是最后一行：为什么一条消费链路会<strong>故意选择不重试</strong>？</p>
 
-    <p>四路的性能性格也完全不同，这一点直接影响容量规划：</p>
+    <p>五路的性能性格也完全不同，这一点直接影响容量规划：</p>
 
     <ul>
       <li><strong>告警路</strong>是单线程流水线，单实例大致在每秒两三千条报文量级——要提吞吐只能加实例，不能靠调并发。</li>
@@ -197,7 +190,15 @@
       <li><strong>派生路</strong>吃的是窗口计算，成本跟窗口内点数成正比，跟报文条数关系不大。</li>
     </ul>
 
-    <p>换句话说，<strong>「加机器能不能扩」这件事，四路的答案是不一样的</strong>——这正是第六节要展开的容量差异。</p>
+    <p>换句话说，<strong>「加机器能不能扩」这件事，五路的答案是不一样的</strong>——这正是第六节要展开的容量差异。</p>
+
+    <h3>指标实时计算：帧上的合成</h3>
+
+    <p>这一路和派生路最容易混，因为都在"算指标"。区别只有一条：<strong>派生是同一个测点的时间聚合（换密度），实时计算是多个测点的同帧合成（造新量）</strong>。</p>
+
+    <p>它算完不回写库，而是<strong>写回同一条消息流</strong>——所以派生点就是普通遥测点：会被历史路落库、被实时路更新快照、被告警路判定。它不需要任何特殊通道，只需要一个"这个点是算出来的"标记。</p>
+
+    <p>两条硬约束：<strong>不跨设备</strong>（消费按设备分区，跨设备会各算一份，数字错却不报错）、<strong>不回算</strong>（这一帧算不出来就等下一帧）。详见第 12 篇。</p>
 
     <h2>四、幂等语义必须不一样</h2>
 
@@ -208,7 +209,7 @@
       <li><strong>at-most-once</strong>：保证最多处理一次，可能漏。前提是<strong>重复处理是有害的</strong>。</li>
     </ul>
 
-    <p>大多数系统会默认选前者，因为"丢数据"听起来比"重复数据"严重。但在这条链路上，四路的选择完全不同：</p>
+    <p>大多数系统会默认选前者，因为"丢数据"听起来比"重复数据"严重。但在这条链路上，五路的选择完全不同：</p>
 
     <table>
       <thead>
@@ -246,7 +247,7 @@
 
     <h3>把"通知"也算进来，是因为它同样属于这条链路</h3>
 
-    <p>严格说，通知不在四路消费里，它是告警的下游。但幂等的判断在这条链路上是一以贯之的，值得一起讲。</p>
+    <p>严格说，通知不在五路消费里，它是告警的下游。但幂等的判断在这条链路上是一以贯之的，值得一起讲。</p>
 
     <p>短信、钉钉、电话外呼这些渠道，大多<strong>没有幂等键</strong>——你没法对运营商说「刚才那条别重复发」。所以一旦重试，用户手机上就会真的收到两条。深夜两条重复的告警电话，比漏一条更能消耗人对系统的信任。</p>
 
@@ -256,7 +257,7 @@
 
     <h2>五、派生路为什么"不重试"反而更安全</h2>
 
-    <p>派生路的做法值得单独说，因为它是四路里唯一一条<strong>主动放弃重试</strong>的链路，而直觉上这像是在牺牲可靠性。</p>
+    <p>派生路的做法值得单独说，因为它是五路里唯一一条<strong>主动放弃重试</strong>的链路，而直觉上这像是在牺牲可靠性。</p>
 
     <p>它算的是分钟级降采样：把一分钟内某个测点的所有原始点聚合（均值、极值、累计）成一个或几个值。这里的关键是——<strong>聚合是有状态的，而且状态是"这一分钟已经算过什么"</strong>。</p>
 
@@ -290,13 +291,13 @@
 
     <p>原因很实际：不同规则的状态机不一样，是谁的状态谁最清楚。框架如果硬要统一管理，要么抽象出一个大而全的状态对象，要么让每条规则反向注册回调——两种都比"各管各的"复杂。</p>
 
-    <h2>七、四路各自扩容、各自降级</h2>
+    <h2>七、五路各自扩容、各自降级</h2>
 
-    <p>四路是独立的消费组，因此它们天然具备三件事：</p>
+    <p>五路是独立的消费组，因此它们天然具备三件事：</p>
 
     <ul>
       <li><strong>独立扩容</strong>：某一路跟不上，就给它加实例；位点那边会自动做分区再平衡。</li>
-      <li><strong>独立降级</strong>：某一路出问题，可以先停掉它，其它三路照常跑，位点各自保留。</li>
+      <li><strong>独立降级</strong>：某一路出问题，可以先停掉它，其它四路照常跑，位点各自保留。</li>
       <li><strong>互不拖累</strong>：这就是第二节说的三个坏法的反面。</li>
     </ul>
 
@@ -306,7 +307,7 @@
 
     <h2>八、怎么知道是哪一路落后了</h2>
 
-    <p>四路独立之后，还带来一个运维上的好处：<strong>每一条路都能单独回答"我落后了多少"</strong>。这个能力在合并方案里是不存在的——合并之后你只知道"这个消费者卡住了"，不知道卡在写库、写缓存还是算状态。</p>
+    <p>五路独立之后，还带来一个运维上的好处：<strong>每一条路都能单独回答"我落后了多少"</strong>。这个能力在合并方案里是不存在的——合并之后你只知道"这个消费者卡住了"，不知道卡在写库、写缓存还是算状态。</p>
 
     <p>具体看四个指标，含义完全不同：</p>
 
@@ -317,27 +318,27 @@
       <tbody>
         <tr><td>历史路 lag 涨</td><td>时序库写不进去了（磁盘、元数据、写入串行段）</td><td>查存储侧，不要盲目加实例</td></tr>
         <tr><td>实时路 lag 涨</td><td>页面上的值正在变旧，但数据没丢</td><td>先确认缓存可用，再考虑扩容</td></tr>
-        <tr><td>告警路 lag 涨</td><td>告警正在延迟——这是四路里最要紧的</td><td>优先级最高，必要时先降规格保延迟</td></tr>
+        <tr><td>告警路 lag 涨</td><td>告警正在延迟——这是五路里最要紧的</td><td>优先级最高，必要时先降规格保延迟</td></tr>
         <tr><td>派生路 lag 涨</td><td>窗口计算跟不上；<strong>超过一个窗口长度就会算错</strong></td><td>警惕"算错"而不只是"算慢"</td></tr>
       </tbody>
     </table>
 
-    <p>最后一行值得单独提：派生路的积压有一个<strong>质变点</strong>。落后一分钟是慢，落后超过一个窗口长度，窗口就会开始丢样本，聚合值从"迟到"变成"错误"。所以它的告警阈值不能照抄其它三路，要按窗口长度来定。</p>
+    <p>最后一行值得单独提：派生路的积压有一个<strong>质变点</strong>。落后一分钟是慢，落后超过一个窗口长度，窗口就会开始丢样本，聚合值从"迟到"变成"错误"。所以它的告警阈值不能照抄其它四路，要按窗口长度来定。</p>
 
-    <p>这也回到第 5 篇那句话的另一面：<strong>积压是可见的，但"可见"不等于"含义相同"</strong>。同一个 lag 指标，在四路上意味着四件不同的事，运维必须先分清是哪一路，才谈得上动作。</p>
+    <p>这也回到第 5 篇那句话的另一面：<strong>积压是可见的，但"可见"不等于"含义相同"</strong>。同一个 lag 指标，在五路上意味着四件不同的事，运维必须先分清是哪一路，才谈得上动作。</p>
 
     <h2>九、边界：什么时候可以合并</h2>
 
     <ul>
-      <li><strong>只有一种消费需求</strong>。如果系统只需要"把数据存下来"，那就只有历史路，四路消费这件事不存在。</li>
+      <li><strong>只有一种消费需求</strong>。如果系统只需要"把数据存下来"，那就只有历史路，五路消费这件事不存在。</li>
       <li><strong>数据量很小</strong>。每秒几百条的时候，一个消费者做完四件事完全够用，拆开只增加运维成本。</li>
       <li><strong>能接受统一语义的代价</strong>。如果你的场景里"重复"对每一种下游都无害，那么统一成 at-least-once 是简化，而不是妥协。</li>
-      <li><strong>没有"窗口类"的计算</strong>。四路里最难统一的就是派生——只要存在任何按时间窗聚合、且不允许重算的下游，统一语义这条路就走不通。</li>
+      <li><strong>没有"窗口类"的计算</strong>。五路里最难统一的就是派生——只要存在任何按时间窗聚合、且不允许重算的下游，统一语义这条路就走不通。</li>
     </ul>
 
     <h2>下一篇</h2>
 
-    <p>数据被四路消费完，各自的落点是四类完全不同的存储：时序库、缓存、对象存储、关系库。它们各自的"墙"完全不同——下一篇先讲历史存储：为什么先算容量账再谈分层，以及那个看起来像"写慢了"、实际是"一个字节都没进去"的元数据瓶颈。</p>
+    <p>数据被五路消费完，各自的落点是四类完全不同的存储：时序库、缓存、对象存储、关系库。它们各自的"墙"完全不同——下一篇先讲历史存储：为什么先算容量账再谈分层，以及那个看起来像"写慢了"、实际是"一个字节都没进去"的元数据瓶颈。</p>
 
     <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
 

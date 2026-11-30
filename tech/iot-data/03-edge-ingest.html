@@ -225,7 +225,7 @@
         <text x="579" y="85" text-anchor="middle" font-size="12" fill="#8a9199">Kafka</text>
         <path d="M634,80 L684,80" stroke="#d6dae3" stroke-width="1.5" marker-end="url(#a3)"/>
         <rect x="690" y="58" width="170" height="44" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
-        <text x="775" y="85" text-anchor="middle" font-size="12" fill="#8a9199">四路消费 / 存储</text>
+        <text x="775" y="85" text-anchor="middle" font-size="12" fill="#8a9199">多路消费 / 存储</text>
 
         <text x="160" y="122" font-size="12" fill="#3f9a63">脏数据在这里被挡，后面全程不花钱</text>
 
@@ -244,14 +244,14 @@
         <text x="579" y="215" text-anchor="middle" font-size="12" fill="#8a9199">Kafka</text>
         <path d="M634,210 L684,210" stroke="#d6dae3" stroke-width="1.5" marker-end="url(#a3)"/>
         <rect x="690" y="188" width="170" height="44" rx="6" fill="#f5f6f8" stroke="#d6dae3"/>
-        <text x="775" y="215" text-anchor="middle" font-size="12" fill="#8a9199">四路消费 / 存储</text>
+        <text x="775" y="215" text-anchor="middle" font-size="12" fill="#8a9199">多路消费 / 存储</text>
 
         <text x="160" y="248" font-size="12" fill="#b06a6a">脏数据已经付过：上行带宽 + 接入集群 + 消息队列</text>
       </svg>
       <figcaption>同样一条脏数据，在边缘挡掉只损失一次判断；放到 FEP 才挡，前面那几段都已经付过钱了</figcaption>
     </figure>
 
-    <p>一条脏数据如果在边缘被挡住，省掉的是<strong>五次成本</strong>：上行带宽、接入集群、消息队列、四路消费的 CPU、时序库的存储——以及之后所有基于这些数据的查询和告警。放到后面任何一层再挡，前面那几次都已经花掉了。这就是「清洗越靠近源头越便宜」的真正含义：它不是一个优化技巧，而是<strong>成本结构本身</strong>。</p>
+    <p>一条脏数据如果在边缘被挡住，省掉的是<strong>五次成本</strong>：上行带宽、接入集群、消息队列、多路消费的 CPU、时序库的存储——以及之后所有基于这些数据的查询和告警。放到后面任何一层再挡，前面那几次都已经花掉了。这就是「清洗越靠近源头越便宜」的真正含义：它不是一个优化技巧，而是<strong>成本结构本身</strong>。</p>
 
     <h3>但清洗 ≠ 归一 ≠ 判定</h3>
 
