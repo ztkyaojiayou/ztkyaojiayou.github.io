@@ -132,45 +132,51 @@
         <path d="M336,172 L370,172" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
         <path d="M506,172 L540,172" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
 
-        <!-- 多路消费 -->
-        <rect x="706" y="28" width="150" height="56" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="781" y="52" text-anchor="middle" font-size="14" fill="#2c3e50">历史消费</text>
-        <text x="781" y="71" text-anchor="middle" font-size="11" fill="#7f8c8d">at-least-once</text>
+        <!-- 五路消费 -->
+        <rect x="706" y="20" width="150" height="48" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="781" y="41" text-anchor="middle" font-size="13" fill="#2c3e50">历史消费</text>
+        <text x="781" y="58" text-anchor="middle" font-size="10" fill="#7f8c8d">至少一次</text>
 
-        <rect x="706" y="104" width="150" height="56" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="781" y="128" text-anchor="middle" font-size="14" fill="#2c3e50">实时消费</text>
-        <text x="781" y="147" text-anchor="middle" font-size="11" fill="#7f8c8d">快照 · 防回跳</text>
+        <rect x="706" y="80" width="150" height="48" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="781" y="101" text-anchor="middle" font-size="13" fill="#2c3e50">实时消费</text>
+        <text x="781" y="118" text-anchor="middle" font-size="10" fill="#7f8c8d">快照 · 防回跳</text>
 
-        <rect x="706" y="180" width="150" height="56" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="781" y="204" text-anchor="middle" font-size="14" fill="#2c3e50">告警判定</text>
-        <text x="781" y="223" text-anchor="middle" font-size="11" fill="#7f8c8d">全量逐点 · 有状态</text>
+        <rect x="706" y="140" width="150" height="48" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="781" y="161" text-anchor="middle" font-size="13" fill="#2c3e50">告警判定</text>
+        <text x="781" y="178" text-anchor="middle" font-size="10" fill="#7f8c8d">全量逐点 · 有状态</text>
 
-        <rect x="706" y="256" width="150" height="56" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="781" y="280" text-anchor="middle" font-size="14" fill="#2c3e50">指标派生</text>
-        <text x="781" y="299" text-anchor="middle" font-size="11" fill="#7f8c8d">at-most-once</text>
+        <rect x="706" y="200" width="150" height="48" rx="8" fill="#fff" stroke="#d6dae3"/>
+        <text x="781" y="221" text-anchor="middle" font-size="13" fill="#2c3e50">指标派生</text>
+        <text x="781" y="238" text-anchor="middle" font-size="10" fill="#7f8c8d">降采样 · 至多一次</text>
+
+        <rect x="706" y="260" width="150" height="48" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="781" y="281" text-anchor="middle" font-size="13" fill="#2c3e50">实时计算</text>
+        <text x="781" y="298" text-anchor="middle" font-size="10" fill="#667eea">帧上合成 · 回灌消息流</text>
 
         <path d="M666,172 L690,172" stroke="#9aa4b2" stroke-width="1.5"/>
-        <path d="M690,56 L690,284" stroke="#9aa4b2" stroke-width="1.5"/>
-        <path d="M690,56 L700,56" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
-        <path d="M690,132 L700,132" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
-        <path d="M690,208 L700,208" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+        <path d="M690,44 L690,284" stroke="#9aa4b2" stroke-width="1.5"/>
+        <path d="M690,44 L700,44" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+        <path d="M690,104 L700,104" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+        <path d="M690,164 L700,164" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+        <path d="M690,224 L700,224" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
         <path d="M690,284 L700,284" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
 
-        <text x="690" y="170" text-anchor="middle" font-size="11" fill="#7f8c8d" transform="rotate(-90 690,170)"></text>
-
         <!-- 存储 -->
-        <rect x="886" y="28" width="98" height="284" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
-        <text x="935" y="150" text-anchor="middle" font-size="16" fill="#2c3e50">存储层</text>
-        <text x="935" y="174" text-anchor="middle" font-size="12" fill="#7f8c8d">时序库</text>
-        <text x="935" y="194" text-anchor="middle" font-size="12" fill="#7f8c8d">Redis</text>
-        <text x="935" y="214" text-anchor="middle" font-size="12" fill="#7f8c8d">PG / 对象存储</text>
+        <rect x="886" y="20" width="98" height="292" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="935" y="146" text-anchor="middle" font-size="15" fill="#2c3e50">存储层</text>
+        <text x="935" y="170" text-anchor="middle" font-size="11" fill="#7f8c8d">时序库</text>
+        <text x="935" y="188" text-anchor="middle" font-size="11" fill="#7f8c8d">Redis</text>
+        <text x="935" y="206" text-anchor="middle" font-size="11" fill="#7f8c8d">PG / 对象存储</text>
 
-        <path d="M856,56 L880,56" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
-        <path d="M856,132 L880,132" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
-        <path d="M856,208 L880,208" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+        <path d="M856,44 L880,44" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+        <path d="M856,104 L880,104" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+        <path d="M856,164 L880,164" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+        <path d="M856,224 L880,224" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
         <path d="M856,284 L880,284" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arw)"/>
+
+        <text x="16" y="332" font-size="11" fill="#8c8c8c">另有批算层：不消费消息，定时从时序库读一段区间做累计（不在上图这条消费链上）。</text>
       </svg>
-      <figcaption>四层链路：接入决定「发多少」，FEP 决定「是谁」，消费决定「什么节奏写」，存储决定「留多久」</figcaption>
+      <figcaption>四层链路：接入决定「发多少」，FEP 决定「是谁」，五路消费决定「什么节奏写」，存储决定「留多久」</figcaption>
     </figure>
 
     <table>
@@ -271,8 +277,8 @@
         <text x="815" y="238" text-anchor="middle" font-size="10" fill="#b06a6a">全量逐点 · 有状态</text>
 
         <rect x="930" y="196" width="170" height="52" rx="8" fill="#fff" stroke="#d6dae3"/>
-        <text x="1015" y="220" text-anchor="middle" font-size="12" fill="#2c3e50">指标派生</text>
-        <text x="1015" y="238" text-anchor="middle" font-size="10" fill="#7f8c8d">内存窗口聚合</text>
+        <text x="1015" y="220" text-anchor="middle" font-size="11" fill="#2c3e50">指标派生 · 实时计算</text>
+        <text x="1015" y="238" text-anchor="middle" font-size="10" fill="#7f8c8d">降采样 / 帧上合成</text>
 
         <!-- 三路落库 -->
         <rect x="330" y="300" width="170" height="52" rx="8" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
@@ -524,7 +530,7 @@
 
     <p>有意思的是量级：进程内命中率约 96.5%，而 Redis 这一级<strong>累计只命中了四百多次</strong>。也就是说 L2 几乎不承担正常流量，它存在的意义主要是「进程内被清空后别去打数据库」。<strong>缓存分级的价值不在命中率，而在失效瞬间。</strong></p>
 
-    <h2>六、消费层：一份数据，四种节奏</h2>
+    <h2>六、消费层：一份数据，五种节奏</h2>
 
     <h3>键的选择，先于消费者的编写</h3>
 
