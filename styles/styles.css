@@ -58,7 +58,6 @@ body {
 .hero-content h1 { font-size: 4rem; margin-bottom: 1rem; }
 .hero-content h2 { font-size: 2rem; margin-bottom: 1rem; font-weight: 500; }
 .hero-content p { font-size: 1.2rem; margin-bottom: 1rem; opacity: 0.95; }
-.hero-content .hero-edu { font-size: 1rem; letter-spacing: .02em; opacity: 0.78; margin-bottom: 1.4rem; }
 
 .hero-buttons { margin-top: 2rem; }
 
@@ -180,7 +179,6 @@ h2 {
   .hero-content h1 { font-size: 2.5rem; }
   .hero-content h2 { font-size: 1.5rem; }
   .hero-content p { font-size: 1rem; }
-  .hero-content .hero-edu { font-size: 0.9rem; }
   section { padding: 60px 0; }
   h2 { font-size: 2rem; margin-bottom: 2rem; }
   .about-content { grid-template-columns: 1fr; gap: 2rem; }
