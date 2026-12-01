@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>协议层：多厂商的差异，只能在一处收敛 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="OpenAI 和 Anthropic 的协议到底差在哪——从请求和响应的 JSON 逐字段看。以及为什么这个差异必须收敛在一处，而收敛之后的代价是什么。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>协议层——多厂商的差异，只能在一处收敛</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 4 篇</div>
+
+    <div class="takeaway">
+      <p>我们已经习惯了说「都是大模型 API，差不多」——直到真的要写一个转换层，才发现两家的差异不是几个字段名，是<strong>结构、语义、能力三层都不同</strong>。</p>
+      <p>这一篇把两家的请求和响应摊开对照，然后回答一个问题：<strong>这些差异应该收敛在哪一处，收敛之后要付出什么</strong>。</p>
+    </div>
+
+    <p><em>说明：文中接口形态以公开文档为准，示例做了简化；涉及的系统与规模做过脱敏处理。</em></p>
+
+    <h2>一、不收敛会怎样</h2>
+
+    <p>先算一笔账。假设公司有 N 个应用要接大模型，而模型有 M 个可选。</p>
+
+    <p>如果每个应用自己对接，那适配代码的数量是 <code>N × M</code>。三个应用、七个模型，就是二十一份。每一份都要各自处理：字段差异、重试策略、超时设置、错误码映射、用量解析。</p>
+
+    <p>收敛到网关之后，这个数是 <code>N + M</code>：应用侧只认一种协议（N 份，而且通常是一样的），网关侧做 M 个适配器。</p>
+
+    <p>但真正的差别不在代码量，在于：<strong>差异只存在于一个地方，所以它可以被审查、被测试、被修复一次</strong>。</p>
+
+    <p>二十一份分散的适配，意味着二十一处可能的错误，而且每一处的错法都不一样。出问题时你甚至不知道是「这个应用写错了」还是「这个模型本来就这样」。</p>
+
+    <blockquote>
+      收敛的价值不是省代码，是让「差异」成为一个可以被管理的东西。
+    </blockquote>
+
+    <p>那收敛到哪一种协议？我们选了 OpenAI 格式，理由有三条：<strong>生态最广</strong>（几乎所有 SDK、Agent 框架、编码工具都原生支持）、<strong>语义最完整</strong>（流式、工具调用、结构化输出都有明确定义）、<strong>降级成本最低</strong>（多数厂商都提供 OpenAI 兼容模式，切过去不用重写客户端）。</p>
+
+    <h2>二、两家协议长什么样</h2>
+
+    <p>第一次写转换的时候，我以为这是个体力活——把字段名对一遍就完了。真开始写才发现，两家的形态差异背后是两种不同的设计思路。</p>
+
+    <p><strong>OpenAI 以「候选（choice）」为中心</strong>：一次请求可能产出多个结果，所以最外层是 <code>choices</code> 数组，每个候选里再装一条 message。<strong>Anthropic 以「内容块（content block）」为中心</strong>：一次回复是若干块的序列，文本只是其中一种类型。</p>
+
+    <p>这个差异不是随意定的。后者是为了容纳多模态——文本、图片、工具调用结果都是块，只是类型不同；前者更简单直接，但扩展时要动主结构。</p>
+
+    <p>理解这一点，后面的转换规则就好记了：<strong>不是在搬字段，是在两套数据模型之间做映射</strong>。</p>
+
+    <p>下面用同一个问题，分别按两家的格式发出去，看看请求和响应各自长什么样。</p>
+
+    <p>问题是：先问「什么是幂等」，追问「举个 HTTP 的例子」——一次带历史的两轮对话。</p>
+
+    <h3>OpenAI：请求</h3>
+
+<pre><code>POST /v1/chat/completions
+{
+  "model": "gpt-4o",
+  "messages": [
+    { "role": "system",    "content": "你是一个严谨的技术助手。" },
+    { "role": "user",      "content": "什么是幂等？" },
+    { "role": "assistant", "content": "同一个操作执行多次，效果与执行一次相同。" },
+    { "role": "user",      "content": "举个 HTTP 的例子" }
+  ],
+  "temperature": 0.7,
+  "max_tokens": 512
+}</code></pre>
+
+    <h3>OpenAI：响应</h3>
+
+<pre><code>{
+  "id": "chatcmpl-9x2a",
+  "object": "chat.completion",
+  "model": "gpt-4o",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "POST 请求携带幂等键，服务端对同一个键只处理一次……"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 42,
+    "completion_tokens": 180,
+    "total_tokens": 222
+  }
+}</code></pre>
+
+    <h3>Anthropic：请求</h3>
+
+<pre><code>POST /v1/messages
+{
+  "model": "claude-3-5-sonnet",
+  "system": "你是一个严谨的技术助手。",
+  "messages": [
+    { "role": "user",      "content": "什么是幂等？" },
+    { "role": "assistant", "content": "同一个操作执行多次，效果与执行一次相同。" },
+    { "role": "user",      "content": "举个 HTTP 的例子" }
+  ],
+  "max_tokens": 512,
+  "temperature": 0.7
+}</code></pre>
+
+    <h3>Anthropic：响应</h3>
+
+<pre><code>{
+  "id": "msg_01XyZ",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-3-5-sonnet",
+  "content": [
+    { "type": "text", "text": "POST 请求携带幂等键，服务端对同一个键只处理一次……" }
+  ],
+  "stop_reason": "end_turn",
+  "usage": {
+    "input_tokens": 42,
+    "output_tokens": 180
+  }
+}</code></pre>
+
+    <p>把四段放在一起看，差异一目了然。但有意思的是：<strong>这些差异并不在同一个层次上</strong>。</p>
+
+    <h2>三、差异的三层</h2>
+
+    <p>同样是「不一样」，性质差很远。我把它分成三层，因为这个划分直接决定了什么能转、什么转不了。</p>
+
+    <h3>结构层：同一个东西放在不同的位置</h3>
+
+    <table>
+      <thead>
+        <tr><th>东西</th><th>OpenAI</th><th>Anthropic</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>系统提示词</strong></td>
+          <td><code>messages</code> 里的一条，<code>role: "system"</code></td>
+          <td>顶层独立字段 <code>system</code></td>
+        </tr>
+        <tr>
+          <td><strong>消息内容</strong></td>
+          <td>字符串</td>
+          <td>内容块数组 <code>[{"type":"text","text":"..."}]</code></td>
+        </tr>
+        <tr>
+          <td><strong>模型输出</strong></td>
+          <td><code>choices[0].message.content</code></td>
+          <td>顶层 <code>content</code> 数组</td>
+        </tr>
+        <tr>
+          <td><strong>结束原因</strong></td>
+          <td><code>finish_reason: "stop"</code></td>
+          <td><code>stop_reason: "end_turn"</code></td>
+        </tr>
+        <tr>
+          <td><strong>用量字段</strong></td>
+          <td><code>prompt_tokens</code> / <code>completion_tokens</code></td>
+          <td><code>input_tokens</code> / <code>output_tokens</code></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这一类差异<strong>可以完全转换</strong>，因为两边描述的是同一件事，只是放的位置和叫的名字不同。</p>
+
+    <p>但转换规则不是简单的位置搬移。以 system 为例：OpenAI 把它当成一种 role，所以理论上它可以出现在 <code>messages</code> 的任意位置；Anthropic 把它提到顶层，意味着<strong>它只有一处</strong>。所以转换时必须把可能分散在多处的 system 合并成一个——而不是原样搬第一条。</p>
+
+    <p>这就是为什么说「结构层能转」不等于「转起来没难度」：能转是因为语义对得上，有难度是因为两边的<strong>约束不一样</strong>。</p>
+
+    <h3>语义层：同一个名字，含义不完全一样</h3>
+
+    <p>最典型的是 <code>max_tokens</code>：</p>
+
+    <ul>
+      <li>OpenAI 侧<strong>可选</strong>，不填就由模型默认值决定。</li>
+      <li>Anthropic 侧<strong>必填</strong>，不填直接报错。</li>
+    </ul>
+
+    <p>这不是「名字不同」，是「约束不同」。转换时必须补一个默认值——而补什么值，会影响输出长度和成本。<strong>这个默认值是网关替业务做的决定</strong>，必须显式写下来。</p>
+
+    <p>类似的还有停止序列：OpenAI 用 <code>stop</code>，Anthropic 用 <code>stop_sequences</code>，名字不同但语义基本一致；不过当它和 <code>max_tokens</code> 同时触发时，两家的优先级处理需要单独验证。</p>
+
+    <h3>能力层：一家有一家没有</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>OpenAI</th><th>Anthropic</th><th>怎么处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>n</code>（一次生成几个候选）</td><td>支持</td><td>不支持</td><td>报错，或固定为 1</td></tr>
+        <tr><td><code>logprobs</code>（返回 token 概率）</td><td>支持</td><td>不支持</td><td>报错</td></tr>
+        <tr><td>结构化输出</td><td>JSON Schema 约束</td><td>靠提示词约束</td><td>降级为「近似语义」</td></tr>
+      </tbody>
+    </table>
+
+    <p>这一类<strong>根本没有对应物</strong>。它只能三选一：报错、静默忽略、或者降级成一个近似实现。</p>
+
+    <p>多模态是这类差异的试金石：文本、图片、工具调用结果，两边都能表达，但表达方式不同——一边用 <code>content</code> 数组里的类型字段，一边用内容块的类型字段。它介于结构层和能力层之间：<strong>能转，但转换规则比纯文本复杂得多</strong>，而且每加一种模态就要加一套规则。</p>
+
+    <blockquote>
+      结构层能转，语义层要小心，能力层转不了。<br>
+      把这三层混在一起处理，就是适配层最常见的错误来源。
+    </blockquote>
+
+    <h3>还有一层：流式</h3>
+
+    <p>流式的差异比同步更大，因为它不只是字段结构，是整个事件的表达方式。</p>
+
+    <p>OpenAI 的流式是「一串同样结构的 chunk」：</p>
+
+<pre><code>data: {"choices":[{"delta":{"content":"POST"}}]}
+data: {"choices":[{"delta":{"content":" 请求"}}]}
+data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+data: [DONE]</code></pre>
+
+    <p>Anthropic 的流式是「有类型的事件序列」：</p>
+
+<pre><code>event: message_start
+data: {"type":"message_start","message":{"id":"msg_01XyZ",...}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"POST"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":180}}
+
+event: message_stop
+data: {"type":"message_stop"}</code></pre>
+
+    <p>同一个「收到一段文本」的事件，一边是一个 <code>choices[0].delta.content</code>，另一边是 <code>content_block_delta</code> 里嵌套一个 <code>text_delta</code>。</p>
+
+    <p>而且 Anthropic 把<strong>用量放在了 <code>message_delta</code> 事件里</strong>，不是最后一个独立 chunk。这意味着解析流式响应时，不能只盯着「文本块」——否则永远拿不到 token 数，成本就记成了 0。</p>
+
+    <p>这个坑在第 10 篇会展开，这里先记住：<strong>流式协议的差异，比同步请求大三倍</strong>。</p>
+
+    <h2>四、适配层：最小公共语义</h2>
+
+    <p>三层差异摆开之后，适配层的设计目标就清楚了。但目标不是「尽量都能转」——那是做不到的。目标是：</p>
+
+    <blockquote>
+      定义一套最小公共语义，并明确哪些东西在这套语义之外。
+    </blockquote>
+
+    <p>具体做法：</p>
+
+    <ul>
+      <li><strong>两家都支持的</strong>：成为对外的标准字段，完整支持。</li>
+      <li><strong>只有一家支持的</strong>：不放进标准字段，或者放进去但标注为「可选能力」——模型不支持时明确报错，而不是静默丢弃。</li>
+      <li><strong>语义有细微差别的</strong>：在文档里写清楚差异，并且用测试固定住行为。</li>
+    </ul>
+
+    <h3>三条原则</h3>
+
+    <p><strong>① 可逆。</strong>转过去还能转回来，且信息不丢。系统提示词的转换就是典型：OpenAI 的 <code>role: "system"</code> 转成 Anthropic 的顶层 <code>system</code> 字段，反过来也能转回去——因为 Anthropic 的 <code>messages</code> 里本来就不允许出现 system 角色。</p>
+
+    <p><strong>② 无损。</strong>没有字段在转换中悄悄消失。如果确实要丢（比如 <code>n</code>），必须显式报错或显式记录，而不是「转过去发现没有这个字段，那就忽略吧」。</p>
+
+    <p><strong>③ 可解释。</strong>每一处转换都能用一句话说清「为什么这么转」。说不清的，通常意味着这处转换本来就不该做。</p>
+
+    <p>这三条最好用测试固定住。我们的做法是<strong>双向转换测试</strong>：把一个请求转成对方格式，再转回来，断言结果与原始结构一致。凡是转不回来的，就是有损转换——它必须被显式标记出来，而不是等你上线三个月后才发现某个字段悄悄不见了。</p>
+
+    <h3>落到代码上是什么样</h3>
+
+    <p>适配层的形态通常是一个接口加若干实现——接口定义统一的输入输出，每个实现负责和自己的厂商对话：</p>
+
+<pre><code>interface Provider {
+    ProviderType type();
+    ChatResponse chat(ChatRequest request);                    // 同步
+    Flux&lt;ChatChunk&gt; stream(ChatRequest request);               // 流式
+}</code></pre>
+
+    <p><code>ChatRequest</code> 和 <code>ChatResponse</code> 是对外的统一结构（OpenAI 语义）。每个 Provider 内部做三件事：把统一结构转成自己的格式、发出去、把响应转回统一结构。</p>
+
+    <p>这样「差异」被关在各自的实现里，调用方永远只看到一种结构。而适配器的数量是可数的——接一个新厂商，就是加一个实现类，不改任何调用方。</p>
+
+    <h3>一张转换表</h3>
+
+    <table>
+      <thead>
+        <tr><th>字段</th><th>转换方式</th><th>可逆</th><th>丢失时的处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>system</td><td>messages 项 ↔ 顶层字段</td><td>✅</td><td>—</td></tr>
+        <tr><td>content</td><td>字符串 ↔ 单元素内容块数组</td><td>✅</td><td>多块时反向需拼接</td></tr>
+        <tr><td>max_tokens</td><td>缺省时补默认值</td><td>⚠️</td><td>补值会影响输出长度，需显式声明</td></tr>
+        <tr><td>stop / stop_sequences</td><td>改名</td><td>✅</td><td>—</td></tr>
+        <tr><td>finish_reason / stop_reason</td><td>枚举值映射表</td><td>⚠️</td><td>未识别的值需兜底</td></tr>
+        <tr><td>usage</td><td>字段改名</td><td>✅</td><td>—</td></tr>
+        <tr><td>n</td><td>不支持</td><td>❌</td><td>报错，或固定为 1</td></tr>
+        <tr><td>logprobs</td><td>不支持</td><td>❌</td><td>报错</td></tr>
+        <tr><td>结构化输出</td><td>降级为提示词约束</td><td>❌</td><td>不保证格式，需明确告知</td></tr>
+      </tbody>
+    </table>
+
+    <p>注意「可逆」列里的 ⚠️：<code>max_tokens</code> 和结束原因这两个，转换是有损的，但它损得可控——所以允许，只是要在文档里写清。</p>
+
+    <h2>五、模型注册：能力矩阵，而不是列表</h2>
+
+    <p>协议适配解决的是「怎么转」，还有一个问题必须同时解决：<strong>转到哪个模型上去</strong>。</p>
+
+    <p>网关手上有一份模型清单，但清单不能只是名字。至少要包含：</p>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>为什么必须知道</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>上下文长度</strong></td><td>决定哪类请求会不会失败——128K 的任务切到 32K 模型上必然挂</td></tr>
+        <tr><td><strong>是否支持工具调用</strong></td><td>决定 Agent 场景能不能用它</td></tr>
+        <tr><td><strong>是否支持流式</strong></td><td>决定能不能用于交互式场景</td></tr>
+        <tr><td><strong>价格</strong></td><td>决定路由的成本策略和降级顺序</td></tr>
+      </tbody>
+    </table>
+
+    <p>这份东西的正式名字叫「能力矩阵」，因为它是二维的：行是模型，列是能力。它的用途不止是「展示」，更关键的是：</p>
+
+    <p><strong>能力矩阵是降级链能不能成立的前提。</strong>如果主模型支持 128K 上下文，备用模型只支持 32K，那么把这两个串成一条降级链，平时看不出问题，真到降级那一刻——所有长请求一起失败，而降级本身又把这个失败掩盖成了「另一种错误」。</p>
+
+    <p>所以降级链要按能力分组，而不是按价格排序。这是第 8 篇的主题。</p>
+
+    <p>实践里还有一个容易漏的点：<strong>能力矩阵要随配置一起更新，而且应该是必填项</strong>。新增一个模型时如果只配了名字和地址、没配上下文长度，预检环节就会用默认值——偏小则误拒本来能处理的请求，偏大则发到上游才失败。两边的表现都很隐蔽。</p>
+
+    <h2>六、还有一处容易被忽略的差异：错误</h2>
+
+    <p>请求和响应都对齐了，不代表就能用。真正让系统变得「不可预测」的，往往是错误路径上的差异。</p>
+
+    <p>两家的错误响应结构也不一样：</p>
+
+<pre><code>// OpenAI
+{ "error": { "message": "...", "type": "invalid_request_error", "code": "context_length_exceeded" } }
+
+// Anthropic
+{ "type": "error", "error": { "type": "invalid_request_error", "message": "..." } }</code></pre>
+
+    <p>表面上差不多，实际上有三处影响后续的行为：</p>
+
+    <ul>
+      <li><strong>错误类型是开放枚举。</strong>各家的 type 取值不同，没法直接透传给调用方——否则调用方要为每一家写一遍判断。</li>
+      <li><strong>HTTP 状态码与错误类型的对应关系不同。</strong>同一个「输入过长」，一家用 400，另一家可能用 400 加特定 type，还有的用 422。</li>
+      <li><strong>限流的表达方式不同。</strong>有的返回 429 带重试间隔，有的不带——这直接影响重试策略：退避多久、要不要重试。</li>
+    </ul>
+
+    <p>所以网关必须维护一张错误映射表，把各家的错误归一到有限几类：<strong>认证失败、参数错误、超出上下文、限流、上游故障、超时、客户端取消</strong>。</p>
+
+    <p>这张表不只是给调用方看的，它是<strong>重试策略的输入</strong>——只有知道「这是一个限流错误」，才能决定该退避还是该降级；只有知道「这是客户端主动断开」，才能决定这笔钱算不算成功。第 8 篇会用到它。</p>
+
+    <h2>七、协议层的边界</h2>
+
+    <p>第 1 篇立过一条边界：<strong>唯一允许的改写是协议适配</strong>。这一篇是它的落地。</p>
+
+    <p>但「允许改写」不等于「随便改写」。这条边界内部还有纪律：</p>
+
+    <h3>改写必须显式、可列举、可审计</h3>
+
+    <p>适配层做了哪些转换，应该是一张能列出来的表（就是上一节那张）。表之外的任何改动——比如「顺便把 prompt 里的某些词替换掉」——都不属于协议层。</p>
+
+    <h3>不允许「顺手」做别的事</h3>
+
+    <p>常见的越界有三种：</p>
+
+    <ul>
+      <li><strong>拼 prompt。</strong>「反正网关能看到 messages，加一句角色设定吧。」——加了之后，同一个模型在不同应用上的行为差异，一部分来自应用代码，一部分来自网关配置，排查时没人能还原全貌。</li>
+      <li><strong>裁剪内容。</strong>「上下文超了，自动截断前面的部分吧。」——截断是有损的，而且截掉哪一段直接影响结果，这不是协议层该做的决定。</li>
+      <li><strong>改写语气或格式。</strong>「统一加一句『请用中文回答』。」——这属于业务策略，不属于协议转换。</li>
+    </ul>
+
+    <h3>判断方法</h3>
+
+    <p>给一个简单的判据：<strong>如果这个转换没法用一句话说清「为什么」，它就不属于协议层。</strong></p>
+
+    <p>「把 system 提到顶层字段，因为对方的协议就是这么定义的」——一句话说清，属于协议层。<br>
+    「加一句角色设定，因为觉得效果会更好」——说不清，不属于。</p>
+
+    <p>这条边界听起来保守，但它有一个很实际的好处：<strong>网关的行为可以被完全预测</strong>。给定一个输入，经过网关之后输出的东西是确定的、可复现的、可解释的。一旦允许「顺手」改内容，这个性质就没了——每次排查问题，都要先问一句「网关有没有动过这里」。</p>
+
+    <h2>八、这一层的坑</h2>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>我们怎么做</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>换厂商后同一个提示词行为变了</td>
+          <td>结构层转换时顺序或位置出错，比如 system 被当成普通消息</td>
+          <td>转换有单测覆盖，且做双向验证（转过去再转回来等于原样）</td>
+          <td>跨厂商同 prompt 的输出差异</td>
+        </tr>
+        <tr>
+          <td>某个参数在某模型上静默无效</td>
+          <td>把能力层差异当成结构层差异处理，转换时直接忽略了</td>
+          <td>能力矩阵声明，不支持时明确报错</td>
+          <td>参数被忽略的次数</td>
+        </tr>
+        <tr>
+          <td>降级到备用模型后长请求全挂</td>
+          <td>降级链没按能力边界分组</td>
+          <td>按能力矩阵分组配置降级链</td>
+          <td>降级请求的失败率</td>
+        </tr>
+        <tr>
+          <td>网关记的 token 数和上游账单对不上</td>
+          <td>按转换前的形态计数，而上游按转换后的形态计费</td>
+          <td>以最终发往上游的形态计数</td>
+          <td>网关计数与上游 usage 的偏差</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>九、下一篇</h2>
+
+    <p>协议解决的是「怎么说话」，下一篇进入第一道关：<strong>谁在说话</strong>。</p>
+
+    <p>API Key 看起来是个很小的东西——生成一串字符串、存数据库里、查一下就完事。但它有完整的生命周期：颁发、存储、认证、失效、禁用，每一个环节都有坑，而且在多副本部署下，「禁用一把 Key」这件事比想象中难。下一篇讲这个。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
