@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>明细治理：五千万行日志，怎么删才不拖垮库 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="五千万行不是事故现场，是保留期一年的直接结果。而删数据的正确方式不是 DELETE，是让整个分区自己消失——前提是它已经被搬走过。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>明细治理——五千万行日志，怎么删才不拖垮库</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 16 篇</div>
+
+    <div class="takeaway">
+      <p>数据被写下来（13）、被标上归属（14）、被查出来（15）。最后一件事是：<strong>它会一直增长</strong>。</p>
+      <p>而这一层的关键不在「怎么删得快」，在<strong>「删之前有没有把握」</strong>——因为删错和删慢，代价差了几个数量级。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、五千万行不是事故现场，是设计结果</h2>
+
+    <p>先看两个数字：明细表保留<strong>一年</strong>，日均写入<strong>十几万行</strong>。</p>
+
+<pre><code>14 万行/天 × 365 天 ≈ 5000 万行</code></pre>
+
+    <p>所以「五千万行」不是一个需要解释的异常，它就是保留期一年的直接后果。<strong>只要保留期和写入量定下来，这张表能长多大就是算得出来的</strong>——它唯一会让人意外的地方，是人们通常算完才发现这个数不小。</p>
+
+    <p>而一旦它到了这个量级，删除就从「跑一条 SQL」变成了一个工程问题。原因在 PostgreSQL 存储数据的机制里：</p>
+
+    <ul>
+      <li><strong>DELETE 不回收空间</strong>，只把行标记为失效（死元组）。表文件不会变小，只会变成一张「很大、其中一部分是空的」表。</li>
+      <li><strong>一次删掉几百万行是一个长事务</strong>，产生的 WAL 量极大，期间后台的清理进程根本追不上。</li>
+      <li><strong>清理靠 VACUUM，而 VACUUM 自己吃 IO</strong>——它把「删得慢」的问题换成了「删完之后还要花更久收拾」。</li>
+    </ul>
+
+    <p>换句话说，<strong>用 DELETE 做保留策略，能删掉数据，但治不好「表太大」这个病</strong>：它把问题从「表很大」变成了「表很大，而且有一堆空洞」。</p>
+
+    <p>更根本的一点是：保留策略本来就不是一个删除动作，而是一个<strong>生命周期</strong>——什么时候建、数据活多久、过期之后搬到哪、什么时候真的丢、丢了之后还能不能找回来。这五件事里，删除只是其中一件，而且是最不该单独看的一件。</p>
+
+    <p>所以我们的选择从一开始就很明确：<strong><code>request_log</code> 按 <code>created_at</code> 做 RANGE 分区，过期数据不是「删掉」，是「整个分区被摘走」。</strong></p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="明细数据的生命周期：写入、保留、导出、校验、删除，以及每一步的守卫">
+        <defs>
+          <marker id="f1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <text x="40" y="30" font-size="12" fill="#2c3e50">一条明细的完整生命周期</text>
+
+        <rect x="40" y="52" width="150" height="56" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="115" y="76" text-anchor="middle" font-size="11" fill="#2c3e50">写入月度分区</text>
+        <text x="115" y="94" text-anchor="middle" font-size="10" fill="#8a9199">request_log_p202612</text>
+
+        <path d="M196,80 L214,80" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#f1)"/>
+
+        <rect x="220" y="52" width="150" height="56" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="295" y="76" text-anchor="middle" font-size="11" fill="#2c3e50">保留期内可查</text>
+        <text x="295" y="94" text-anchor="middle" font-size="10" fill="#8a9199">一年，供下钻与排查</text>
+
+        <path d="M376,80 L394,80" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#f1)"/>
+
+        <rect x="400" y="52" width="150" height="56" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="475" y="76" text-anchor="middle" font-size="11" fill="#c5851a">导出归档</text>
+        <text x="475" y="94" text-anchor="middle" font-size="10" fill="#8a9199">COPY → gzip → 目录</text>
+
+        <path d="M556,80 L574,80" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#f1)"/>
+
+        <rect x="580" y="52" width="150" height="56" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="655" y="76" text-anchor="middle" font-size="11" fill="#c5851a">校验行数</text>
+        <text x="655" y="94" text-anchor="middle" font-size="10" fill="#8a9199">COUNT 写进归档索引</text>
+
+        <path d="M736,80 L754,80" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#f1)"/>
+
+        <rect x="760" y="52" width="160" height="56" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="840" y="76" text-anchor="middle" font-size="11" fill="#b06a6a">DROP 分区</text>
+        <text x="840" y="94" text-anchor="middle" font-size="10" fill="#8a9199">毫秒级，不可逆</text>
+
+        <rect x="400" y="150" width="520" height="66" rx="6" fill="#f5f6f8" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="420" y="174" font-size="11" fill="#5a6068">任一步失败 —— 归档目录没配 / 导出中断 / 行数对不上</text>
+        <text x="420" y="196" font-size="11" fill="#b06a6a">→ 保留分区，不删。默认值永远往「不删」这一侧倒</text>
+
+        <path d="M840,144 L840,120" stroke="#c9cfd8" stroke-width="1.5"/>
+        <text x="600" y="138" font-size="10" fill="#8a9199">仅当上面全部成功，才走到这一步</text>
+
+        <text x="40" y="200" font-size="11" fill="#8a9199">分区不是「一批数据」，</text>
+        <text x="40" y="220" font-size="11" fill="#8a9199">是一个可以被整体</text>
+        <text x="40" y="240" font-size="11" fill="#8a9199">搬走、整体丢弃的单位</text>
+
+        <text x="40" y="284" font-size="11" fill="#2c3e50">删除不是这一层的起点，是终点上的最后一步——而它前面每一格，都是它的前置条件</text>
+      </svg>
+      <figcaption>分区把「删数据」变成了「搬走一个单位」，代价是每一步都不许跳过</figcaption>
+    </figure>
+
+    <h2>二、保留期不是拍出来的，是算出来的</h2>
+
+    <p>一年这个数字，是从三个输入里推出来的。</p>
+
+    <h3>① 写得有多快</h3>
+
+    <p>日均十四万行左右。注意这是<strong>记录数</strong>，不是请求数——拒绝、重试、降级、缓存命中都会多记一条（第 13 篇）。所以这个数本来就比「调用量」大。</p>
+
+    <h3>② 有谁真的会查</h3>
+
+    <p>这是最容易被忽略、也最该当主变量的那个。第 15 篇已经把话说清楚：</p>
+
+    <ul>
+      <li>看板走聚合表，不碰明细；</li>
+      <li>明细只被两类查询回查——小时内的问题排查（限 7 天）、个案的现场下钻。</li>
+    </ul>
+
+    <p>也就是说，<strong>绝大多数明细数据的命运是「永远不被读一次」</strong>。它们存在的意义是「万一要看」，而不是「经常要看」。</p>
+
+    <h3>③ 存储与维护成本</h3>
+
+    <p>磁盘是所有输入里最便宜的一个。真正贵的不是容量，是<strong>维护成本</strong>：表越大，索引越高，清理越慢，任何一次结构变更的代价越大。</p>
+
+    <h3>于是得出一个反直觉的结论</h3>
+
+    <blockquote>
+      保留期应该由「最远的下钻需求」决定，<br>
+      而不是由磁盘容量决定。
+    </blockquote>
+
+    <p>按这个标准推：如果保留半年，去年同期的数据就查不到了——而「和去年同期比一比」是年度复盘里几乎必然会出现的一个动作。如果只留三个月，连季度复盘都勉强。</p>
+
+    <p><strong>一年，是「能覆盖一次完整的年度回顾」的最小值。</strong>再长，收益迅速递减（更早的数据基本不会有人翻），而成本是线性的。</p>
+
+    <p>这里有一个必须接受的前提：<strong>保留期一旦被人依赖，就改不动了</strong>。缩短它意味着某一天有人发现自己要查的数据没了。所以第一次定的时候宁可选长一点——长是成本，短是不可逆的失约。</p>
+
+    <h2>三、为什么按月分区</h2>
+
+    <p>分区的粒度有三个选项，选哪一个，决定了后面所有操作的代价。</p>
+
+    <table>
+      <thead>
+        <tr><th>粒度</th><th>好处</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>按天</strong></td>
+          <td>删除粒度最细，可以随时调整保留期到「天」</td>
+          <td>一年就是 365 个分区。<strong>每个分区要各自维护一套索引</strong>，写入时每个索引都要更新，分区数量直接变成写入成本</td>
+        </tr>
+        <tr>
+          <td><strong>按年</strong></td>
+          <td>分区数量最少，管理最简单</td>
+          <td>一次删掉的就是一年的数据，<strong>「量化」太粗</strong>——保留期只能以年为单位调，改不了几个月的差别</td>
+        </tr>
+        <tr>
+          <td><strong>按月</strong></td>
+          <td>一年 12 个分区，索引维护可控</td>
+          <td>删除粒度是「一个月」，保留期可以精确到月</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>月分区是这两个极端之间的交点：<strong>分区数量控制在十几的量级，而删除的粒度又足够细</strong>，让「保留一年」这样的策略可以被精确执行，而不是只能执行到年。</p>
+
+    <h3>一个必须先知道的硬约束</h3>
+
+    <p>PostgreSQL 的分区表要求<strong>主键必须包含分区键</strong>。所以主键不是 <code>(id)</code>，而是 <code>(id, created_at)</code>。</p>
+
+    <p>这一条看起来只是建表时多写一个字段，实际上会影响所有「按 id 查一条」的代码：查询条件里如果只有 <code>id</code>，就拿不到分区裁剪，会去扫全部分区。<strong>分区键不是一个附加属性，它必须渗进访问路径里</strong>——这是分区表最常见的性能陷阱，而且它不报错，只是慢。</p>
+
+    <h3>顺带得到的那个好处</h3>
+
+    <p>分区最常被宣传的收益是「查询只扫相关分区」（分区裁剪）。这是真的，但对这个系统来说它是<strong>次要收益</strong>——因为大部分查询本来就走聚合表（第 15 篇）。</p>
+
+    <p>真正的收益是下一节那件事。如果只为了查询快，其实用不着分区。</p>
+
+    <h2>四、DROP 分区：让数据自己消失</h2>
+
+    <p>过期分区的处理方式只有一条命令：</p>
+
+<pre><code>DROP TABLE request_log_p202512;</code></pre>
+
+    <p>它的本质不是「删除数据」，是<strong>摘掉一个目录项</strong>。分区在磁盘上是一张独立的表，把它从分区父表上摘下来并删除，是元数据操作——数据文件随之被整体回收，不需要逐行处理。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>逐行 DELETE</th><th>DROP 整个分区</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>本质</strong></td><td>逐行标记失效</td><td>摘掉一个目录项</td></tr>
+        <tr><td><strong>耗时</strong></td><td>与行数成正比</td><td>毫秒级</td></tr>
+        <tr><td><strong>WAL</strong></td><td>巨大，且要等清理</td><td>可忽略</td></tr>
+        <tr><td><strong>空间回收</strong></td><td>不回收，要靠 VACUUM</td><td><strong>立刻回收</strong></td></tr>
+        <tr><td><strong>可逆</strong></td><td>事务内可回滚</td><td><strong>不可逆</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>前四行是为什么选它的理由，最后一行是它全部的代价。</p>
+
+    <p><strong>DROP 之后，数据是真的没了。</strong>没有一个事务可以回滚它，也没有一张表还能查出它。所以这条命令看起来只有一行，但它必须被一个前置条件保护起来——而这个保护，就是下一节要说的事。</p>
+
+    <h2>五、归档是 DROP 的前置条件</h2>
+
+    <p>顺序必须是三段，一步都不能省：</p>
+
+<pre><code>① 导出    COPY (SELECT * FROM 分区) TO STDOUT
+          WITH (FORMAT CSV, HEADER)   →  直接流式写进 gzip
+② 记数    导出前 COUNT(*)，写进归档索引
+③ 记账    分区名、时间范围、行数、文件路径、归档时间
+④ 才 DROP  </code></pre>
+
+    <p>几个实现上的细节值得说：</p>
+
+    <ul>
+      <li><strong>用 COPY 而不是查出来再写。</strong>COPY 是数据库原生的流式导出，不经过应用的内存，几百万行也不会把 JVM 撑爆。直接接到 gzip 输出流上，中间不落未压缩的临时文件。</li>
+      <li><strong>先数行数，再导出。</strong>行数是事后校验的唯一依据——文件在那儿、行数对得上，才算「搬走了」。没有这一步，一个中途失败的导出会留下一个看起来正常的文件。</li>
+      <li><strong>删除时间也要记。</strong>归档索引里既有归档时间也有删除时间，因为「这段数据还在不在库里」是事后一定会被问的问题。</li>
+    </ul>
+
+    <h3>归档索引才是真正的锚点</h3>
+
+    <p>那张 <code>request_log_archive</code> 表里的记录，价值不在于给人看（几乎没人会去翻它），在于<strong>它是「哪段历史被搬到哪去了」的唯一答案</strong>。</p>
+
+    <p>没有它，DROP 之后就再也没人说得清那些数据是「搬走了」还是「丢了」——而在事后追查里，这两件事是分不清的：<strong>你不知道数据去哪了，和数据不存在了，后果一样。</strong></p>
+
+    <h3>一条救了命的默认值</h3>
+
+    <p>归档目录是一个配置项。如果它<strong>没配</strong>（为空），代码的行为是：<strong>只建分区、不删分区，然后打一条 warn。</strong></p>
+
+    <p>也就是说，配置漏了的后果是「数据一直留着、磁盘慢慢变满」，而不是「数据全都没了」。</p>
+
+    <p>归档失败时同理：<strong>保留这个分区，不删。</strong>哪怕归档已经失败了三轮，第三轮之后它还在。</p>
+
+    <blockquote>
+      所有自动删除的默认行为，必须是「不删」。
+    </blockquote>
+
+    <p>这条原则值得单独说，因为它违反直觉——直觉是「没配好就报错」，但报错之后呢？如果程序选择「跳过删除」继续运行，那是一次磁盘告警；如果程序选择「不做归档直接删」，那是一次数据事故。<strong>这两类事故的代价差了几个数量级，所以默认值必须往便宜的那一侧倒。</strong></p>
+
+    <p>宁可磁盘满了被人发现，也不能因为一次配置错误把一年历史抹掉——前者是运维问题，后者是回不来的问题。</p>
+
+    <h2>六、被忽略的那一半：提前建分区</h2>
+
+    <p>分区维护其实是<strong>两件事</strong>，但几乎所有人只记得后一件：</p>
+
+    <ol>
+      <li><strong>提前建</strong>未来的分区；</li>
+      <li><strong>按时删</strong>过期的分区。</li>
+    </ol>
+
+    <p>第二件是这一篇的主题，第一件是它的前提。而这两件事的<strong>顺序不能反</strong>——建必须在删之前执行。</p>
+
+    <h3>漏建的后果比漏删严重得多</h3>
+
+    <p>漏删一天，结果是表多留了一点数据，没人会注意到。</p>
+
+    <p>漏建一天，结果是<strong>新的数据没有落点，写入直接失败</strong>：</p>
+
+<pre><code>ERROR: no partition of relation "request_log" found for row</code></pre>
+
+    <p>而这一条错误会出现在每一条写日志的路径上——也就是<strong>每一个请求</strong>。整个网关的调用明细会从那一刻起全部断掉。</p>
+
+    <blockquote>
+      删除是慢性的，写入失败是急性的。<br>
+      这一层所有的顺序、余量和默认值，都是围绕「哪一类错误更贵」定的。
+    </blockquote>
+
+    <p>所以这里有一个安全边际：<strong>永远提前建好未来几个月的分区</strong>，而不是「用到再建」。当前月、下个月、再下个月，三个分区是常态。</p>
+
+    <p>这个余量买的是「维护任务连续失败几轮也不会出问题」的容错。如果只提前建一个月，那么任务失败两次，月末就撞墙了；提前三个月，同样的失败频率还有两个月的时间被发现。</p>
+
+    <h3>为什么建分区这一半特别容易坏</h3>
+
+    <ul>
+      <li><strong>它不常被触发。</strong>每个月才真正「用到」一次新分区，其余时间执行的都是空操作——而空操作跑一万次也不会暴露问题。</li>
+      <li><strong>它失败不报错给用户。</strong>建分区失败只会在日志里留一行 warn，而删除失败至少还有磁盘告警。</li>
+      <li><strong>它依赖时钟。</strong>月份切换、时区、跨年，都是这类任务常见的边界。</li>
+    </ul>
+
+    <p>所以它必须有一个<strong>能被看见</strong>的检查：不是「任务有没有跑」，而是<strong>「下个月的分区存不存在」</strong>。前者在任务成功执行但逻辑写错时依然为真，后者才直接对应风险。</p>
+
+    <p>这也解释了为什么要把「建」放在「删」之前：万一同一次执行中途挂了，至少已经把未来的分区建好了——<strong>留下的是一张会变大的表，而不是一个会写不进去的系统</strong>。</p>
+
+    <h3>顺带一提：分区名要校验</h3>
+
+    <p>建分区和删分区的 SQL 里，表名是拼进去的（<code>CREATE TABLE ${name} PARTITION OF ...</code>）。这类动态表名必须做白名单正则校验（我们只接受 <code>request_log_p</code> 加六位数字），否则它就是一个注入面。</p>
+
+    <p>这条不是洁癖：分区维护任务的输入来自「扫描现有分区名」，而分区名是从数据库里读出来的——<strong>把从数据库读到的字符串直接拼进 SQL</strong>，是这类维护任务里最常见的一个洞。</p>
+
+    <h2>七、多副本，和「锁是用来省事的」</h2>
+
+    <p>网关跑多个副本，每个副本上都有同一个定时任务。所以到了那个时间点，会有 N 个进程想做同一件事。</p>
+
+    <p>做法是抢一把分布式锁：<strong>抢到的那一个执行，抢不到的直接跳过本轮</strong>——不排队、不重试、不等下一次窗口。</p>
+
+    <p>「跳过」这个选择值得解释：如果排队等，N 个副本会在锁释放后依次再跑一遍完整维护，白白浪费；而维护是每天一次的周期性动作，<strong>今天没轮到，明天还会来</strong>。</p>
+
+    <h3>锁是省事的，不是保证正确性的</h3>
+
+    <p>这一点必须说清楚，因为它决定了后面每个步骤怎么写。</p>
+
+    <p>任何基于 TTL 的锁都有两种失效方式：锁持有者挂了但 TTL 还没到（其它副本白等一会儿），或者 TTL 提前到期而持有者还在跑（另一个副本同时进来）。<strong>这两种情况都不该导致数据错误。</strong></p>
+
+    <p>所以维护任务的每一步都必须<strong>可以重复执行</strong>：</p>
+
+    <ul>
+      <li>归档之前先查归档索引里有没有这个分区——有就跳过；</li>
+      <li>建分区用「不存在才建」；</li>
+      <li>删分区用 <code>DROP TABLE IF EXISTS</code>。</li>
+    </ul>
+
+    <p>做到了这三点，两个副本同时跑一遍的后果只是「做了两遍无用功」，而不是「删了两次」。</p>
+
+    <p>TTL 的取值则是一个纯粹的权衡：<strong>太短</strong>，一轮维护还没跑完锁就过期了，另一个副本会闯进来；<strong>太长</strong>，持锁者挂掉之后，后面的维护要被卡住很久。</p>
+
+    <h2>八、这一层的坑</h2>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>我们怎么做</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>某天开始明细全部写不进去</td>
+          <td>分区没提前建，新数据没有落点</td>
+          <td>永远提前建好未来几个月；建在删之前</td>
+          <td><strong>「下个月的分区是否存在」</strong></td>
+        </tr>
+        <tr>
+          <td>磁盘只涨不降</td>
+          <td>用 DELETE 做保留，空间不回收</td>
+          <td>分区 + DROP，从根上回收</td>
+          <td>表实际占用 vs 行数</td>
+        </tr>
+        <tr>
+          <td>按 id 查一条越来越慢</td>
+          <td>主键缺了分区键，拿不到分区裁剪</td>
+          <td>主键 <code>(id, created_at)</code>，查询带上创建时间</td>
+          <td>单条查询的分区扫描数</td>
+        </tr>
+        <tr>
+          <td>归档文件写进一半，任务被判成功</td>
+          <td>没有行数校验</td>
+          <td>先 COUNT，落旁路计数，归档索引里存行数</td>
+          <td>归档行数与分区行数的差额</td>
+        </tr>
+        <tr>
+          <td>历史数据被误删且找不回</td>
+          <td>归档目录没配或配错</td>
+          <td><strong>没配就只建不删；归档失败就保留</strong></td>
+          <td>归档失败数</td>
+        </tr>
+        <tr>
+          <td>归档盘被写满</td>
+          <td>归档文件没有自己的生命周期</td>
+          <td>归档目录单独监控、单独定保留策略</td>
+          <td>归档目录使用率</td>
+        </tr>
+        <tr>
+          <td>两个副本同时做维护</td>
+          <td>锁 TTL 小于一轮维护耗时</td>
+          <td>锁 + 每一步幂等（建、归档、删都可重入）</td>
+          <td>重复归档的记录数</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这张表里最该被记住的是第一行和第五行——它们分别代表这个系统里<strong>最贵的一类故障</strong>和<strong>最不可挽回的一类故障</strong>：一个是服务不可用，一个是数据消失。而其他所有行的处理方式，本质上都是在往这两个方向之外靠。</p>
+
+    <p>把这一篇收成三句：<strong>五千万行不是异常，是保留期一年的算术结果；删数据的正确方式不是 DELETE，是让整个分区被摘走；而摘走的唯一前提，是它已经被搬走过、并且搬的过程被校验过</strong>。</p>
+
+    <p>最后补一句判断：这一层做得好不好，不体现在任何一条查询有多快，而体现在<strong>「有没有哪一天，它悄悄地做错了什么」</strong>。删除是最安静的一类操作——做对了没人知道，做错了要很久之后才会被发现，而那时候数据已经回不来了。所以它比任何一层都更依赖「默认值往安全的方向倒」和「每一步都可以重来」这两条。</p>
+
+    <p>还有一句更实际的：真正的验证方式不是看代码，是<strong>手动跑一次</strong>——把保留期临时调短，跑一轮维护，看看分区有没有建、文件有没有落地、行数对不对得上、DROP 之后归档索引里有没有那一条。这件事花十分钟，但它能避免的是几个月后才发现的那类问题。</p>
+
+    <h2>九、下一篇</h2>
+
+    <p>到这里，数据侧四篇走完了：写（13）、标（14）、查（15）、删（16）。</p>
+
+    <p>第三段转向横向收束。下一篇讲性能和资源，从一个看起来矛盾的现象开始：<strong>一个日均十几万次调用、峰值只有几十 QPS 的系统，为什么会同时挂着一千多个连接</strong>——以及为什么在这个架构下，连接数不是瓶颈。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
