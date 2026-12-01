@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>功能全景：这层网关到底在管什么 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="五块十八项：统一接入、准入、流量治理、成本与安全、数据与运营。每一项回答什么问题、为什么必须有它，以及为什么其中只有三项是被规模逼出来的。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>功能全景——这层网关到底在管什么</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 2 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇回答了「为什么要做」，这一篇回答「要做什么」。但我不想给一张功能清单——清单谁都会列。</p>
+      <p>我想回答的是另一个问题：<strong>这十八项里，哪些是「企业级」这三个字本身要求的，哪些只是我们的规模碰巧逼出来的</strong>。搞清楚这个区别，你才知道自己那套系统该做几项。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先把量级摆出来</h2>
+
+    <p>在列功能之前，先说清楚这个系统的体量，因为后面有一句判断要依赖它。</p>
+
+    <table>
+      <thead>
+        <tr><th>口径</th><th>量级</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>API Key 数量</td><td>几百把，分散在几十个应用里</td></tr>
+        <tr><td>接入模型</td><td>七个，来自三家厂商</td></tr>
+        <tr><td>日常调用</td><td>日间平稳，峰值几十 QPS</td></tr>
+        <tr><td>调用明细</td><td>一年五千万行左右</td></tr>
+      </tbody>
+    </table>
+
+    <p>这个量级有一个特点，值得先说清楚：<strong>它跟「每秒百万点」那类系统完全不是一回事</strong>。</p>
+
+    <p>几十 QPS 意味着，单台机器扛住全部流量是可能的；五千万行一年意味着，一块 SSD 就装得下；七个模型意味着，配置表手写都不会写错。换句话说，<strong>这个系统的难点不在吞吐、不在存储、不在并发</strong>。</p>
+
+    <p>难点在别的地方：十八项能力，每一项都要和别的功能抢位置、抢顺序、抢失败时的优先级。所以我给这一篇的定位是：先把十八项摆开，让你看到它们的规模和相互关系；至于它们怎么排、为什么这么排，是下一篇的事。</p>
+
+    <h2>二、五块十八项</h2>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="AI 网关的五块能力与十八个功能项">
+        <!-- 列 1：统一接入 -->
+        <rect x="16" y="24" width="176" height="34" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="104" y="46" text-anchor="middle" font-size="13" fill="#2c3e50">统一接入</text>
+        <rect x="16" y="66" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="104" y="85" text-anchor="middle" font-size="11" fill="#2c3e50">多厂商收敛</text>
+        <rect x="16" y="100" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="104" y="119" text-anchor="middle" font-size="11" fill="#2c3e50">模型注册与能力边界</text>
+        <rect x="16" y="134" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="104" y="153" text-anchor="middle" font-size="11" fill="#2c3e50">协议适配</text>
+
+        <!-- 列 2：准入 -->
+        <rect x="204" y="24" width="176" height="34" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="292" y="46" text-anchor="middle" font-size="13" fill="#2c3e50">准入</text>
+        <rect x="204" y="66" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="292" y="85" text-anchor="middle" font-size="11" fill="#2c3e50">身份认证</text>
+        <rect x="204" y="100" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="292" y="119" text-anchor="middle" font-size="11" fill="#2c3e50">模型授权</text>
+        <rect x="204" y="134" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="292" y="153" text-anchor="middle" font-size="11" fill="#2c3e50">限流（QPM / TPM）</text>
+        <rect x="204" y="168" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="292" y="187" text-anchor="middle" font-size="11" fill="#2c3e50">预算</text>
+
+        <!-- 列 3：流量治理 -->
+        <rect x="392" y="24" width="176" height="34" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="46" text-anchor="middle" font-size="13" fill="#2c3e50">流量治理</text>
+        <rect x="392" y="66" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="480" y="85" text-anchor="middle" font-size="11" fill="#2c3e50">路由与负载均衡</text>
+        <rect x="392" y="100" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="480" y="119" text-anchor="middle" font-size="11" fill="#2c3e50">容灾（熔断 / 降级）</text>
+        <rect x="392" y="134" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="480" y="153" text-anchor="middle" font-size="11" fill="#2c3e50">超时</text>
+        <rect x="392" y="168" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="480" y="187" text-anchor="middle" font-size="11" fill="#2c3e50">流式</text>
+
+        <!-- 列 4：成本与安全 -->
+        <rect x="580" y="24" width="176" height="34" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="668" y="46" text-anchor="middle" font-size="13" fill="#2c3e50">成本与安全</text>
+        <rect x="580" y="66" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="668" y="85" text-anchor="middle" font-size="11" fill="#2c3e50">缓存</text>
+        <rect x="580" y="100" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="668" y="119" text-anchor="middle" font-size="11" fill="#2c3e50">内容安全</text>
+        <rect x="580" y="134" width="176" height="28" rx="5" fill="#fff" stroke="#d6dae3"/>
+        <text x="668" y="153" text-anchor="middle" font-size="11" fill="#2c3e50">上下文预检</text>
+
+        <!-- 列 5：数据与运营（旁路，灰色） -->
+        <rect x="768" y="24" width="176" height="34" rx="6" fill="#f5f6f8" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="856" y="46" text-anchor="middle" font-size="13" fill="#5a6068">数据与运营</text>
+        <rect x="768" y="66" width="176" height="28" rx="5" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="856" y="85" text-anchor="middle" font-size="11" fill="#5a6068">审计日志</text>
+        <rect x="768" y="100" width="176" height="28" rx="5" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="856" y="119" text-anchor="middle" font-size="11" fill="#5a6068">成本归因</text>
+        <rect x="768" y="134" width="176" height="28" rx="5" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="856" y="153" text-anchor="middle" font-size="11" fill="#5a6068">用量看板</text>
+        <rect x="768" y="168" width="176" height="28" rx="5" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="856" y="187" text-anchor="middle" font-size="11" fill="#5a6068">明细治理</text>
+
+        <!-- 底部标注 -->
+        <line x1="16" y1="222" x2="944" y2="222" stroke="#e3e6ec"/>
+        <text x="480" y="248" text-anchor="middle" font-size="12" fill="#2c3e50">前四块在主链路上——任一环节失败，这次请求就失败</text>
+        <text x="480" y="272" text-anchor="middle" font-size="12" fill="#8a9199">第五块是旁路——它们失败，请求照样成功</text>
+        <text x="480" y="306" text-anchor="middle" font-size="12" fill="#667eea">唯一的例外：第 17 篇会讲，为什么第四块的缓存也有一半在旁路上</text>
+      </svg>
+      <figcaption>五块十八项。虚线那一块和实线那四块，失败时的处置完全不同——这是下一篇要解决的核心问题</figcaption>
+    </figure>
+
+    <h2>三、统一接入：这层东西为什么配叫「网关」</h2>
+
+    <p>「网关」这个词有明确的含义：<strong>不同体系之间的唯一通道</strong>。所以第一块必须是接入，否则后面所有的治理都无处附着——请求根本进不来。</p>
+
+    <h3>多厂商收敛</h3>
+
+    <p>对外只暴露一种协议（OpenAI 兼容格式），业务侧无论是 Java 用 Spring AI、Python 用官方 SDK，还是前端直接 <code>fetch</code>，都按同一套接口写。背后接的是 DeepSeek 还是 OpenAI，对业务完全透明。</p>
+
+    <p>这件事的价值不在「省事」，在于<strong>换模型变成了运维动作，而不是研发动作</strong>。第 1 篇那个「改一个模型要改三处代码」的事故，根因就是这件事没有收敛。</p>
+
+    <p>落地时第一个要决定的是：收敛到哪个协议。我们选 OpenAI 格式，理由有三条——<strong>生态最广</strong>（几乎所有 SDK、Agent 框架、编码工具都原生支持）、<strong>语义最完整</strong>（流式、工具调用、结构化输出都有明确定义）、<strong>降级成本最低</strong>（多数厂商都提供 OpenAI 兼容模式，切过去不用重写客户端）。</p>
+
+    <p>但要注意：选了 OpenAI 协议，意味着<strong>它没定义的能力，我们也没法对外暴露</strong>。这是收敛的代价，后面第 4 篇会具体讲。</p>
+
+    <h3>模型注册与能力边界</h3>
+
+    <p>网关要知道自己手上有哪些模型。但「知道有哪些」是不够的，还要知道<strong>每个模型能干什么、不能干什么</strong>：</p>
+
+    <ul>
+      <li><strong>上下文长度不同。</strong>有的能放 128K，有的只有 32K。一个在 A 模型上能跑的长文档任务，切到 B 模型直接报错。</li>
+      <li><strong>工具调用支持不同。</strong>有的原生支持 function calling，有的要自己拼 prompt 再解析。</li>
+      <li><strong>价格差好几倍。</strong>同一个任务，用贵的模型和便宜的模型，成本可能差一个量级。</li>
+    </ul>
+
+    <p>这些差异不是配置表上的装饰，它们直接决定了<strong>路由策略怎么做</strong>——第 8 篇会讲，能力边界是「降级链」能不能成立的前提：如果备用模型不支持主模型用到的能力，那这个降级就是假的。</p>
+
+    <blockquote>
+      模型清单不是「注册了哪些模型」，是「每个模型的边界在哪」。
+    </blockquote>
+
+    <h3>协议适配</h3>
+
+    <p>对外统一用 OpenAI 格式，对内要能转成各家自己的格式。这个转换看着琐碎，但它是整条链路里<strong>唯一允许改写内容的地方</strong>——第 1 篇立下的边界，具体就落在这里。</p>
+
+    <p>举个最小的例子。同样是「系统提示词」：</p>
+
+    <table>
+      <thead>
+        <tr><th>OpenAI 格式</th><th>Anthropic 格式</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>系统提示词是 <code>messages</code> 数组里的第一条，<code>role: "system"</code></td>
+          <td>系统提示词是独立的顶层字段 <code>system</code></td>
+        </tr>
+        <tr>
+          <td>助手的历史回复放在 <code>messages</code> 里，<code>role: "assistant"</code></td>
+          <td>助手的历史回复是 <code>content</code> 数组里的 <code>text</code> 块</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>转换本身不难，难的是<strong>转回来还是不是原样</strong>。有些字段在转过去的时候没有对应物，只能丢——这种「丢」必须在设计时就列出来、并且明确它对结果的影响，否则它就是一个静默失真。几个我们实际遇到的：</p>
+
+    <ul>
+      <li><code>n</code>（一次生成多个候选）：Anthropic 侧没有对应参数，只能取 1 或报错。</li>
+      <li><code>logprobs</code>（返回每个 token 的概率）：两家定义不同，转过去语义会变。</li>
+      <li><code>response_format</code>（结构化输出）：约束手段不一样，一边是 JSON Schema，一边要靠提示词。</li>
+    </ul>
+
+    <p>这三类字段的处置只有三种：<strong>丢掉、报错、降级成近似语义</strong>。三种都有代价，关键是<strong>要显式决定，而不是让它静默消失</strong>——静默消失的字段，会在某天变成「为什么这个功能只在某个模型上生效」的问题。</p>
+
+    <p>第 4 篇会把这类字段逐个过一遍，包括哪些能转、哪些一转就出错。</p>
+
+    <h2>四、准入：四道关，回答四个不同的问题</h2>
+
+    <p>很多系统把准入简化成一个「鉴权」，其实它至少要回答四个问题，而且这四个问题的<strong>失败后果完全不同</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>功能</th><th>回答的问题</th><th>失败时返回什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>身份认证</strong></td><td>这把 Key 是真的吗、被禁用了吗</td><td>401</td></tr>
+        <tr><td><strong>模型授权</strong></td><td>这把 Key 有权限用这个模型吗</td><td>403</td></tr>
+        <tr><td><strong>限流</strong></td><td>这一刻能发多少（QPM / TPM）</td><td>429</td></tr>
+        <tr><td><strong>预算</strong></td><td>这个月还剩多少额度</td><td>402</td></tr>
+      </tbody>
+    </table>
+
+    <p>为什么要拆成四道而不是合并成一个「检查」？因为它们的<strong>判据来源不同、时效要求不同、故障时的兜底策略也不同</strong>。</p>
+
+    <p>认证的状态变化很慢（一把 Key 可能几个月才改一次），可以缓存；限流的状态每秒都在变，必须实时；预算的状态按天推进，允许有误差。把这三件事塞进一个组件，结果就是要么全都做成实时的（性能浪费），要么全都做成缓存的（限流失效）。</p>
+
+    <p>限流内部还要再拆一次。QPM 和 TPM 是两个完全不同的桶，防的也不是同一件事：</p>
+
+    <ul>
+      <li><strong>QPM 限请求次数</strong>，防的是一个脚本疯狂重试，把通道占满——它保护的是「别人还能发得出去」。</li>
+      <li><strong>TPM 限 token 吞吐</strong>，防的是一次几十万字的超长上下文把额度吃光——它保护的是「这个月还剩得下多少」。</li>
+    </ul>
+
+    <p>只限 QPM 的系统，一个长文档任务就能突破；只限 TPM 的系统，大量短请求的快攻挡不住。两者的计数单位不同、时间窗不同，没法合成一个数。</p>
+
+    <p>第 5 到 7 篇会把这三道关各自展开，包括多副本部署时它们的状态怎么保持一致。</p>
+
+    <h2>五、流量治理：四件事，一件比一件容易做错</h2>
+
+    <p>这一块的四个功能有个共同点：它们都发生在<strong>请求已经通过准入、但还没有真正发往上游</strong>的那个窗口里。窗口很短，但决策密度最高——每一个判断错了，结果都不是「慢一点」，而是「结果不对」。</p>
+
+    <h3>路由与负载均衡</h3>
+
+    <p>决定这次请求发给哪个 Provider。听起来简单，但要处理三种情况：多个 Provider 都可用时选谁（负载均衡策略）、优先级不同时怎么排、某个 Provider 挂了之后多久能重新启用它。</p>
+
+    <p>四种常见策略各有适用面：<strong>均匀随机</strong>适合同构的 Provider、<strong>权重随机</strong>适合按容量分配、<strong>轮询</strong>适合成本敏感要求均衡分摊的场景、<strong>最少延迟</strong>适合对响应时间敏感的交互式调用。选哪个不是技术优劣，是业务优先级。</p>
+
+    <h3>容灾：熔断、重试、降级</h3>
+
+    <p>上游模型挂了、超时了、返回 5xx 了，网关怎么办。这里最容易被低估的是<strong>降级链的语义</strong>：把请求转给备用模型，意味着用户拿到的是另一个模型生成的答案——这个事实要不要告诉用户？如果不告诉，那用户永远不知道自己在用降级后的服务。</p>
+
+    <p>降级链最常见的错误，是<strong>把能力不兼容的模型串在一起</strong>。比如主模型支持很长上下文，备用模型只支持其中一小部分——平时看不出问题，真到降级那一刻，所有长请求一起失败，而降级本身又把这些失败掩盖成了「另一种错误」。</p>
+
+    <p>所以降级链要按<strong>能力边界</strong>分组，而不是按价格排序。</p>
+
+    <h3>超时</h3>
+
+    <p>一个请求从建立连接、到收到第一个字节、到收到最后一个字节，三个阶段该等多久是不同的。更麻烦的是流式请求：<strong>「首 token 之前」和「首 token 之后」，超时的含义完全不一样</strong>——前者可以重试，后者一旦重试就是重复输出。这是第 9、10 两篇的主题，也是这个系统里最贵的一个坑。</p>
+
+    <p>四个超时各自防的是不同故障：连接超时防网络不通或对端不响应；响应超时防上游排队过久；首 token 超时防模型启动慢；空闲超时防生成中途卡死。合并成一个数，就必然有一个场景会被误判——要么短请求被误杀，要么卡死的连接一直占着。</p>
+
+    <h3>流式</h3>
+
+    <p>边生成边返回，用户感知延迟从「等完整答案」变成「等第一个字」。但流式把几乎所有边界问题都放大了：连接中断怎么办、usage 数据什么时候到、客户端取消之后上游还在算钱算谁的。</p>
+
+    <p>最后这个问题尤其容易被忽略：<strong>客户端断开之后，上游通常还在继续生成</strong>。这时候钱已经花出去了，但没有人接收结果。它算成功还是失败？要不要主动取消？取消的请求成本怎么记？——这些都必须有明确判定，否则账目上会出现一批「花了钱但不知道算谁的」记录。</p>
+
+    <h2>六、成本与安全：三件服务于「以后」的事</h2>
+
+    <p>缓存、内容安全、上下文预检，这三件事都有个共同点：<strong>它们的判断发生在请求真正发往上游之前</strong>。</p>
+
+    <ul>
+      <li><strong>缓存</strong>：这个问题是不是精确问过？问过就直接返回，不花上游的钱。注意是「精确」——语义缓存为什么不做，第 11 篇会专门讲，结论跟技术收益无关，跟边界有关。</li>
+      <li><strong>内容安全</strong>：PII 脱敏、Prompt 注入检测、敏感词过滤。这三件事能做到什么程度、拦不住的又是什么，第 12 篇讲。</li>
+      <li><strong>上下文预检</strong>：输入超过模型上限了吗？超了就应该在这里拒掉，而不是让上游返回一个 400——差别在于，前者你能给出「超了多少」，后者只有一个错误码。</li>
+    </ul>
+
+    <p>上下文预检还有一层价值：<strong>不同语言的 token 密度不一样</strong>。同样的字数，中文和英文消耗的 token 数差很多，用同一个系数估两边，必然有一边系统性偏差。所以估算逻辑要按语言分开，并在超限时告诉调用方大概超了多少，而不是只抛一个错误。</p>
+
+    <ul>
+    </ul>
+
+    <h2>七、数据与运营：唯一允许失败的那一块</h2>
+
+    <p>第五块是旁路。它的四个功能，没有一个服务于「这一次请求」：</p>
+
+    <table>
+      <thead>
+        <tr><th>功能</th><th>服务于什么</th><th>挂了会怎样</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>审计日志</strong></td><td>事后追溯：谁在什么时候问了什么</td><td>丢日志，请求照常成功</td></tr>
+        <tr><td><strong>成本归因</strong></td><td>月底算账：这笔钱记在哪个部门</td><td>对账有差异，请求照常成功</td></tr>
+        <tr><td><strong>用量看板</strong></td><td>运营决策：谁用得最多、错在哪</td><td>面板空着，请求照常成功</td></tr>
+        <tr><td><strong>明细治理</strong></td><td>数据生命周期：留多久、怎么删</td><td>磁盘涨，请求照常成功</td></tr>
+      </tbody>
+    </table>
+
+    <p>「挂了会怎样」这一列是这一块存在的意义。它决定了这一块的所有实现都必须<strong>异步、有界、可丢弃</strong>——第 13 篇会讲，当日志队列满了的时候，正确做法是丢日志，而不是让请求排队等一个写库的位置。</p>
+
+    <p>还有一个决定要在设计阶段就拍板：<strong>审计日志记什么</strong>。</p>
+
+    <ul>
+      <li><strong>谁</strong>：用户、部门、Key——这是成本归因和事后追溯的基础。</li>
+      <li><strong>什么时候</strong>：时间戳要精确，因为排查并发问题时差一秒就对不上。</li>
+      <li><strong>问了什么</strong>：记模型、token 数、耗时——但<strong>不记正文</strong>。</li>
+      <li><strong>结果如何</strong>：成功还是失败、错误类型是哪一类。</li>
+    </ul>
+
+    <p>「不记正文」这一条要单独强调：正文里可能包含敏感信息，把它存下来本身就是新的风险。审计要回答的是「谁在什么时候发了多少内容」，不是「内容说了什么」——这两个诉求需要的字段完全不同。</p>
+
+    <p>旁路这一块最容易犯的错，是<strong>把异步做成同步</strong>。比如「顺手统计一下这次用了多少 token」——听起来无害，但它意味着每次请求都要等一次计数写入。一旦这次写入变慢（数据库抖动、网络抖动），整个请求链路跟着变慢，而监控上看到的只是「网关变慢了」，没人会想到是统计的问题。</p>
+
+    <p>判断方法很简单：<strong>把这一块的所有组件停掉，请求还能不能正常完成</strong>。能，它就是旁路；不能，它已经变成主链路的一部分了——那它就该按主链路的标准来设计，而不是按「尽量别出错」的标准。</p>
+
+    <h2>八、回到那个判断</h2>
+
+    <p>十八项列完了，回到开头那个问题：哪些是「企业级」本身要求的，哪些是规模逼出来的？</p>
+
+    <table>
+      <thead>
+        <tr><th>来源</th><th>项数</th><th>具体是</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>规模逼出来的</strong></td>
+          <td>3</td>
+          <td>明细分区（五千万行删不动）、成本按组织归因（几百把 Key 靠人对不上）、多副本（单实例是单点）</td>
+        </tr>
+        <tr>
+          <td><strong>「企业级」本身的要求</strong></td>
+          <td>15</td>
+          <td>其余全部——认证、授权、限流、预算、路由、容灾、超时、流式、缓存、内容安全、上下文、审计、看板……</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这个划分的意义在于：<strong>如果你要做一套类似的系统，前三项可以按规模推迟，后十五项不行</strong>。</p>
+
+    <p>这也是为什么我一直说「十八项」而不是「核心功能」。因为一个只有转发的系统，在头一个月看起来和完整系统没什么区别——毕竟转发确实能用。差别要到第一次出事才显现：那次故障持续了多久、影响了谁、花了多少钱——<strong>答不上来的系统，就只能靠猜</strong>。而靠猜做的决策，通常比不做决策更贵。</p>
+
+    <p>因为它们回答的不是「扛不扛得住」，而是「出了事说不说得清」：谁在用、用了多少、花了多少、为什么这次失败、什么时候开始失败的。一个只有转发、没有这十五项的系统，在十个团队接入之后，会退化成第 1 篇描述的那个状态——每个人都在用，没人说得清。</p>
+
+    <blockquote>
+      企业级不是一个形容词，是一组必须回答的问题。<br>
+      答不上来的那些，就是下次出事时你会被问到的那几个。
+    </blockquote>
+
+    <h2>九、下一篇</h2>
+
+    <p>十八项摆开之后，下一个问题是：它们在一次请求里怎么排。</p>
+
+    <p>为什么认证必须在限流之前、预算必须在路由之前、日志必须在线程之外——这些顺序不是随手定的，每一条背后都有一个「反过来会怎样」的具体场景。下一篇讲这个。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
