@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>用量看板：同一个「调用量」，为什么必须算两遍 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="看板不是把数字画成图。它先要回答两件事：这个数字按什么口径算，以及它从哪张表来。口径不定义清楚，看板越准越误导。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>用量看板——同一个「调用量」，为什么必须算两遍</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 15 篇</div>
+
+    <div class="takeaway">
+      <p>第 13 篇讲怎么把每一次调用记下来，第 14 篇讲这一笔记在谁头上。这一篇讲第三件事：<strong>怎么把它查出来</strong>。</p>
+      <p>看板看起来只是「把数字画成图」，实际上难点在两处——<strong>这个数字按什么口径算</strong>，以及<strong>它从哪张表来</strong>。这两件事定错了，图越漂亮，误导越深。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、两个数字，一个问题</h2>
+
+    <p>我们先遇到的是一个对不上数的问题。</p>
+
+    <p>运维看板上写着「昨日调用 10 万次」，成本那边给出的用量对应的是 7 万次。两个数都来自同一个网关、同一天的数据，没有谁算错了。</p>
+
+    <p>原因在于，<code>request_log</code> 里<strong>每一行代表的是「网关发生过一件事」</strong>，而「一件事」有两种：</p>
+
+    <ul>
+      <li><strong>真的发出去了</strong>——请求被转发给了上游模型，产出了 token，产生了成本。</li>
+      <li><strong>网关自己处理掉了</strong>——认证失败（401）、配额超限（402）、没有模型权限（403）、被限流（429）、命中缓存。这些请求根本没有离开网关。</li>
+    </ul>
+
+    <p>所以「调用量」这个词，本身就有两个所指。落在表上，就是一列 <code>scope</code>：<code>upstream</code> 表示实际的上游调用，<code>gateway</code> 表示网关看到的所有请求。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>gateway 口径</th><th>upstream 口径</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>包含什么</strong></td><td>全部请求行</td><td>只含真正打给上游的</td></tr>
+        <tr><td><strong>回答什么问题</strong></td><td>系统承受了多少、拦了多少、谁在敲门</td><td>花了多少 token、成本多少、模型慢不慢</td></tr>
+        <tr><td><strong>典型指标</strong></td><td>请求数、拦截率、可用率、活跃用户</td><td>token、成本、上游延迟</td></tr>
+        <tr><td><strong>一句话</strong></td><td><strong>系统视角</strong></td><td><strong>资源视角</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>那 3 万的差集是什么？它不是噪声，它恰恰是网关这个系统存在的理由之一。</p>
+
+    <p><strong>被拦掉的量（拦截率）、被缓存替代掉的量（命中率）——这三个数只有算两遍才看得见。</strong>如果只记一个总数，这两类事件就全都融进背景里了。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="request_log 的两类行与两个口径的圈选关系">
+        <text x="40" y="30" font-size="12" fill="#2c3e50">request_log：每一行 = 网关发生过一件事</text>
+
+        <rect x="40" y="46" width="880" height="66" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="72" text-anchor="middle" font-size="11" fill="#8a9199">同一个 created_at 时间窗内的全部行</text>
+
+        <rect x="60" y="82" width="530" height="22" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="325" y="97" text-anchor="middle" font-size="10" fill="#3f9a63">scope = upstream　真正调用了模型</text>
+
+        <rect x="600" y="82" width="300" height="22" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="750" y="97" text-anchor="middle" font-size="10" fill="#8a5a5a">401 / 402 / 403 / 429 / 缓存命中</text>
+
+        <text x="40" y="150" font-size="11" fill="#8a9199">两个口径各自圈住哪些行：</text>
+
+        <rect x="40" y="168" width="530" height="52" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="60" y="190" font-size="12" fill="#3f9a63">upstream 口径</text>
+        <text x="60" y="208" font-size="10" fill="#5a6068">只圈左边 → 资源与成本，答「用掉了多少」</text>
+
+        <rect x="40" y="238" width="880" height="52" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="60" y="260" font-size="12" fill="#667eea">gateway 口径</text>
+        <text x="60" y="278" font-size="10" fill="#5a6068">两边都圈 → 系统与治理，答「承受了多少、挡掉了多少」</text>
+
+        <text x="620" y="194" font-size="11" fill="#b06a6a">两者的差集 = 网关侧事件</text>
+        <text x="620" y="214" font-size="11" fill="#b06a6a">它就是拦截率与命中率的分子</text>
+
+        <text x="40" y="322" font-size="11" fill="#8a9199">算两遍不是冗余：两个问题本身就不一样，一个数回答不了两个问题</text>
+      </svg>
+      <figcaption>同一个「调用量」，在两个口径下是两个不同的数——而且两个都对</figcaption>
+    </figure>
+
+    <p>所以这一篇真正的起点不是「怎么画图」，而是：<strong>口径不是统计技巧，它是在定义「调用量」这个词的含义</strong>。定义不写清楚，后面所有讨论都会变成各说各话。</p>
+
+    <h2>二、只算一遍会错在哪</h2>
+
+    <p>「两个口径」听起来像是把简单问题复杂化了。但它不是洁癖——只算一遍，会在三个地方得出错误结论。</p>
+
+    <h3>① 成功率被稀释</h3>
+
+    <p>昨天上游被调用了 1000 次，999 次成功，1 次超时。与此同时，某个 Key 的配额在上午用完了，它背后的应用开始疯狂重试——一天里产生了 4000 次 402。</p>
+
+    <table>
+      <thead>
+        <tr><th>口径</th><th>请求数</th><th>成功数</th><th>成功率</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>gateway</strong></td><td>5000</td><td>999</td><td><strong>20%</strong></td></tr>
+        <tr><td><strong>upstream</strong></td><td>1000</td><td>999</td><td><strong>99.9%</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>同一个系统的同一个小时，两个数字差了 80 个百分点。拿 20% 去汇报，会立刻触发「模型服务挂了」的判断——可它一次都没挂。<strong>真正的故障是那个应用的配额配错了，而上游健康得很。</strong></p>
+
+    <p>反过来也一样：如果只看 99.9%，就永远发现不了有人在被大面积拒绝。</p>
+
+    <h3>② 平均成本被拉低</h3>
+
+    <p>缓存命中的请求同样要留一条记录（第 13 篇的原则：命中也是调用发生过），但它的成本是 0——没有调用上游。</p>
+
+    <p>如果按「全部请求」算平均每次调用成本，这些 0 会被算进分母。于是「这个月单次成本降了」这个结论，可能只是因为缓存命中变多了，而<strong>上游一分钱没省</strong>。</p>
+
+    <p>更麻烦的是它的隐蔽性：平均成本本来就是个波动指标，降一点不会有人追问。要发现这个问题，必须同时看两件事——upstream 口径的成本，和 gateway 口径的请求数。缺一个都看不出来。</p>
+
+    <h3>③ 容量判断差出 40%</h3>
+
+    <p>gateway 口径 10 万/天，upstream 口径 7 万/天。按哪个折算峰值 QPS、决定要不要扩容？两者差 40%，而扩容是要花钱的。</p>
+
+    <p>正确的答案是<strong>两个都要，但它们回答的是不同的问题</strong>：</p>
+
+    <ul>
+      <li>按 <strong>gateway</strong> 扩容——因为网关自己要承受 10 万次请求：认证、限流、日志、连接。这部分负载跟上游无关。</li>
+      <li>按 <strong>upstream</strong> 评估模型侧——因为推理资源只被 7 万次调用占用。</li>
+    </ul>
+
+    <p>混用这两个数，就是在用网关的负载去推算模型的需要，或者反过来。</p>
+
+    <h3>那能不能只留 upstream</h3>
+
+    <p>不能。那样所有被拦掉的请求在看板上就消失了——<strong>谁在被拦、为什么被拦、是不是有人 Key 配错了路径</strong>，这些问题就再也没有入口。</p>
+
+    <p>而被拦截的数据，恰恰是治理最有用的一类数据：它指向的是「配置问题」和「用法问题」，比「模型慢」更容易修。</p>
+
+    <blockquote>
+      两个口径不是同一件事的两种算法，<br>
+      是两个不同问题的各自答案。
+    </blockquote>
+
+    <h2>三、一次扫描，两次分组</h2>
+
+    <p>物理实现其实比听起来简单：<strong>一张聚合表，加一列 <code>scope</code>，汇总任务对同一天跑两次 GROUP BY。</strong></p>
+
+<pre><code>usage_daily 主键：
+  (stat_day, scope, endpoint, model, user_id, org_id)
+
+度量列：
+  requests / success / errors / cancel_requests
+  tokens / prompt_tokens / completion_tokens / cost</code></pre>
+
+    <p>一天的数据被扫两遍：一遍按 <code>gateway</code> 全量，一遍按 <code>upstream</code> 过滤。<em>（实现上 upstream 是 <code>scope='upstream' OR scope IS NULL</code>，把早期没有这一列的历史数据也认作上游调用——这种兼容性细节往往比设计本身更容易出错。）</em></p>
+
+    <h3>为什么 scope 进主键，而不是建两张表</h3>
+
+    <ul>
+      <li><strong>查询路径完全一致</strong>：所有看板查询只是多一个 <code>WHERE scope = ?</code>，不用写两套 SQL。</li>
+      <li><strong>汇总代码一套</strong>：同一个方法传不同参数，不会出现「改了一边忘了另一边」。</li>
+      <li><strong>指标定义只有一份</strong>：这一点最重要。</li>
+    </ul>
+
+    <p>两张表最危险的后果不是代码重复，是<strong>慢慢长歪</strong>。半年之后，一张表的列叫 <code>cost</code>，另一张叫 <code>amount</code>；一边算 <code>tokens</code> 是输入加输出，另一边只算了输出。到那个时候，没人敢把两份数据放在一起看，也没人说得清哪个是对的。</p>
+
+    <h3>rollup：先删后插</h3>
+
+    <p>汇总任务每天凌晨跑，处理的是昨天：</p>
+
+<pre><code>DELETE FROM usage_daily WHERE stat_day = ?;
+-- 然后批量 INSERT 当天重算出来的行</code></pre>
+
+    <p>「先删后插」这四个字看起来平平无奇，但它是这一层的骨架。<strong>它让汇总是幂等的</strong>——同一天跑一次和跑十次，结果一样。</p>
+
+    <p>幂等的价值不在正常路径上，在异常路径上：某天发现数据错了（上游补了一批延迟到达的记录、某个字段的映射规则改了、某次汇总中途失败），<strong>重跑那一天就行，几秒钟的事</strong>。</p>
+
+    <p>而不幂等的汇总任务，一旦出问题，处理方式就变成「不敢动」：不敢重跑，怕重复计数；只能手工写 SQL 改那几行；改完之后没人确定它对不对。</p>
+
+    <h3>为什么不做实时</h3>
+
+    <p>三个理由：</p>
+
+    <ol>
+      <li><strong>看板不需要秒级。</strong>没人靠「今天的实时调用量」做决定，那个数字也没有可比对的对象。</li>
+      <li><strong>成本可控。</strong>一整天的数据做一次全量 GROUP BY，放凌晨跑，对数据库几乎没有影响；摊到全天高频去算，就是另一回事了。</li>
+      <li><strong>失败可重跑。</strong>凌晨的任务失败，白天补跑一次即可，不需要额外的恢复逻辑。</li>
+    </ol>
+
+    <p>但代价必须认下来：<strong>这是 T+1 的数据，今天看不到今天。</strong></p>
+
+    <p>这个代价不是靠「优化」消除的，是靠一个明确的产品约定平衡的——当日要看细节，走另一条路（第六节）。而如果页面上不写清楚「数据截止到昨天」，每周都会有人来问「今天怎么是空的」。</p>
+
+    <h2>四、为什么看板不能直接查明细表</h2>
+
+    <p>先算一笔账：</p>
+
+<pre><code>日均 20 万行 × 保留期若干
+  → 明细总量在五千万量级
+
+一次「按组织 × 模型聚合 90 天」
+  → 扫 1800 万行
+
+而看板一天会被刷几百次</code></pre>
+
+    <p>这几个数字放在一起，结论就出来了：<strong>看板不可能每次都扫明细。</strong></p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>直接查明细</th><th>查聚合表</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>数据量</strong></td><td>每条调用一行</td><td>每天 × 实际维度组合</td></tr>
+        <tr><td><strong>一次查询</strong></td><td>全表扫 + GROUP BY</td><td>一个日期范围扫描</td></tr>
+        <tr><td><strong>灵活性</strong></td><td>任意维度、任意粒度</td><td>只能问预先算好的维度</td></tr>
+        <tr><td><strong>适合</strong></td><td>下钻、排查某一次调用</td><td>看趋势、看排行</td></tr>
+      </tbody>
+    </table>
+
+    <p>但真正的分界线不是性能，是<strong>它们回答的问题不一样</strong>。</p>
+
+    <p>聚合表丢掉的是「个案」。它能回答「研发中心这个月用了多少 token」，回答不了「昨天下午三点那次 500 是谁、发了什么请求、上游报了什么错」。</p>
+
+    <p>后者只能靠明细。所以聚合表<strong>不是明细的替代品，是「提前把最常被问的几个问题算好」</strong>。</p>
+
+    <blockquote>
+      明细是事实，聚合是答案。<br>
+      答案会过时，事实不会。
+    </blockquote>
+
+    <p>这句话解释了为什么第 13 篇要花那么大篇幅讲「明细不能省」——聚合层做得再好，也治不了「聚合表答不了」的那一类问题。</p>
+
+    <h2>五、维度组合是天花板</h2>
+
+    <p>聚合表的行数 = 每天的维度组合数 × 天数。而维度组合，是这张表唯一的天花板。</p>
+
+    <p><code>usage_daily</code> 的主键里有六列。理论上六维相乘是个天文数字，实际上被长尾压得很小——绝大多数 (endpoint, model, user, org) 的组合根本不会出现。</p>
+
+    <p>但<strong>长尾会变</strong>：某天接入了一批新接口，或者某个客户端开始给每个请求带上不同的用户标识，行数就会跳一个量级。而这件事不会报错，只会让汇总越来越慢。</p>
+
+    <h3>三张表，三种选择</h3>
+
+    <p>这个系统里其实有三张聚合表，它们对维度的取舍完全不同——这个对比比任何抽象论述都说明问题：</p>
+
+    <table>
+      <thead>
+        <tr><th>表</th><th>维度</th><th>为什么这么定</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>usage_daily</code></td>
+          <td>六维全展开<br><small>天 × 口径 × 接口 × 模型 × 用户 × 组织</small></td>
+          <td>主看板，什么都要能切</td>
+        </tr>
+        <tr>
+          <td><code>error_daily</code></td>
+          <td>再加 <code>error_type</code> / <code>error_source</code>，共七维</td>
+          <td><strong>只记失败的请求</strong>，天然比全量小一个数量级，所以敢多开维度</td>
+        </tr>
+        <tr>
+          <td><code>client_daily</code></td>
+          <td>只有 <code>client</code> 一维</td>
+          <td>只回答「用什么客户端」这一个问题，不值得展开</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这三行放在一起，看得出原则：<strong>维度按「会被问什么」定，不按「字段有什么」定。</strong></p>
+
+    <p>全维度展开是很奢侈的。只有确实会被切的维度，才配进主键。<code>client_daily</code> 要回答的只是一个问题，那就只留一维——多一维就多乘一次，而多出来的那些组合没人会看。</p>
+
+    <h3>三个控制手段</h3>
+
+    <ol>
+      <li><strong>低基数兜底。</strong><code>COALESCE(model, 'unknown')</code>、<code>COALESCE(user_id, 0)</code>。空值不制造新维度，也不会让 <code>GROUP BY</code> 结果里出现一排 NULL 组合。</li>
+      <li><strong>维度白名单。</strong>对外只支持 endpoint / model / org / user 四种维度、五种指标。<strong>多支持一个维度，行数就乘一次</strong>——所以这不该是一个「顺手加上」的功能。</li>
+      <li><strong>动态列名由代码白名单生成。</strong>趋势的分桶表达式、度量表达式、排行的分组列，全部是代码里 switch 出来的常量，不接受外部拼串。这既是防注入，也是防「有人加了个新维度」。</li>
+    </ol>
+
+    <h3>加一个维度的代价</h3>
+
+    <p>如果在明细表里加一个字段，代价是多存一列、日志稍微大一点。</p>
+
+    <p>如果在聚合表里加一个维度，代价是：<strong>改表结构 + 重算全部历史数据 + 每晚多扫一遍</strong>。</p>
+
+    <p>所以第 3 篇那句「字段是一次性的决定」，到了聚合层只会更狠。明细层的错误还能事后补——把旧数据也填上就行；聚合层的错误意味着历史数据的粒度不够，<strong>而那些细节已经不在聚合表里了</strong>，只能回明细重算，而明细可能已经被治理任务删掉了（下一篇）。</p>
+
+    <h2>六、什么时候必须回查明细</h2>
+
+    <p>聚合表答不了某些问题，这不是它的缺陷，是它的定义。这里有两个真实的例子。</p>
+
+    <h3>① 小时趋势</h3>
+
+    <p>聚合的粒度是「天」。想看「昨天上午十点是不是有个尖峰」，聚合表给不出来。</p>
+
+    <p>能不能把小时也放进主键？行数直接 ×24。而绝大多数人看分时只是为了排查最近一两天的问题，<strong>为了一个低频需求，付出 24 倍的行数不划算</strong>。</p>
+
+    <p>所以：小时趋势<strong>直接查明细，且限制 7 天</strong>。</p>
+
+    <h3>② 最近活跃时间</h3>
+
+    <p>这是一个更容易被忽略的例子。「这个用户最后一次用是什么时候」——直觉上聚合表里有按天的数据，取个 <code>MAX</code> 就行。</p>
+
+    <p>但 <code>MAX(stat_day)</code> 只能精确到「哪一天」，给不出「今天下午三点」。如果产品要显示「3 小时前活跃」，聚合表就彻底不够用了。</p>
+
+    <p><strong>注意这个问题的性质：它不是精度问题，是粒度问题。</strong>聚合表存的是「一天消费了多少」，本来就没有「什么时候」这个信息——再怎么算也算不出来，只能回明细取 <code>MAX(created_at)</code>。</p>
+
+    <p>这两个例子指向同一条规律：<strong>聚合表能保留的量纲，只有它主键里有的那些。</strong>时间上只到天，就意味着任何比天更细的时间问题都必须回明细。</p>
+
+    <h3>窗口限制一览</h3>
+
+    <p>一旦有回查明细的查询，就必须有窗口限制。这个系统里是四个数字：</p>
+
+    <table>
+      <thead>
+        <tr><th>查询</th><th>上限</th><th>为什么是这个数</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>总量 / 排行 / 日趋势</td><td><strong>5 年</strong></td><td>只扫聚合表，数据量本身就是按天累积的，可控</td></tr>
+        <tr><td>错误分析</td><td><strong>90 天</strong></td><td>走明细级聚合，窗口越长扫得越多</td></tr>
+        <tr><td>延迟分位</td><td><strong>31 天</strong></td><td>要排序算分位，是所有查询里最贵的一种</td></tr>
+        <tr><td>小时趋势</td><td><strong>7 天</strong></td><td>直接扫明细，成本最高</td></tr>
+      </tbody>
+    </table>
+
+    <p>这四个数字<strong>不是产品设计，是被查询成本逼出来的</strong>。而且它们是逐级收紧的：越接近明细、越需要排序，窗口越短。</p>
+
+    <p>把这些限制写在接口上、写在页面的提示里，比「什么都能查、什么都查半天」负责任得多。用户至少知道「为什么查不了」，而不是以为系统坏了。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 280" role="img" aria-label="热数据回查明细、冷数据查聚合的两条路径">
+        <text x="40" y="30" font-size="12" fill="#2c3e50">同一个看板，两条查询路径</text>
+
+        <rect x="40" y="52" width="180" height="60" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="130" y="78" text-anchor="middle" font-size="12" fill="#667eea">最近 7 天</text>
+        <text x="130" y="97" text-anchor="middle" font-size="10" fill="#8a9199">要小时粒度、要精确时间</text>
+
+        <path d="M226,82 L288,82" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a1)"/>
+
+        <rect x="294" y="52" width="180" height="60" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="384" y="78" text-anchor="middle" font-size="12" fill="#b06a6a">回查明细</text>
+        <text x="384" y="97" text-anchor="middle" font-size="10" fill="#8a9199">request_log，带窗口上限</text>
+
+        <line x1="40" y1="146" x2="920" y2="146" stroke="#e3e6ec"/>
+
+        <rect x="40" y="168" width="180" height="60" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="130" y="194" text-anchor="middle" font-size="12" fill="#3f9a63">7 天以外</text>
+        <text x="130" y="213" text-anchor="middle" font-size="10" fill="#8a9199">要趋势、要排行、要对账</text>
+
+        <path d="M226,198 L288,198" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a1)"/>
+
+        <rect x="294" y="168" width="180" height="60" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="384" y="194" text-anchor="middle" font-size="12" fill="#3f9a63">查聚合表</text>
+        <text x="384" y="213" text-anchor="middle" font-size="10" fill="#8a9199">usage_daily，天粒度</text>
+
+        <text x="520" y="192" font-size="11" fill="#8a9199">不是加缓存解决的，</text>
+        <text x="520" y="212" font-size="11" fill="#8a9199">是给不同时间范围配了不同的数据源</text>
+
+        <defs>
+          <marker id="a1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <text x="40" y="262" font-size="11" fill="#2c3e50">热数据看细、冷数据看粗——粒度换成本，这条线画在哪里，决定了看板能不能长期跑得动</text>
+      </svg>
+      <figcaption>同一个指标，不同时间范围走不同数据源：这是性能的取舍，也是精度的取舍</figcaption>
+    </figure>
+
+    <p>这里的模式可以推广：<strong>热数据看细，冷数据看粗</strong>。做法不是加缓存、不是加机器，而是承认「不同时间范围的问题本身就不一样」，然后各配一条路径。</p>
+
+    <h2>七、这一层的坑</h2>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>我们怎么做</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>大盘成功率与应用侧对不上</td>
+          <td>该看 upstream 的指标看了 gateway</td>
+          <td>每个指标明确标注口径，不靠默认值</td>
+          <td>两个口径的差额</td>
+        </tr>
+        <tr>
+          <td>某天数据整块是 0</td>
+          <td>汇总任务失败，但没有任何报错流到人</td>
+          <td>汇总任务自身要有健康检查与告警</td>
+          <td>最近一次成功汇总的时间</td>
+        </tr>
+        <tr>
+          <td>「今天的数字为什么是空的」被反复问</td>
+          <td>T+1，但页面上没写</td>
+          <td>显式标注数据截止时间</td>
+          <td>—</td>
+        </tr>
+        <tr>
+          <td>排行前几名全是「未知」</td>
+          <td>归属没打通（第 14 篇）</td>
+          <td>未知单独成列，不摊进其他项</td>
+          <td>unknown 占比</td>
+        </tr>
+        <tr>
+          <td>同一个指标两个页面数字不同</td>
+          <td>一个走聚合表、一个走明细</td>
+          <td>统一数据源；必须回明细的在页面上注明</td>
+          <td>两条路径的差异</td>
+        </tr>
+        <tr>
+          <td>可用率莫名偏低</td>
+          <td>客户端取消的请求进了分母</td>
+          <td>分母 = 请求数 − 取消数</td>
+          <td>取消率</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>有三条数据质量的做法值得单独说，因为它们都属于「不做不会报错」的类型：</p>
+
+    <ul>
+      <li><strong>「未知」单独暴露，不静默吸收。</strong>无法归属的请求要作为独立一项显示出来（第 14 篇）。它在看板上既是一个数字，也是对「这份账有多可信」的回答。</li>
+      <li><strong>取消单独计数，不进可用率分母。</strong>客户端主动取消不是系统失败（第 10 篇），混进失败率会污染可用性指标，混进成功会掩盖真实的资源消耗。</li>
+      <li><strong>数据截止时间必须显示。</strong>「今天为什么是空的」是这类系统里被问得最多的问题，而它的答案永远是同一句。</li>
+    </ul>
+
+    <p>这三条的共同点是：<strong>它们都不提升任何指标，只是让指标变得可以被解释。</strong>而一个不能被解释的数字，用两次之后就没人信了。</p>
+
+    <h2>八、看板是一份口径声明</h2>
+
+    <p>把这一篇收一下。</p>
+
+    <p>看板上的每一个数字，如果说不清四件事——<strong>哪张表来的、按哪个口径算的、什么时间粒度、截止到什么时候</strong>——它就会在第三次会议上被质疑。</p>
+
+    <p>而被质疑的结果不是「再确认一下」，通常是<strong>每个人回去自己拉一份数</strong>。到那时候，系统里就有了一份官方看板，和 N 份各说各话的手工报表。而真正的损失是：从此没有哪个数字能作为讨论的基础。</p>
+
+    <p>所以一份看板真正的价值不是「有图」，是<strong>成为唯一的口径</strong>。它要做的不是把数据画得好看，而是把「调用量」「成功率」「成本」这些词的含义固定下来，让所有人说的是一样的东西。</p>
+
+    <p>这也解释了为什么它必须放在数据侧的最后一篇之前——先在明细上定义清楚事实，才可能在聚合上定义清楚词义。<strong>明细定义事实，聚合定义词义。</strong></p>
+
+    <blockquote>
+      看板不是给数据加图形，<br>
+      是给「调用量」这个词下定义。
+    </blockquote>
+
+    <p>还有一句提醒：口径一旦被用来做评估，它就不能再随便改了。改口径等于改历史，而改历史会让所有基于它的决定失去依据。所以第一次定口径时，宁可想久一点——这一点和第 14 篇是同一个道理。</p>
+
+    <p>最后补一个很实际的检验方式：<strong>随便挑两个数字，问它们为什么不一样</strong>。如果能在十秒内说出「一个含拦截一个不含」，说明口径是清晰的；如果说不出，那这块看板迟早会被绕开。</p>
+
+    <h2>九、下一篇</h2>
+
+    <p>到这里，数据被写下来（13）、被标上归属（14）、被查出来（15）。最后一件事是：<strong>它会一直增长</strong>。</p>
+
+    <p>五千万行之后，删除本身成了一个工程问题——一条 <code>DELETE</code> 可能锁住整张表。下一篇讲明细治理：保留期不是拍出来的，是算出来的；而删数据的正确方式，是让数据自己消失。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
