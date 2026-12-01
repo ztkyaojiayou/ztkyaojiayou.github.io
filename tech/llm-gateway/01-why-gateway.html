@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>为什么需要企业级 AI 网关：发个 Key 不就完了吗 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="第一个团队接大模型时，发个 Key 就够了。等到第三个、第五个团队也接上，问题才一个个浮出来——接入、额度、成本、审计，四件事没有一件能在单个应用里解决。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>为什么需要企业级 AI 网关——发个 Key 不就完了吗</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 1 篇</div>
+
+    <div class="takeaway">
+      <p>一个团队接大模型，发个 Key 就够了。三个团队接，也还能凑合。等到第五个团队、第几十把 Key 散落在各处的配置文件里，财务来问「这个月花了多少」，你会发现<strong>没人答得上来</strong>。</p>
+      <p>这一篇不罗列「网关有哪些功能」，只回答一个问题：<strong>这四件事为什么不能在各个应用里各做一遍</strong>。答案是一条判据——它们的答案都取决于「别人做了什么」。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、从一个具体场景开始</h2>
+
+    <p>公司里第一个接大模型的是 AI 编码助手团队。他们做的事很朴素：申请一个厂商账号，拿一把 API Key，写进服务的配置文件，跑通了。当天就能用，效果还不错。</p>
+
+    <p>那个阶段没有任何理由引入一层网关。一个团队、一个 Key、一个模型，直接调厂商接口是最短路径。多插一层，多一个要维护的组件，多一个可能挂掉的地方——<strong>那时候加网关，是纯粹的成本</strong>。</p>
+
+    <p>三个月后，客服的智能问答接上了，用的是另一家厂商，因为他们的场景对中文口语更敏感。再过两个月，数据分析团队想用模型批量处理工单摘要，他们选的又是第三家，因为便宜。</p>
+
+    <p>每一件事单独看都合理：各自选型、各自申请、各自上线，速度最快。合在一起就开始出现一些说不清的地方——同一个问题（「帮我把这段话改得正式一点」），三个团队写了三份几乎一样的重试逻辑，阈值还都不一样；某天下午全公司的模型调用大面积超时，排查了两个小时才发现是一个团队的批量任务把账号配额打满了。</p>
+
+    <p>真正让这件事摆上台面的是一次很普通的对话：财务问，「上个季度模型调用花了多少钱，各部门各占多少？」</p>
+
+    <p>没人答得上来。账单是按厂商账号出的，而我们手上只有一把把散落的 Key——<strong>Key 是我们发的，但 Key 和部门之间的关系只存在某个人的记忆里</strong>。</p>
+
+    <h2>二、四个问题，四次事故</h2>
+
+    <p>把这段经历拆开看，是四个不同性质的问题。它们的共同点是：<strong>单看都不严重，攒起来就很难补</strong>。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 400" role="img" aria-label="没有网关与有网关的结构对比">
+        <defs>
+          <marker id="g1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="g1r" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#c9cfd8"/>
+          </marker>
+        </defs>
+
+        <!-- 左：没有网关 -->
+        <text x="230" y="26" text-anchor="middle" font-size="14" fill="#2c3e50">有网关之前</text>
+
+        <rect x="20" y="56" width="120" height="40" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="80" y="81" text-anchor="middle" font-size="12" fill="#2c3e50">编码助手</text>
+        <rect x="20" y="126" width="120" height="40" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="80" y="151" text-anchor="middle" font-size="12" fill="#2c3e50">客服问答</text>
+        <rect x="20" y="196" width="120" height="40" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="80" y="221" text-anchor="middle" font-size="12" fill="#2c3e50">数据分析</text>
+
+        <text x="80" y="268" text-anchor="middle" font-size="11" fill="#b06a6a">各自的 Key · 各自重试</text>
+        <text x="80" y="286" text-anchor="middle" font-size="11" fill="#b06a6a">各自超时 · 各自记账</text>
+
+        <rect x="300" y="56" width="120" height="40" rx="6" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="360" y="81" text-anchor="middle" font-size="12" fill="#8a9199">DeepSeek</text>
+        <rect x="300" y="126" width="120" height="40" rx="6" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="360" y="151" text-anchor="middle" font-size="12" fill="#8a9199">OpenAI</text>
+        <rect x="300" y="196" width="120" height="40" rx="6" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="360" y="221" text-anchor="middle" font-size="12" fill="#8a9199">Claude</text>
+
+        <path d="M140,76 L295,76" stroke="#c9cfd8" stroke-width="1.5" marker-end="url(#g1r)"/>
+        <path d="M140,146 L295,146" stroke="#c9cfd8" stroke-width="1.5" marker-end="url(#g1r)"/>
+        <path d="M140,216 L295,146" stroke="#c9cfd8" stroke-width="1.5" marker-end="url(#g1r)"/>
+        <path d="M140,146 L295,216" stroke="#c9cfd8" stroke-width="1.5" marker-end="url(#g1r)"/>
+
+        <!-- 分隔 -->
+        <line x1="480" y1="30" x2="480" y2="310" stroke="#e3e6ec" stroke-dasharray="4 4"/>
+
+        <!-- 右：有网关 -->
+        <text x="730" y="26" text-anchor="middle" font-size="14" fill="#2c3e50">有网关之后</text>
+
+        <rect x="512" y="56" width="110" height="40" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="567" y="81" text-anchor="middle" font-size="12" fill="#2c3e50">编码助手</text>
+        <rect x="512" y="126" width="110" height="40" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="567" y="151" text-anchor="middle" font-size="12" fill="#2c3e50">客服问答</text>
+        <rect x="512" y="196" width="110" height="40" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="567" y="221" text-anchor="middle" font-size="12" fill="#2c3e50">数据分析</text>
+
+        <rect x="660" y="106" width="130" height="80" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="725" y="136" text-anchor="middle" font-size="13" fill="#2c3e50">AI 网关</text>
+        <text x="725" y="156" text-anchor="middle" font-size="11" fill="#667eea">准入 · 配额 · 计费</text>
+        <text x="725" y="172" text-anchor="middle" font-size="11" fill="#667eea">路由 · 审计</text>
+
+        <rect x="828" y="56" width="110" height="40" rx="6" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="883" y="81" text-anchor="middle" font-size="12" fill="#8a9199">DeepSeek</text>
+        <rect x="828" y="126" width="110" height="40" rx="6" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="883" y="151" text-anchor="middle" font-size="12" fill="#8a9199">OpenAI</text>
+        <rect x="828" y="196" width="110" height="40" rx="6" fill="#fafbfc" stroke="#d6dae3"/>
+        <text x="883" y="221" text-anchor="middle" font-size="12" fill="#8a9199">Claude</text>
+
+        <path d="M622,76 L655,130" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g1)"/>
+        <path d="M622,146 L655,146" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g1)"/>
+        <path d="M622,216 L655,162" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g1)"/>
+
+        <path d="M790,130 L823,76" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g1)"/>
+        <path d="M790,146 L823,146" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g1)"/>
+        <path d="M790,162 L823,216" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g1)"/>
+
+        <text x="730" y="272" text-anchor="middle" font-size="11" fill="#3f9a63">一份准入 · 一份账 · 一份审计</text>
+        <text x="730" y="290" text-anchor="middle" font-size="11" fill="#3f9a63">换模型不改业务代码</text>
+      </svg>
+      <figcaption>左边不是"错"，只是每条线都要自己解决同一批问题；右边也不是"对"，只是把同一批问题收敛到一处</figcaption>
+    </figure>
+
+    <h3>① 接入不统一：换一个模型要改三处代码</h3>
+
+    <p>三个团队各自对接厂商，各写了一套调用封装。平时这没任何问题——每个团队都觉得自己那套最好用。</p>
+
+    <p>直到某天某家厂商宣布降价，或者某个模型在特定任务上明显更好，需要切换。这时才发现：<strong>切换模型不是改一个配置，是改三处代码</strong>。而且三份封装的参数名、重试策略、超时设置全都不一样，改完还得分别回归。</p>
+
+    <p>我们那次切换，改完之后有一个仓库漏了——它的配置读取走的是另一条路径，不在搜索范围内。表现是那个服务的请求持续报错，但只在特定场景触发，两周后才被发现。</p>
+
+    <p>这件事的本质不是"代码写得不好"，是<strong>同一件事被做了 N 遍，而且每一遍的细节都不同</strong>。重复本身不是最大的问题，重复之后产生的差异才是。</p>
+
+    <h3>② 额度失控：一个人的批量任务，让所有人的请求排队</h3>
+
+    <p>限流这件事，单个应用都会做——给自己的接口加一个令牌桶，防止被打爆。但这里限的是"我这一个应用的并发"，不是"我们全公司这个月还剩多少额度"。</p>
+
+    <p>那天的经过很简单：一个团队跑批量评测，几千条样本并发提交。他们的应用有限流，但限的是自己的 QPS，这个值在他们看来很合理——他们不知道的是，厂商侧的配额是按账号算的，而这个账号下面挂着另外七个应用的 Key。</p>
+
+    <p>结果是从下午两点开始，所有应用的请求开始大量返回 429，持续了将近一小时。<strong>每个人的应用都"正常"地执行着自己的限流策略，但合起来把账号打穿了。</strong></p>
+
+    <h3>③ 成本无法归属：账单只到公司，不到部门</h3>
+
+    <p>厂商的账单是按账号出的：这个月一共花了多少、按模型拆开各是多少。但它不会告诉你，这里面哪个部门占了多少。</p>
+
+    <p>我们手上有的信息是：Key 的列表，以及"某个 Key 大概是哪个团队申请的"这种口口相传的知识。想把账单拆到部门，只能靠 Key 前缀去猜、去问、去对——而 Key 是会换的，人也是会换的。</p>
+
+    <p>这件事的麻烦不在于算不出来，而在于<strong>算出来也不可信</strong>。一个不可信的成本数据，没法用来做任何决策：不能拿它砍预算，不能拿它做优化排序，甚至不能拿它证明这件事值得继续投入。</p>
+
+    <h3>④ 审计缺失：合规问「谁问过这个问题」，答不上来</h3>
+
+    <p>前三个问题都是成本和效率问题，第四个是合规问题，性质不同。</p>
+
+    <p>内部合规审查的时候有一个问题：「员工把一段包含客户信息的文本发给外部模型，这件事有没有记录？」——我们查了一下，没有。厂商侧的日志只到请求级别，看不到我们内部是谁发的；应用侧的日志各写各的，格式不同、留存策略不同，有的甚至只打到了容器 stdout 就没了。</p>
+
+    <p>这时候才意识到：<strong>审计不是"顺便记一下日志"，它是一个需要被设计出来的能力</strong>——记什么、记多久、存在哪、谁能查，每一个都要事先定。</p>
+
+    <h2>三、为什么这些事不能在应用里各做一遍</h2>
+
+    <p>到这里容易得出一个结论：那就让每个应用都把这些做好嘛。加限流、加记账、加审计日志，每个应用各写一套。</p>
+
+    <p>这个方案我们其实试过一部分，后来放弃了。原因可以收成一条判据：</p>
+
+    <blockquote>
+      一件事如果答案取决于「别人做了什么」，它就不能在单个应用里解决。
+    </blockquote>
+
+    <p>拿这四个问题逐一对照：</p>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>单个应用能知道什么</th><th>它算不出来的那个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>限流</strong></td>
+          <td>我这个应用这一秒发了多少次</td>
+          <td>全公司这个月还剩多少额度</td>
+        </tr>
+        <tr>
+          <td><strong>成本</strong></td>
+          <td>我花了多少钱</td>
+          <td>这个部门所有应用加起来花了多少</td>
+        </tr>
+        <tr>
+          <td><strong>审计</strong></td>
+          <td>我这个应用的调用记录</td>
+          <td>全公司范围内谁问过什么</td>
+        </tr>
+        <tr>
+          <td><strong>接入</strong></td>
+          <td>怎么调这个模型</td>
+          <td>——（这一条确实可以各做各的）</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>四条里三条卡在同一个地方：<strong>分母在别人手里</strong>。应用只能看到自己的分子，看不到全局的分母，所以它做的任何"按比例"的判断都是错的。</p>
+
+    <p>第四条（接入）看起来可以在应用侧解决，它也确实可以——但这意味着同一件事要做 N 遍，而且每做一遍就多一份差异。前面那个"漏改一个仓库"的事故，就是这种重复的必然结果。</p>
+
+    <h3>我们试过的那半个方案</h3>
+
+    <p>中间有一段时间，我们采取的做法是"给每个应用发限流组件"：同一个 jar 包，配置好阈值，各应用引进去。想法是至少让格式统一。</p>
+
+    <p>结果是：</p>
+
+    <ul>
+      <li><strong>阈值各配各的。</strong>没有任何机制能保证三个团队配出来的值加起来不超总量——因为谁也不知道总量该按什么比例分。</li>
+      <li><strong>升级不同步。</strong>修了一个 bug，三个应用要分别升级、分别发版，中间那段时间线上跑着三个版本。</li>
+      <li><strong>出问题没人认。</strong>组件是我们写的，但配置是他们配的；限流失效了，责任在组件还是在配置，每次都要扯。</li>
+    </ul>
+
+    <p>这次尝试的教训不是"这样做不对"，而是：<strong>当一件事需要跨团队保持一致时，靠分发代码是做不到的，只能靠收敛到一个执行点。</strong></p>
+
+    <h2>四、网关到底是什么位置</h2>
+
+    <p>决定了要收敛，接下来是"收敛到哪"。这里其实有三个候选位置，各自的代价差别很大。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="治理逻辑的三个可选位置">
+        <rect x="20" y="46" width="280" height="240" rx="8" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="160" y="72" text-anchor="middle" font-size="14" fill="#2c3e50">位置一：放在应用里</text>
+        <text x="160" y="104" text-anchor="middle" font-size="12" fill="#8a5a5a">N 个应用各做一遍</text>
+        <text x="160" y="132" text-anchor="middle" font-size="12" fill="#8a5a5a">看得到自己，看不到全局</text>
+        <text x="160" y="160" text-anchor="middle" font-size="12" fill="#8a5a5a">升级要 N 次发版</text>
+        <text x="160" y="200" text-anchor="middle" font-size="12" fill="#b06a6a">✗ 分母在别人手里</text>
+        <text x="160" y="226" text-anchor="middle" font-size="12" fill="#b06a6a">✗ 口径必然不一致</text>
+
+        <rect x="340" y="46" width="280" height="240" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="480" y="72" text-anchor="middle" font-size="14" fill="#2c3e50">位置二：放在中间</text>
+        <text x="480" y="104" text-anchor="middle" font-size="12" fill="#3f9a63">所有请求都经过这里</text>
+        <text x="480" y="132" text-anchor="middle" font-size="12" fill="#3f9a63">天然拥有全局视角</text>
+        <text x="480" y="160" text-anchor="middle" font-size="12" fill="#3f9a63">改一次，全体生效</text>
+        <text x="480" y="200" text-anchor="middle" font-size="12" fill="#3f9a63">✓ 分母在这里</text>
+        <text x="480" y="226" text-anchor="middle" font-size="12" fill="#3f9a63">✓ 口径只有一份</text>
+
+        <rect x="660" y="46" width="280" height="240" rx="8" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="800" y="72" text-anchor="middle" font-size="14" fill="#2c3e50">位置三：放在厂商侧</text>
+        <text x="800" y="104" text-anchor="middle" font-size="12" fill="#8a5a5a">厂商只认 Key，不认组织</text>
+        <text x="800" y="132" text-anchor="middle" font-size="12" fill="#8a5a5a">账单只到账号级</text>
+        <text x="800" y="160" text-anchor="middle" font-size="12" fill="#8a5a5a">内部策略无法落地</text>
+        <text x="800" y="200" text-anchor="middle" font-size="12" fill="#b06a6a">✗ 它不知道我们怎么分部门</text>
+        <text x="800" y="226" text-anchor="middle" font-size="12" fill="#b06a6a">✗ 数据出不去也进不来</text>
+      </svg>
+      <figcaption>三个位置里只有一个天然拥有全局视角——这不是技术选型，是位置本身的属性</figcaption>
+    </figure>
+
+    <p>第三个位置要特别说一下。很多人第一反应是「这些事厂商应该能提供啊」——账单、配额、用量分析，云厂商确实都有。</p>
+
+    <p>但厂商侧解决的是<strong>账号内部</strong>的治理，它不知道我们公司有哪几个部门、谁在哪个部门、这个月的预算怎么分。这些是组织信息，只存在于内部。所以厂商侧的位置，本质上是在替我们管"钱的总池子"，管不了"钱该记在谁头上"。</p>
+
+    <h3>一个反驳：中间多一跳，是不是多一个风险点</h3>
+
+    <p>这是最常被提出来的质疑，而且它是对的：多一个组件，就多一个可能挂掉的地方。如果网关自己不稳定，那它保护的可用性还不如它带来的风险。</p>
+
+    <p>但这里需要把账算清楚。<strong>没有网关时，风险并没有消失，只是被复制了 N 份</strong>：每个应用各自实现重试、各自设置超时、各自处理厂商故障，任何一份实现有问题，就是一次故障。而且这些实现互不相同，你没法一次性验证它们。</p>
+
+    <p>有了网关之后，风险从"N 个未知实现"变成"1 个可验证实现 + 1 个新组件"。前者是分散的、不可审计的；后者是集中的、可以被压测和监控的。</p>
+
+    <blockquote>
+      这一跳不是新增了一层风险，是把 N 份分散的风险换成了 1 份集中的风险——而集中之后，它才可能被真正治理。
+    </blockquote>
+
+    <p>当然，这个置换成立的前提是网关本身足够可靠。第 17 篇会讲，这个前提并不轻松：网关里所有有状态的东西都要在多个副本之间保持一致。</p>
+
+    <h2>五、定位与边界</h2>
+
+    <p>位置定了，接下来必须回答另一个问题：它到了中间之后，什么能做什么不能做。</p>
+
+    <p>我们的答案是八个字：<strong>请求整体透传，只做治理。</strong></p>
+
+    <p>展开是三条边界，后面每一篇都会回来用到。</p>
+
+    <h3>边界一：不改写内容</h3>
+
+    <p>网关不动 prompt、不动响应、不做任何生成。用户问的是什么，模型答的是什么，网关原样搬运。</p>
+
+    <p>这一条听起来理所当然，但很容易被突破。最常见的一句话是：「既然网关能看到内容，顺手做个敏感信息脱敏不是更好吗？」——脱敏本身是可以做的（第 12 篇会讲边界在哪），但要清楚它是<strong>一个显式的治理动作</strong>，不是"顺手"。一旦开始"顺手"改内容，这条边界就没了。</p>
+
+    <h3>边界二：唯一允许的改写是协议适配</h3>
+
+    <p>不同厂商的请求格式不一样：同样是"对话"，OpenAI 用 <code>messages</code> 数组加 <code>role</code>，Anthropic 把 system 单独拎出来、把 assistant 的内容拆成块。这个转换必须做，否则"统一入口"无从谈起。</p>
+
+    <p>但它必须满足三条：<strong>可逆、无损、可解释</strong>。可逆是指转过去还能转回来；无损是指没有信息在转换中悄悄丢掉；可解释是指每一处转换都能说清"为什么这么转"。</p>
+
+    <p>做不到这三条的转换，说明这个字段根本不该由网关处理。第 4 篇会具体讲哪些字段属于这种情况。</p>
+
+    <h3>边界三：旁路不能反噬主链路</h3>
+
+    <p>计费、审计、缓存，这三件事都是"旁路"——它们服务于事后分析或者未来的请求，不服务于这一次调用本身。</p>
+
+    <p>所以它们的失败，绝对不能变成请求的失败。<strong>日志写不进去，那就丢日志；缓存挂了，那就直接回上游；记账出错，那就先放行后补账。</strong></p>
+
+    <p>反过来，一旦旁路的失败能拖垮主链路，这个网关就从"保护层"变成了"放大器"——它把一个次要组件的抖动，放大成了全公司的服务不可用。第 13 篇会讲这条边界在线程池和队列那一层具体长什么样。</p>
+
+    <h3>越界会是什么样</h3>
+
+    <p>边界不是抽象原则，越界有非常具体的表现。我们见过的三种：</p>
+
+    <ul>
+      <li><strong>网关开始拼 prompt。</strong>今天加一句"你是一个专业助手"，明天按业务加一段角色设定。加的时候都觉得合理，加了半年之后，同一个模型在不同团队的效果不同，而没人能说清差异从哪来——因为有一部分 prompt 不在应用代码里。</li>
+      <li><strong>网关开始做业务判断。</strong>比如"这个问题太短，直接返回默认答案吧"。这个判断在网关里写起来很顺手，但它属于业务语义，网关并不知道这个业务里"短问题"是不是有效问题。</li>
+      <li><strong>旁路拖垮主链路。</strong>日志写入改成了同步、缓存回源没有超时、计费异常直接抛出。每一次改动单看都合理，合起来的结果是：一个非核心组件的抖动，能让所有请求超时。</li>
+    </ul>
+
+    <p>这三件事的共同点是：<strong>它们都不是在某一天突然越界的，而是一次一小步，每一步都很合理</strong>。所以边界必须写在前面，作为一条可以被反复引用、可以被否决的理由。</p>
+
+    <blockquote>
+      如果网关会改写内容，那「经过网关」就成了一种风险，而不是一种保护。
+    </blockquote>
+
+    <h2>六、那为什么不直接用开源方案</h2>
+
+    <p>讲到这里，一个合理的问题是：这些事应该有现成的开源方案吧？</p>
+
+    <p>有的，而且做得不错。我们在立项时认真评估过——它们把「多厂商转发 + 基础配额 + 简单统计」这一整套做得相当完整，配置也清晰，上手很快。</p>
+
+    <p>真正的问题不在前半段，在后半段。我们要的两件事，通用方案里没有：</p>
+
+    <table>
+      <thead>
+        <tr><th>需求</th><th>通用方案能给的</th><th>我们要的</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>成本归属</strong></td>
+          <td>按 Key、按模型统计用量与费用</td>
+          <td>按<strong>内部组织架构</strong>归属，支持"含下级部门"汇总，且员工转岗不能改写历史账单</td>
+        </tr>
+        <tr>
+          <td><strong>审计合规</strong></td>
+          <td>请求日志（通常可配开关）</td>
+          <td>可查询、可留存、可对账的审计记录，且要满足内部审查的具体要求</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这两件事的共同点是：<strong>它们都需要和公司内部的组织体系打通</strong>，而组织体系是每家都不一样的，没法做成通用产品。</p>
+
+    <p>所以判断标准可以写成一句话：</p>
+
+    <blockquote>
+      如果八成的需求是「把请求转过去」，那应该用开源；<br>
+      如果一半的需求是「钱记在谁头上、事查得清不清」，那转发只是入口，剩下的得自己长。
+    </blockquote>
+
+    <p>这不是说自研更好。自研的代价很实在：多一个要长期维护的系统，多一套要自己保证的可用性。如果只是转发和基础配额，用开源是明显更划算的选择。</p>
+
+    <h2>七、什么时候不需要网关</h2>
+
+    <p>反过来，这个系统也不是任何规模都值得做。以下情况应该先别做：</p>
+
+    <ul>
+      <li><strong>只有一两个团队在用。</strong>Key 的数量少到一个表格就能管清楚，成本归属靠人对得上，这时候加一层网关是纯粹的成本。</li>
+      <li><strong>不需要按组织归因。</strong>如果成本只需要"公司总共花了多少"，厂商账单就够了，不需要内部再拆一层。</li>
+      <li><strong>不做合规审计。</strong>没有"谁问过什么"的合规要求，审计这部分可以整个不要。</li>
+      <li><strong>没有多副本与高可用的压力。</strong>网关本身是一个要保证可用的组件——第 17 篇会讲它内部有多少有状态的东西要保持一致。如果业务量小到单实例就够，这份复杂度就不划算。</li>
+    </ul>
+
+    <p>还有一个经常被忽略的成本：<strong>网关会成为所有 AI 应用的共同依赖</strong>。它出问题，所有应用一起出问题。这意味着它的发布流程、变更管控、故障预案，都要按"核心基础设施"的标准来做，而不是按"一个内部工具"来做。这个组织成本，有时候比技术成本更高。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>这一篇回答的是「要不要做」。下一篇换一个角度：既然决定做，那这个量级的网关会面临哪些具体约束——几百把 Key、七个模型、一年几千万行日志，这些数字分别会逼出什么样的设计决定。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
