@@ -115,10 +115,10 @@
           <p class="highlight">👉 核心观点：先定义语义，再写超时</p>
         </div>
 
-        <div class="article-item disabled">
-          <h3><a>第 10 篇：流式——首 token 之后，一切重试都是错的</a></h3>
-          <div class="meta">即将发布</div>
-          <p class="desc">已经输出的内容无法撤回，重放就是重复输出；上游按两次生成计费；usage 默认不返回导致成本记 0；SSE 的半包与粘包怎么按行缓冲。</p>
+        <div class="article-item">
+          <h3><a href="10-streaming.html">第 10 篇：流式——首 token 之后，一切重试都是错的</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
+          <p class="desc">流式改变的不是速度，是「从第一个字开始就要承担后果」。SSE 的半包粘包、usage 为什么默认拿不到、客户端取消之后上游还在烧算力、以及为什么流式天然不幂等——以及不幂等时可靠性靠什么。</p>
           <p class="highlight">👉 核心观点：重试的前提是幂等，而流式输出天然不幂等</p>
         </div>
 
