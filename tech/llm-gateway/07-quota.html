@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用量配额：自部署场景下，配额防的不是花钱 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="模型自部署时，token 不是钱，是共享资源。所以配额的作用从「省钱」变成「公平」——而「谁占了多少」这个问题，配额回答不了，只有成本归因能回答。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>用量配额——自部署场景下，配额防的不是花钱</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 7 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇结尾留了一句：限流管速率，不管理总量。这一篇管总量。但如果你的模型是自己部署的，那这件事的性质会变——<strong>token 不是钱，是共享资源</strong>。</p>
+      <p>所以配额的作用从「省钱」变成了「公平」。而「谁占了多少」这个问题，配额回答不了，<strong>只有成本归因能回答</strong>。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、配额防的不是花钱</h2>
+
+    <p>「预算」这个词自带一个前提：东西是要买的。调用外部 API，每百万 token 多少钱写在价目表上，超额就是真金白银。</p>
+
+    <p>但模型是自己部署的时候，这个前提变了。GPU 在那，电费照付，多生成一万个 token 不会多出一张发票。<strong>token 在这里不是钱，是一种有限的共享资源</strong>——有限的不是它的单价，是它背后的算力和并发槽位。</p>
+
+    <p>这个变化会连带改掉整套设计的定位：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>如果是外购模型</th><th>如果是自部署模型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>token 是什么</strong></td><td>钱</td><td>共享资源（算力、并发槽位）</td></tr>
+        <tr><td><strong>配额防什么</strong></td><td>超支</td><td><strong>某个租户把资源占满</strong></td></tr>
+        <tr><td><strong>超限的代价</strong></td><td>多付钱</td><td>别人排不上队</td></tr>
+        <tr><td><strong>该不该硬拦</strong></td><td>看成本敏感度</td><td>看公平要求</td></tr>
+      </tbody>
+    </table>
+
+    <p>所以这一篇不用「预算」这个词，用<strong>配额</strong>——它描述的是「你能用多少」，而不是「你能花多少」。</p>
+
+    <h3>用量单位用 token，不用金额</h3>
+
+    <p>既然 token 不是钱，那计量单位就该直接用 token，而不是折算成金额再存。</p>
+
+    <p>这不只是措辞问题。用金额做单位，你得先维护一张价目表——而自部署模型的「单价」是个虚构的数字，它既不来自厂商报价，也不对应真实的边际成本。这张表一旦是编的，所有基于它算出来的结论都要打折扣。</p>
+
+    <p>还有一个更实际的理由：<strong>token 天生是整数</strong>。不需要放大一万倍存成「微单位」来避开浮点误差，计数器直接加加减减就行。少一层换算，就少一处漂移和一处对不上的可能。</p>
+
+    <blockquote>
+      用不存在的单价算出来的账，看起来精确，实际上每一笔都带着一个虚构系数。
+    </blockquote>
+
+    <h3>它和限流、认证是什么关系</h3>
+
+    <p>准入控制其实有三层，问的是三个不同的问题：</p>
+
+    <ul>
+      <li><strong>认证</strong>：你能进吗？</li>
+      <li><strong>限流</strong>：你现在能发多快？</li>
+      <li><strong>配额</strong>：你这个周期总共能用多少？</li>
+    </ul>
+
+    <p>三者是<strong>乘法关系</strong>，不是替代关系。缺任何一个，都有一种对应的失控方式：缺认证是谁都能进，缺限流是一个人瞬间打满，缺配额是一个人慢慢用光。前者是事故，后者是温水。</p>
+
+    <h3>还有一半问题，这一篇不回答</h3>
+
+    <p>配额管的是「能不能发」。但还有一个问题它答不了：<strong>这些用量最后算给谁</strong>。</p>
+
+    <p>两者经常被混在一起说，实际上服务的是完全不同的需求：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>配额（本篇）</th><th>成本归因（第 14 篇）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>时机</strong></td><td>请求前</td><td>请求后</td></tr>
+        <tr><td><strong>回答</strong></td><td>你还能不能发</td><td>这些用量记在谁头上</td></tr>
+        <tr><td><strong>读者</strong></td><td>系统（自动判断）</td><td>人（管理者、容量规划）</td></tr>
+        <tr><td><strong>数据形态</strong></td><td>一个计数器</td><td>一张能按维度切分的表</td></tr>
+        <tr><td><strong>延迟要求</strong></td><td>毫秒级，在请求路径上</td><td>天级，离线汇总</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>为什么不能合一</strong>：配额的计数器是「按 Key 累加的」，它只知道「这把 Key 用了多少」，不知道「这个人属于哪个部门」——而且<strong>不应该知道</strong>，因为配额判断必须在毫秒内完成，不能顺带查一次组织表。</p>
+
+    <p>归因需要的是另一套数据：每次调用要带上使用者、部门、成本中心，还要在请求时做快照，保证员工转岗不改写历史账单。这些准备工作做不到「每一次配额判断都顺带完成」。</p>
+
+    <p>所以分两篇：<strong>这一篇管事前，第 14 篇管事后</strong>。而在自部署场景下，后者的价值往往更大——因为你更想知道「谁占了多少共享资源」，而不是「谁把额度用完了」。</p>
+
+    <h2>二、软配额与硬配额</h2>
+
+    <p>配额有两种执行强度，差别只有一句话：<strong>超了之后拦不拦</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>软配额</th><th>硬配额</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>做什么</strong></td><td>统计 + 阈值预警（80% / 90% / 100%）</td><td>统计 + 预警 + <strong>超限直接拒（402）</strong></td></tr>
+        <tr><td><strong>风险</strong></td><td>不拦，可能真的用过头</td><td>拦，可能卡住正常业务</td></tr>
+        <tr><td><strong>适合</strong></td><td>内部使用、探索期、额度还在试</td><td>对外服务、资源紧张、需要明确边界</td></tr>
+      </tbody>
+    </table>
+
+    <h3>为什么内部场景默认选软配额</h3>
+
+    <p>因为这个系统的使用者是同事。硬拦截意味着「你这个月的额度用完了，接下来的工作停摆」——而额度往往是月初拍的，月中业务一变就没人去改。</p>
+
+    <p>软配额把决定权留给人：系统告诉你「你用了 92%」，然后由你决定是申请加额度，还是优化一下自己的用量。</p>
+
+    <p>但软配额有一个必须说清的前提：<strong>预警必须真的被人看到</strong>。如果 80% 没人管、90% 没人管，到 100% 才发现，那软配额等于没有——只是把「超支」推迟成了「突然发现超支」。</p>
+
+    <h3>什么时候该切成硬配额</h3>
+
+    <p>两个信号：</p>
+
+    <ul>
+      <li><strong>资源真的紧张</strong>：不加限制就会有人排不上队，这时候公平比便利重要。</li>
+      <li><strong>对外提供服务</strong>：收费场景下，超额就是真实成本转移，必须拦。</li>
+    </ul>
+
+    <p>还有一条实践建议：<strong>硬配额要配一个「临时提额」的快速通道</strong>。否则每次业务突发都要走一遍流程，一来一回就是半天，团队会开始想办法绕过它——而绕过的办法通常是把流量挪到不受管的地方。</p>
+
+    <h2>三、预扣与结算：那段在途的额度</h2>
+
+    <p>这是整篇的技术核心，也是标题里那个问题的所在。</p>
+
+    <h3>为什么不能「花完再记账」</h3>
+
+    <p>最直觉的做法是：请求结束，拿到真实用量，然后扣掉。</p>
+
+    <p>这个做法在低并发下没问题，一旦并发上来就崩：在请求执行的那几十秒里，<strong>账面上的余额是不准的</strong>。十个请求同时读到「还剩一百万 token」，各自判断「我这点用量没问题」，全部放行——然后一起超支。</p>
+
+    <p>这就是为什么几乎所有配额系统都要有「预扣」这一步：<strong>先按估算值占住额度，避免并发下大家同时认为自己还有余量</strong>。</p>
+
+    <h3>三个动作</h3>
+
+    <p>一个请求在配额上的完整旅程是三步：</p>
+
+    <ol>
+      <li><strong>预扣（reserve）</strong>：按估算用量先占一笔。</li>
+      <li><strong>执行</strong>：请求发给上游，拿到真实的输入输出用量。</li>
+      <li><strong>结算（settle）</strong>：用真实值替换预扣值，多退少补。</li>
+    </ol>
+
+    <figure>
+      <svg viewBox="0 0 960 320" role="img" aria-label="预扣与结算之间的在途区间">
+        <defs>
+          <marker id="b1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <text x="40" y="40" font-size="12" fill="#2c3e50">可用额度</text>
+        <line x1="40" y1="60" x2="920" y2="60" stroke="#e3e6ec"/>
+
+        <rect x="40" y="60" width="820" height="26" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="440" y="78" text-anchor="middle" font-size="11" fill="#3f9a63">剩余可用</text>
+
+        <!-- 预扣 -->
+        <line x1="260" y1="52" x2="260" y2="200" stroke="#667eea" stroke-width="1.5"/>
+        <circle cx="260" cy="60" r="4" fill="#667eea"/>
+        <text x="268" y="46" font-size="12" fill="#667eea">① 预扣</text>
+        <text x="268" y="30" font-size="10" fill="#8a9199">按估算值先占住</text>
+
+        <!-- 在途 -->
+        <rect x="260" y="60" width="360" height="26" fill="#cfd8f5" stroke="#667eea"/>
+        <text x="440" y="78" text-anchor="middle" font-size="11" fill="#2c3e50">在途（已占不可用）</text>
+
+        <!-- 结算 -->
+        <line x1="620" y1="52" x2="620" y2="200" stroke="#3f9a63" stroke-width="1.5"/>
+        <circle cx="620" cy="60" r="4" fill="#3f9a63"/>
+        <text x="628" y="46" font-size="12" fill="#3f9a63">② 结算</text>
+        <text x="628" y="30" font-size="10" fill="#8a9199">按真实用量多退少补</text>
+
+        <!-- 结算后 -->
+        <rect x="620" y="60" width="100" height="26" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="670" y="78" text-anchor="middle" font-size="10" fill="#b06a6a">实际消耗</text>
+        <rect x="720" y="60" width="140" height="26" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="790" y="78" text-anchor="middle" font-size="10" fill="#3f9a63">退回差额</text>
+
+        <!-- 说明 -->
+        <text x="440" y="128" text-anchor="middle" font-size="12" fill="#2c3e50">这段区间里，这笔额度既不算「已花」，也不算「还在」</text>
+        <text x="440" y="150" text-anchor="middle" font-size="11" fill="#8a9199">但它必须先被当成已花——否则并发就失控了</text>
+
+        <!-- 失败路径 -->
+        <line x1="40" y1="186" x2="920" y2="186" stroke="#e3e6ec"/>
+        <text x="40" y="214" font-size="12" fill="#2c3e50">几条失败路径：</text>
+        <text x="40" y="240" font-size="11" fill="#8a9199">· 上游 5xx —— 全额退回</text>
+        <text x="40" y="262" font-size="11" fill="#8a9199">· 缓存命中 —— 全额退回（没有发往上游）</text>
+        <text x="480" y="240" font-size="11" fill="#8a9199">· 客户端取消 —— 看上游是否已计费，这条最容易糊涂</text>
+        <text x="480" y="262" font-size="11" fill="#b06a6a">· 服务崩溃 —— 预留挂着，靠 TTL 或对账兜底</text>
+        <text x="40" y="292" font-size="11" fill="#667eea">结算依赖真实用量；拿不到真实用量的请求，会永远停在①和②之间</text>
+      </svg>
+      <figcaption>预扣到结算之间那一段，是整套机制的全部难点——而它恰恰是「看不见」的：账面上只显示一个数字</figcaption>
+    </figure>
+
+    <h3>为什么必须有「退还」</h3>
+
+    <p>预扣是估算，估少了会超支，估多了会占用。所以结算时一定要能退——<strong>不多退不少退的账，才叫账</strong>。</p>
+
+    <p>五条失败路径的处置各不相同，这里逐条列清楚，因为它们在实现里最容易漏：</p>
+
+    <table>
+      <thead>
+        <tr><th>情况</th><th>预扣怎么办</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>成功</strong></td><td>按真实用量结算，差额退回</td><td>常态路径</td></tr>
+        <tr><td><strong>上游 5xx</strong></td><td>全额退回</td><td>没有产生消耗</td></tr>
+        <tr><td><strong>缓存命中</strong></td><td>全额退回</td><td>请求根本没发往上游</td></tr>
+        <tr><td><strong>客户端取消</strong></td><td>视上游是否已计费而定</td><td><strong>最容易糊涂的一条</strong>：连接断了，但上游可能已经生成了一半</td></tr>
+        <tr><td><strong>服务崩溃</strong></td><td>预留挂着，靠 TTL 或对账兜底</td><td>没有结算动作，这笔额度只能等过期</td></tr>
+      </tbody>
+    </table>
+
+    <p>第四行值得多说一句：客户端取消之后，上游往往<strong>仍在继续生成</strong>。这时候消耗是真实发生的，只是没人接收结果。所以「取消」不能简单等同于「没花钱」——这一条和第 10 篇的流式边界是同一个问题。</p>
+
+    <h3>预扣值怎么估</h3>
+
+    <p>预扣的估算值直接决定了那段在途区间有多长，估大估小都有代价：</p>
+
+    <ul>
+      <li><strong>估得太小</strong>：并发下仍然可能超支——因为实际消耗远大于预留，账面上的「已占」不足以拦住别人。</li>
+      <li><strong>估得太大</strong>：额度被虚占，明明还有余量别人却用不了，表现为「配额显示还有，但请求一直被拒」。</li>
+    </ul>
+
+    <p>实践中通常分开处理：<strong>输入 token 精确算</strong>（它是确定的），<strong>输出 token 按该模型的历史均值估一个上限</strong>。这样既不会太离谱，也不会因为怕超支而保守到浪费额度。</p>
+
+    <h2>四、账本放在哪</h2>
+
+    <h3>Redis 是主账本，数据库是投影</h3>
+
+    <p>多 Pod 共享配额，账本必须在 Redis——这一点没有别的选择。但更重要的是<strong>它和数据的关系</strong>：</p>
+
+    <ul>
+      <li><strong>Redis 里是实时余额</strong>：每个请求都要读写，要求毫秒级。</li>
+      <li><strong>数据库里是明细</strong>：每次调用一条记录，事后可汇总。</li>
+    </ul>
+
+    <p>关键在于：<strong>明细才是真相源，Redis 里的余额可以从明细重算出来</strong>。</p>
+
+    <p>这让 Redis 从「唯一数据源」降级成了「加速层」。它整个丢掉也不怕——下一次访问时，从明细表按周期 SUM 一遍就能重建。<strong>它的故障从「数据丢失」变成了「性能下降」</strong>，这个降级非常重要。</p>
+
+    <h3>播种：第一次访问时初始化</h3>
+
+    <p>重建的过程叫「播种」：某个周期的账本第一次被访问时，从明细表把已经发生的用量加总，作为初始值写进 Redis。</p>
+
+    <p>这里有一个并发细节：多个 Pod 可能同时发现「账本不存在」，一起去做播种。所以播种要用<strong>「不存在才创建」</strong>的语义（SET NX 或等价操作），保证只播一次——否则四份明细被加了四遍，余额直接翻四倍。</p>
+
+    <h3>为什么不直接用数据库做账本</h3>
+
+    <p>一个自然的疑问：既然明细就在数据库里，为什么不直接拿数据库当账本？</p>
+
+    <p>原因是<strong>频率</strong>。每个请求要预扣和结算两次，几十 QPS 下就是每秒上百次写。数据库扛得住，但会成为整条链路上最慢的一环——而它在请求路径的正中间。</p>
+
+    <p>Redis 在这里的价值不是「更快」这个形容词，而是<strong>不让配额判断成为请求的瓶颈</strong>。而「可以从明细重建」这条性质，让这个选择不需要用「数据安全」来交换——账不会丢。</p>
+
+    <h3>周期与过期</h3>
+
+    <p>配额按周期重置（日 / 月）。实现上不必写一个「清零任务」，而是<strong>把键的 TTL 绑到周期末</strong>——过期即清零，下一次访问自动重新播种。</p>
+
+    <p>好处是不需要定时任务、不需要考虑任务漏跑，而且天然不会「忘记清理」导致额度一直不恢复。</p>
+
+    <h2>五、多 Pod 下的配额</h2>
+
+    <h3>预扣必须是一个原子动作</h3>
+
+    <p>「读余额 → 判断够不够 → 扣减」这三步如果分成三个命令，就必然出问题：两个请求同时读到「还剩 100」，各自判断「够」，然后各自扣减，结果变成 -100。</p>
+
+    <p>所以它必须在一个原子操作里完成——Redis 的 Lua 脚本，或者等价的机制。原子性在这里不是性能优化，是<strong>正确性的前提</strong>。</p>
+
+    <h3>预警要去重</h3>
+
+    <p>「本月用量已达 80%」这条预警，如果四个 Pod 都判断了一次，就会发四条。所以预警也要做去重——用「不存在才设置」的语义，让全集群只发一条。</p>
+
+    <p>这条看起来是小事，但它决定了预警的可信度：<strong>同一个预警一天收到四次，人就会开始无视它</strong>。</p>
+
+    <h3>Redis 挂了怎么办</h3>
+
+    <p>配额后端不可用时，默认<strong>放行</strong>（fail-open），并单独计数告警。</p>
+
+    <p>这个方向和认证正好相反，理由在第 6 篇说过：认证保护的是身份边界，一个都不能放；配额保护的是资源分配，故障时应该偏向可用。</p>
+
+    <table>
+      <thead>
+        <tr><th>依赖</th><th>不可用时</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>认证</strong></td><td>拒绝</td><td>没验证过的请求，一个都不能放</td></tr>
+        <tr><td><strong>限流</strong></td><td>放行 + 告警</td><td>保护资源分配，故障不该阻断工作</td></tr>
+        <tr><td><strong>配额</strong></td><td>放行 + 告警</td><td>同上；而且明细仍在记录，事后可以补账</td></tr>
+        <tr><td><strong>缓存</strong></td><td>跳过</td><td>没命中就去上游，本来也支持</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行那个「明细仍在记录」是配额可以放心 fail-open 的底气：<strong>事后的账不会丢，只是实时的拦截暂时失效</strong>。</p>
+
+    <h2>六、那段额度算谁的</h2>
+
+    <p>回到标题的问题：预扣和结算之间那段时间，这笔额度算谁的？</p>
+
+    <p>答案是「算作已被占用，但归属待定」。而这个「待定」状态，在一次真实事故里暴露过它的脆弱。</p>
+
+    <h3>一次事故</h3>
+
+    <p><strong>现象</strong>：流式请求的用量全部记成 0，配额看起来从来没被消耗过。</p>
+
+    <p><strong>根因</strong>：预扣时把额度信息放进了线程上下文（<code>ThreadLocal</code>）。而响应式框架里，请求结束的回调可能跑在<strong>另一个线程</strong>上——那个线程的上下文里什么都没有。</p>
+
+    <p>于是结算环节读到的是「没有预扣」，逻辑上等同于「这笔请求不需要结算」，直接跳过。配额被白白退回，而真实的消耗没有记录。</p>
+
+    <p><strong>修复</strong>：把预扣结果做成一个显式对象，从入口一路传到结算点，不再依赖任何隐式的上下文。</p>
+
+    <h3>这条经验的普适性</h3>
+
+    <p>这不是一个 Redis 的问题，也不是一个配额的问题。它是一个<strong>异步模型下的状态传递问题</strong>：</p>
+
+    <blockquote>
+      任何「在一处设置、在另一处使用」的状态，在异步模型里都必须显式传递。<br>
+      因为「另一处」很可能不在同一个线程上。
+    </blockquote>
+
+    <p>第 3 篇讲技术选型时提过这条代价，这里是它变成具体 bug 的样子。</p>
+
+    <h3>而且它很安静</h3>
+
+    <p>这次事故最麻烦的地方不是错，是<strong>错得没有痕迹</strong>：没有报错、没有告警、请求全部成功。唯一的异常是账面上「这个月好像没怎么用」——而这需要有人真的去看那个数字，并且觉得不对。</p>
+
+    <p>所以配额系统必须有一条自检：<strong>明细里的用量总和，应该和账本上的消耗对得上</strong>。对不上就是有问题，不管有没有报错。</p>
+
+    <h2>七、这一层的坑</h2>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>我们怎么做</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>并发一高就超支，单个请求都没超</td>
+          <td>「读-判断-扣」分了三步，两个请求同时通过</td>
+          <td>预扣做成一个原子操作（Lua 脚本）</td>
+          <td>预扣动作的原子性校验</td>
+        </tr>
+        <tr>
+          <td>流式请求用量全部记 0，配额从不消耗</td>
+          <td>预扣信息存在线程上下文里，结算时在另一个线程读不到</td>
+          <td>预扣结果做成显式对象，一路传参</td>
+          <td>流式请求的结算覆盖率</td>
+        </tr>
+        <tr>
+          <td>账本余额突然翻几倍</td>
+          <td>多 Pod 同时播种，明细被重复加总</td>
+          <td>播种用「不存在才创建」保证只执行一次</td>
+          <td>账本初始值与明细 SUM 的偏差</td>
+        </tr>
+        <tr>
+          <td>同一个用量预警一天收到好几条</td>
+          <td>每个 Pod 各自判断各自发</td>
+          <td>预警去重，全集群只发一次</td>
+          <td>同类预警的日发送次数</td>
+        </tr>
+        <tr>
+          <td>账本和明细长期对不上，但没人发现</td>
+          <td>缺少自检；错得安静，不影响请求</td>
+          <td>定期对账：明细 SUM 与账本消耗必须相等</td>
+          <td>对账差异</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>八、下一篇</h2>
+
+    <p>配额回答「你还能用多少」。下一个问题是：<strong>这一次的请求，具体发给谁</strong>。</p>
+
+    <p>下一篇讲路由。它看起来只是「选一个 Provider」，但真正难的是故障那一刻——主模型挂了之后，请求该去哪、降级到哪个模型才算合理、以及为什么「降级」这件事本身需要被看见。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
