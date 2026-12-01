@@ -127,12 +127,12 @@
 
     <p>所以两者都要，谁也替代不了谁。区别在于：限流的判断是<strong>毫秒级、高频、允许粗略</strong>；预算的判断是<strong>天级、低频、要求准确</strong>。这个差异直接决定了两者的实现形态完全不同——下一篇会看到。</p>
 
-    <h2>三、限流放在哪：两级，不是二选一</h2>
+    <h2>三、限流有三个维度，不是两个</h2>
 
-    <p>这是这一篇真正的技术决策点。常见的写法是「用本地令牌桶还是分布式限流器」，好像必须选一个。但两者保护的东西根本不同，<strong>正确的设计是两级并存</strong>。</p>
+    <p>常见的写法是「用本地令牌桶还是分布式限流器」，好像必须选一个。但真正需要保护的<strong>对象有三类</strong>，对应三个维度，缺一个就有一种对应的坏法。</p>
 
     <figure>
-      <svg viewBox="0 0 960 520" role="img" aria-label="两级限流与三态决策">
+      <svg viewBox="0 0 960 620" role="img" aria-label="限流的三个维度与三态决策">
         <defs>
           <marker id="r1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
             <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
@@ -144,109 +144,183 @@
 
         <text x="480" y="24" text-anchor="middle" font-size="13" fill="#2c3e50">请求进入限流环节（第 ② 步）</text>
 
-        <!-- 第一级 -->
-        <rect x="300" y="44" width="360" height="76" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
-        <text x="480" y="70" text-anchor="middle" font-size="13" fill="#2c3e50">① 本地令牌桶（Pod 级）</text>
-        <text x="480" y="90" text-anchor="middle" font-size="11" fill="#3f9a63">这个实例还能接吗 · 纳秒级 · 零网络</text>
-        <text x="480" y="108" text-anchor="middle" font-size="11" fill="#8a9199">保护：本 Pod 的连接池与线程</text>
+        <!-- ① Pod 级 -->
+        <rect x="260" y="44" width="400" height="72" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="460" y="68" text-anchor="middle" font-size="13" fill="#2c3e50">① Pod 级 · 这个实例还能接吗</text>
+        <text x="460" y="88" text-anchor="middle" font-size="11" fill="#3f9a63">保护：本实例的连接池与线程 · 纳秒级 · 零网络</text>
+        <text x="460" y="104" text-anchor="middle" font-size="10" fill="#8a9199">进程内令牌桶</text>
 
-        <path d="M480,120 L480,152" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
-        <text x="495" y="142" font-size="11" fill="#3f9a63">通过</text>
+        <path d="M460,116 L460,144" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
+        <text x="474" y="136" font-size="11" fill="#3f9a63">通过</text>
+        <path d="M660,80 L728,80" stroke="#d98b8b" stroke-width="1.5" marker-end="url(#r2)"/>
+        <text x="740" y="76" font-size="11" fill="#b06a6a">超限 → 429</text>
+        <text x="740" y="92" font-size="10" fill="#8a9199">不访问 Redis</text>
 
-        <path d="M660,82 L740,82" stroke="#d98b8b" stroke-width="1.5" marker-end="url(#r2)"/>
-        <text x="752" y="78" font-size="11" fill="#b06a6a">超限 → 429</text>
-        <text x="752" y="94" font-size="10" fill="#8a9199">不再访问 Redis</text>
+        <!-- ② Key 级 -->
+        <rect x="260" y="148" width="400" height="72" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="460" y="172" text-anchor="middle" font-size="13" fill="#2c3e50">② Key 级 · 这把 Key 还能发吗</text>
+        <text x="460" y="192" text-anchor="middle" font-size="11" fill="#667eea">保护：单个租户不超用 · Redis 按 keyHash 计数</text>
+        <text x="460" y="208" text-anchor="middle" font-size="10" fill="#8a9199">QPM / TPM 都配在这一级</text>
 
-        <!-- 第二级 -->
-        <rect x="300" y="156" width="360" height="76" rx="8" fill="#f2f4ff" stroke="#667eea"/>
-        <text x="480" y="182" text-anchor="middle" font-size="13" fill="#2c3e50">② 分布式计数（服务级）</text>
-        <text x="480" y="202" text-anchor="middle" font-size="11" fill="#667eea">全公司还能发吗 · 一次 Redis 往返</text>
-        <text x="480" y="220" text-anchor="middle" font-size="11" fill="#8a9199">保护：上游配额、总成本、全局速率</text>
+        <path d="M460,220 L460,248" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
+        <text x="474" y="240" font-size="11" fill="#3f9a63">通过</text>
+        <path d="M660,184 L728,184" stroke="#d98b8b" stroke-width="1.5" marker-end="url(#r2)"/>
+        <text x="740" y="180" font-size="11" fill="#b06a6a">超限 → 429</text>
 
-        <path d="M480,232 L480,264" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
-        <text x="495" y="254" font-size="11" fill="#3f9a63">通过</text>
+        <!-- ③ 全局级 -->
+        <rect x="260" y="252" width="400" height="72" rx="8" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="460" y="276" text-anchor="middle" font-size="13" fill="#2c3e50">③ 全局级 · 全公司还能发吗</text>
+        <text x="460" y="296" text-anchor="middle" font-size="11" fill="#c5851a">保护：上游账号的总配额 · Redis 单一计数</text>
+        <text x="460" y="312" text-anchor="middle" font-size="10" fill="#8a9199">这一级才是「没人负责的总和」</text>
 
-        <path d="M660,194 L740,194" stroke="#d98b8b" stroke-width="1.5" marker-end="url(#r2)"/>
-        <text x="752" y="190" font-size="11" fill="#b06a6a">超限 → 429</text>
+        <path d="M460,324 L460,352" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
+        <text x="474" y="344" font-size="11" fill="#3f9a63">通过</text>
+        <path d="M660,288 L728,288" stroke="#d98b8b" stroke-width="1.5" marker-end="url(#r2)"/>
+        <text x="740" y="284" font-size="11" fill="#b06a6a">超限 → 429</text>
 
         <!-- 三态 -->
-        <rect x="300" y="268" width="360" height="60" rx="8" fill="#fffaf2" stroke="#e0b877" stroke-dasharray="4 3"/>
-        <text x="480" y="292" text-anchor="middle" font-size="12" fill="#2c3e50">第三态：UNAVAILABLE（限流器自己不可用）</text>
-        <text x="480" y="312" text-anchor="middle" font-size="11" fill="#8a9199">不等于 DENIED —— 是「不知道超没超」</text>
+        <rect x="260" y="356" width="400" height="56" rx="8" fill="#fafbfc" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="460" y="378" text-anchor="middle" font-size="12" fill="#2c3e50">任一维度的第三态：UNAVAILABLE</text>
+        <text x="460" y="398" text-anchor="middle" font-size="10" fill="#8a9199">不等于 DENIED —— 是「不知道超没超」</text>
 
-        <path d="M640,298 L740,298" stroke="#3f9a63" stroke-width="1.5" marker-end="url(#r1)"/>
-        <text x="752" y="294" font-size="11" fill="#3f9a63">fail-open 放行</text>
-        <text x="752" y="310" font-size="10" fill="#8a9199">+ 告警</text>
+        <path d="M660,384 L728,384" stroke="#3f9a63" stroke-width="1.5" marker-end="url(#r1)"/>
+        <text x="740" y="380" font-size="11" fill="#3f9a63">fail-open 放行</text>
+        <text x="740" y="396" font-size="10" fill="#8a9199">+ 告警</text>
 
-        <path d="M480,328 L480,360" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
+        <path d="M460,412 L460,440" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
 
-        <rect x="380" y="364" width="200" height="44" rx="8" fill="#f5f6f8" stroke="#c9cfd8"/>
-        <text x="480" y="392" text-anchor="middle" font-size="13" fill="#2c3e50">放行，进入后续环节</text>
+        <rect x="360" y="444" width="200" height="40" rx="8" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="460" y="469" text-anchor="middle" font-size="12" fill="#2c3e50">放行，进入后续环节</text>
 
-        <!-- 阈值关系 -->
-        <line x1="60" y1="440" x2="900" y2="440" stroke="#e3e6ec"/>
-        <text x="480" y="468" text-anchor="middle" font-size="12" fill="#2c3e50">阈值关系：本地阈值 ≥ 服务级阈值 ÷ 副本数</text>
-        <text x="480" y="492" text-anchor="middle" font-size="11" fill="#8a9199">否则全局额度还没用完，本地就先开始误伤了</text>
+        <line x1="60" y1="508" x2="900" y2="508" stroke="#e3e6ec"/>
+        <text x="480" y="534" text-anchor="middle" font-size="12" fill="#2c3e50">三个维度量的不是同一件事，所以不能互相换算</text>
+        <text x="480" y="558" text-anchor="middle" font-size="11" fill="#8a9199">Pod 级看资源 · Key 级看租户公平 · 全局级看上游配额</text>
+        <text x="480" y="584" text-anchor="middle" font-size="11" fill="#667eea">顺序：从便宜到贵——本地挡掉的请求连一次往返都不花</text>
       </svg>
-      <figcaption>两级串联，不是二选一。第一级挡掉的不再往下走，所以它顺带省掉了 Redis 往返</figcaption>
+      <figcaption>三个维度串联，缺一层就有一种对应的坏法。虚线那条是三态里的第三态，不是拒绝</figcaption>
     </figure>
 
-    <h3>两级各自保护什么</h3>
+    <h3>三个维度各自保护什么</h3>
 
     <table>
       <thead>
-        <tr><th></th><th>Pod 级（本地令牌桶）</th><th>服务级（分布式计数）</th></tr>
+        <tr><th></th><th>① Pod 级</th><th>② Key 级</th><th>③ 全局级</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>放在哪</strong></td><td>进程内存</td><td>Redis 共享计数</td></tr>
-        <tr><td><strong>保护什么</strong></td><td>这个实例的连接池、线程、内存</td><td>上游配额、总成本、全公司速率</td></tr>
-        <tr><td><strong>开销</strong></td><td>纳秒级，零网络</td><td>每次一次往返</td></tr>
-        <tr><td><strong>视野</strong></td><td>只看得见自己</td><td>全局</td></tr>
+        <tr><td><strong>计数在哪</strong></td><td>进程内存</td><td>Redis，按 Key 哈希</td><td>Redis，单一计数键</td></tr>
+        <tr><td><strong>保护什么</strong></td><td>本实例的连接池、线程</td><td>单个租户不超用</td><td>上游账号的总配额</td></tr>
+        <tr><td><strong>粒度</strong></td><td>每个 Pod 一份</td><td>每把 Key 一份</td><td>全公司一份</td></tr>
+        <tr><td><strong>开销</strong></td><td>纳秒，零网络</td><td>一次往返</td><td>一次往返</td></tr>
       </tbody>
     </table>
 
-    <h3>只有一级会怎么坏</h3>
-
-    <p><strong>只有服务级</strong>：总量确实没超，但热点流量可能全落在一个 Pod 上——那个 Pod 的连接池先满，它的请求开始排队，而其他 Pod 闲着。症状是「总量合规，但总有用户觉得慢」，而且从全局指标上看不出来。<strong>这就是「一个人把并发打满」在分布式下的真实形态：不是打满全公司，是打满他所在的那一个实例。</strong></p>
-
-    <p><strong>只有 Pod 级</strong>：配置写的是每分钟 600 次，部署 4 个副本，实际放行是每分钟 2400 次。这不是 bug，是本地令牌桶的固有性质——每个 Pod 都以为自己是唯一的那一个。限额是「给整个服务定的」，就不能只放在实例里。</p>
-
-    <h3>顺序：先本地，后分布式</h3>
-
-    <p>两级串联，顺序不能反。本地先挡有两个好处：</p>
+    <h3>缺一个会怎么坏</h3>
 
     <ul>
-      <li><strong>省往返。</strong>已经在本地被拒的请求，不必再去问 Redis。第 5 篇说过认证要访问一次 Redis，如果限流每次都再访问一次，一个请求就是两次往返——本地这一级把相当一部分请求挡在了第一次之前。</li>
+      <li><strong>缺 Pod 级</strong>：总量确实没超，但热点流量可能全落在一个 Pod 上，那个 Pod 的连接池先满，而其他 Pod 闲着。症状是「总量合规，但总有用户觉得慢」。<strong>这就是「一个人把并发打满」在分布式下的真实形态：不是打满全公司，是打满他所在的那一个实例。</strong></li>
+      <li><strong>缺 Key 级</strong>：一个应用的批量任务可以合法地吃光所有人的额度。每个请求都在全局限额之内，但组合起来让别人无路可走。</li>
+      <li><strong>缺全局级</strong>：<strong>就是第一节讲的那个事故</strong>——每把 Key 都在自己限额内，合起来把上游账号打穿。这一级的内容只有一句话：<strong>总要有人对「总和」负责</strong>。</li>
+    </ul>
+
+    <h3>顺序：从便宜到贵</h3>
+
+    <p>三个维度串联，顺序固定。本地先挡有两个好处：</p>
+
+    <ul>
+      <li><strong>省往返。</strong>已经在本地被拒的请求，不必再去问 Redis。第 5 篇说过认证要访问一次 Redis，如果限流每次都再访问两次，一个请求就是三次往返——本地这一级把相当一部分请求挡在了第一次之前。</li>
       <li><strong>扛抖动。</strong>Redis 慢或不可用的时候，本地这一级仍然在工作，它天然就是降级路径。</li>
     </ul>
 
     <blockquote>
-      本地限流不只是省一次网络调用，它是分布式限流器的兜底。
+      本地限流不只是省一次网络调用，它是分布式限流的兜底。
     </blockquote>
 
-    <h3>两级的阈值不能独立拍</h3>
+    <h2>四、这个场景下，三个数配多少</h2>
 
-    <p>这是最容易漏的一条。如果本地阈值配得比「服务级阈值 ÷ 副本数」还紧，那全局额度还没用完，本地就开始拒绝了——相当于把服务级限额打了折扣，而且是随副本数变化的折扣。</p>
+    <p>这一节把三个维度的阈值算出来。所有推导都可以复算，假设都标了出处。</p>
 
-    <p>正确的关系是：</p>
+    <h3>先摆已知量</h3>
 
-<pre><code>本地阈值 ≥ 服务级阈值 ÷ 副本数</code></pre>
+    <table>
+      <thead>
+        <tr><th>量</th><th>值</th><th>来源</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>日均调用</td><td>13.7 万次</td><td>一年 5000 万 ÷ 365</td></tr>
+        <tr><td>平均 QPS</td><td><strong>1.6</strong></td><td>13.7 万 ÷ 86400</td></tr>
+        <tr><td>峰值 QPS</td><td><strong>50</strong></td><td>工作日日间尖峰</td></tr>
+        <tr><td>峰均比</td><td>31×</td><td>集中办公时段的正常形态</td></tr>
+        <tr><td>API Key 数</td><td>300 把</td><td>—</td></tr>
+        <tr><td>副本数</td><td>4</td><td>—</td></tr>
+        <tr><td>单实例能力</td><td>200 QPS</td><td>压测拐点【假设】</td></tr>
+        <tr><td>上游账号配额</td><td>10000 RPM</td><td>厂商常见量级【假设】</td></tr>
+      </tbody>
+    </table>
 
-    <p>等号成立时，两级刚好对齐；本地略松一点，就能容忍一定程度的热点倾斜（某个 Pod 多接一些）。但如果本地松太多，热点保护就失效了——那还不如不要这一级。</p>
+    <h3>③ 全局级：按上游配额算</h3>
 
-    <h3>限额本身怎么定</h3>
+<pre><code>基线       50 QPS × 60 = 3000 RPM
+突发余量   ×2            = 6000 RPM
+上游上限   10000 × 0.8   = 8000 RPM
+取较小值                  → 6000 RPM</code></pre>
 
-    <p>限额不是拍出来的，是从下游能力倒推的。三个约束取最小值：</p>
+    <p>为什么要乘 2 而不是贴着实测峰值走：峰值本身是统计出来的，真实尖峰可能比它高一截；留一倍余量，是为了让「异常但合理」的突发能过去，只挡住真正失控的那类。</p>
 
-    <ul>
-      <li><strong>上游配额</strong>：厂商给的 TPM / QPM 是多少，留出余量之后就是天花板。</li>
-      <li><strong>网关自身</strong>：单实例压测得到的拐点，乘以副本数，再乘一个安全系数。</li>
-      <li><strong>业务预期</strong>：这个团队正常一天用多少，峰值是什么形态。</li>
-    </ul>
+    <h3>① Pod 级：按实例资源算</h3>
 
-    <p>三者取最小的那一个，然后按团队分配。这一步经常被跳过——直接拍一个「每分钟 600」，结果要么卡住了正常业务，要么根本没挡住异常。</p>
+<pre><code>资源上限   200 QPS × 0.8 = 9600 RPM
+公平分摊   6000 ÷ 4      = 1500 RPM
+热点容忍   ×1.5          = 2250 RPM
+取较小值                  → 2200 RPM</code></pre>
 
-    <h3>总额度怎么分给各团队</h3>
+    <p>注意这里取的是「公平分摊 × 1.5」，不是资源上限。因为资源上限（9600）远大于分摊值——<strong>Pod 级限流通常先被配额约束，而不是先被资源约束</strong>。这条很反直觉，后面还会讲。</p>
+
+    <h3>② Key 级：按单个应用的实际峰值算</h3>
+
+    <p>Key 级不能按「总量 ÷ Key 数」平均分。300 把 Key 里，真正活跃的大概几十把，而且流量分布极不均匀——平均分会让大应用立刻卡死，让小应用白拿额度。</p>
+
+    <table>
+      <thead>
+        <tr><th>档位</th><th>阈值</th><th>覆盖什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>默认档</strong></td><td>300 RPM</td><td>正常 1–2 QPS 的应用，覆盖九成</td></tr>
+        <tr><td><strong>重点档</strong></td><td>1200 RPM</td><td>最大应用峰值 600 RPM × 2</td></tr>
+        <tr><td><strong>特殊档</strong></td><td>按申请</td><td>批量任务、评测跑批</td></tr>
+      </tbody>
+    </table>
+
+    <h3>最终配置</h3>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>阈值</th><th>算法</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Pod 级</strong></td><td>2200 RPM</td><td>min(单实例上限×0.8, 全局÷副本×1.5)</td></tr>
+        <tr><td><strong>Key 级（默认）</strong></td><td>300 RPM</td><td>覆盖常规应用</td></tr>
+        <tr><td><strong>Key 级（重点）</strong></td><td>1200 RPM</td><td>最大应用峰值×2</td></tr>
+        <tr><td><strong>全局级</strong></td><td>6000 RPM</td><td>min(峰值×2, 上游配额×0.8)</td></tr>
+      </tbody>
+    </table>
+
+    <h3>两个反直觉的结论</h3>
+
+    <p><strong>① 所有 Key 的限额之和，可以远大于全局限额。</strong></p>
+
+<pre><code>300 把 × 平均 300 RPM = 90000 RPM  >>  全局 6000 RPM</code></pre>
+
+    <p>这不是配错了。Key 级限流防的是「个别应用失控」，不是「给每个应用切一块固定的蛋糕」。300 个应用不会同时打满，总和超了是正常的——<strong>全局才是硬天花板</strong>。</p>
+
+    <p>如果反过来，让所有 Key 之和 ≤ 全局（每把只分 20 RPM），那正常业务的峰值立刻被卡死。</p>
+
+    <p><strong>② Pod 级不是「全局 ÷ 副本数」。</strong></p>
+
+    <p>那条公式只在「Pod 级也按配额算」时成立。实际上 Pod 级要同时满足两个约束：不超全局分摊、不超自身资源。取较小值——<strong>在多数配置里，起约束作用的是分摊值 × 倾斜系数，不是资源上限</strong>。</p>
+
+    <p>这也意味着：<strong>加副本不会让 Pod 级的阈值变小</strong>。如果全局不变而副本从 4 加到 8，Pod 级应该跟着从 2200 降到 1100——否则 8 个 Pod 各放 2200，全局早就被穿透了。</p>
+
+    <h3>额度怎么分给各团队</h3>
 
     <p>总量固定之后，分配方式有三种，各有代价：</p>
 
@@ -255,7 +329,7 @@
         <tr><th>方式</th><th>优点</th><th>问题</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>平均分</strong></td><td>简单、无争议</td><td>不符合实际用量，忙的团队不够、闲的团队浪费</td></tr>
+        <tr><td><strong>平均分</strong></td><td>简单、无争议</td><td>不符合实际用量：忙的不够、闲的浪费</td></tr>
         <tr><td><strong>按历史用量分</strong></td><td>贴合现状</td><td>奖励浪费——用得越多分得越多</td></tr>
         <tr><td><strong>按申请 + 定期调整</strong></td><td>最贴近真实需求</td><td>要人介入，且需要文档化的规则</td></tr>
       </tbody>
@@ -263,7 +337,7 @@
 
     <p>关键是<strong>规则要事先写下来</strong>，而不是每次出事时临时商量。否则「谁嗓门大谁额度多」，而这会直接教坏所有人。</p>
 
-    <h2>四、失败时的三种状态</h2>
+    <h2>五、失败时的三种状态</h2>
 
     <p>限流器的返回值不是一个布尔值，而是三种：</p>
 
@@ -324,7 +398,7 @@
 
     <p>这两条都不难做，但不做的话，限流会从「保护机制」变成「放大器」：越限越重试，越重试越限。</p>
 
-    <h2>五、改限额怎么立刻生效</h2>
+    <h2>六、改限额怎么立刻生效</h2>
 
     <p>这一节讲一个非常具体、也非常常见的坑。</p>
 
@@ -354,7 +428,7 @@
 
     <p>只看第一个数会被误导——因为「拒绝率为 0」既可能是配得刚好，也可能是根本没生效。</p>
 
-    <h2>六、这一层的坑</h2>
+    <h2>七、这一层的坑</h2>
 
     <table>
       <thead>
@@ -398,7 +472,7 @@
 
     <p>把这一篇的结论收成三句：<strong>限流保护的是别人，不是被限的那个人；两级不是二选一——本地挡漏、分布式挡总量；限流器自己不可用时应该放行，这是整条链路上唯一一个 fail-open 的治理环节</strong>。</p>
 
-    <h2>七、下一篇</h2>
+    <h2>八、下一篇</h2>
 
     <p>限流管的是「速率」，不管理「总量」。一个人每分钟都在限额内，一个月下来照样可以花掉一个部门的预算。</p>
 

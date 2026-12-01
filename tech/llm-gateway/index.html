@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI 网关与 Agent 工程 - 系列文章</title>
-  <meta name="description" content="一个企业级 AI 网关的完整落地过程：从一次请求穿过准入、限流、预算、路由、流式，到它变成一条可查、可计费、可归因的记录。十八篇分三段。">
+  <meta name="description" content="一个企业级 AI 网关的完整落地过程：从一次请求穿过准入、限流、预算、路由、流式，到它变成一条可查、可计费、可归因的记录。十九篇分三段。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -40,7 +40,7 @@
       <div class="article-list">
 
         <div class="intro">
-          <p>把多厂商模型收敛成一个入口之后，真正的工作才开始。这个系列讲一个真实落地过的企业级 AI 网关：<strong>从一次请求进来，到它变成一条可查、可计费、可归因的记录</strong>。十八篇分三段：<strong>第一段跟一个请求走</strong>，从准入、限流、预算、路由、流式，一直到落库；<strong>第二段看数据侧</strong>，审计、成本归因、明细治理与看板；<strong>第三段横向收束</strong>，讲多副本下哪些语义会悄悄失真，以及这个系统真正难的是什么。</p>
+          <p>把多厂商模型收敛成一个入口之后，真正的工作才开始。这个系列讲一个真实落地过的企业级 AI 网关：<strong>从一次请求进来，到它变成一条可查、可计费、可归因的记录</strong>。十九篇分三段：<strong>第一段跟一个请求走</strong>，从准入、限流、预算、路由、流式，一直到落库；<strong>第二段看数据侧</strong>，审计、成本归因、明细治理与看板；<strong>第三段横向收束</strong>，讲容量与并发的真实单位、多副本下哪些语义会悄悄失真，以及这个系统真正难的是什么。</p>
           <ul>
             <li>定位：请求整体透传，只做治理，不改写业务语义</li>
             <li>准入：Key 的全生命周期与多副本一致性</li>
@@ -165,14 +165,21 @@
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 17 篇：多副本一致性——同一份 Redis 状态，四种故障策略</a></h3>
+          <h3><a>第 17 篇：性能与资源——50 QPS 的系统，为什么有一千个连接</a></h3>
+          <div class="meta">即将发布</div>
+          <p class="desc">一次推理要几十秒，所以「50 QPS」实际意味着近千个同时在途的请求。连接数在响应式架构下不是瓶颈，真正的墙在另外四个地方：fd 上限、上游连接池大小、超时回收、中间设备的空闲断连。</p>
+          <p class="highlight">👉 核心观点：容量单位是并发，不是 QPS</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 18 篇：多副本一致性——同一份 Redis 状态，四种故障策略</a></h3>
           <div class="meta">即将发布</div>
           <p class="desc">Key 状态、限流计数、预算账本、响应缓存，四个有状态语义都收敛到同一份 Redis；而它对每种语义的故障处置完全不同——认证回退 DB 绝不放行、限流 fail-open 放行、预算 fail-open 且默认只统计、缓存 miss 回上游。</p>
           <p class="highlight">👉 核心观点：同一个依赖挂了，四种处置——因为它们要保护的东西不同</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 18 篇：难点盘点——企业级 AI 网关真正难的是什么</a></h3>
+          <h3><a>第 19 篇：难点盘点——企业级 AI 网关真正难的是什么</a></h3>
           <div class="meta">即将发布</div>
           <p class="desc">六条真难点与三条伪难点的判定标准；哪些是「长在多副本上」的，哪些看起来难、其实靠约定就能消掉；以及这个系统里被明确放弃的东西。</p>
           <p class="highlight">👉 核心观点：先问这是技术问题，还是没约定清楚的业务问题</p>
