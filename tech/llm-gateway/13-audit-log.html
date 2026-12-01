@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <title>审计日志：出了问题，能不能查到那一次调用 - AI 网关与 Agent 工程</title>
+  <title>调用明细：出了问题，能不能查到那一次调用 - AI 网关与 Agent 工程</title>
   <meta name="description" content="同步写、异步队列、落盘搬运、消息队列——四种写入路径各有代价。主流 AI 网关大多选异步队列，我们也是，但那个选择有一个必须说清的前提。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -27,7 +27,7 @@
 
   <article class="post-body">
 
-    <h1>审计日志——出了问题，能不能查到那一次调用</h1>
+    <h1>调用明细——出了问题，能不能查到那一次调用</h1>
     <div class="post-meta">AI 网关与 Agent 工程 · 第 13 篇</div>
 
     <div class="takeaway">
@@ -37,25 +37,32 @@
 
     <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。文中关于第三方网关的描述基于其公开文档，具体实现细节请以源码为准。</em></p>
 
-    <h2>一、先分清两种日志</h2>
+    <h2>一、先分清两种「日志」</h2>
 
-    <p>「日志」这个词下面有两条完全不同的东西，要求差得很远：</p>
+    <p>这个词在系统里指两样完全不同的东西，混起来会讲不清：</p>
 
     <table>
       <thead>
-        <tr><th></th><th>调用明细</th><th>合规审计</th></tr>
+        <tr><th></th><th>应用日志</th><th>调用明细</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>回答什么</strong></td><td>用量、成本、错误分布</td><td>「谁在什么时候问过什么」</td></tr>
-        <tr><td><strong>给谁看</strong></td><td>运营、容量规划</td><td>合规、事后追溯</td></tr>
-        <tr><td><strong>能不能丢</strong></td><td><strong>可以</strong>（有对账兜底）</td><td><strong>不可以</strong></td></tr>
-        <tr><td><strong>保留</strong></td><td>几个月</td><td>按合规要求</td></tr>
+        <tr><td><strong>代码里是什么</strong></td><td><code>log.info</code> / <code>log.error</code></td><td><code>request_log</code> 表</td></tr>
+        <tr><td><strong>写在哪</strong></td><td>文件、stdout</td><td>数据库</td></tr>
+        <tr><td><strong>给谁看</strong></td><td>开发者排查问题</td><td>运营、容量规划、成本归因</td></tr>
+        <tr><td><strong>形态</strong></td><td>自由文本，人读的</td><td>结构化，机器可聚合</td></tr>
+        <tr><td><strong>丢了怎样</strong></td><td>少一条排查线索</td><td>那次调用在账上不存在了</td></tr>
       </tbody>
     </table>
 
-    <p>很多系统把两者当成一回事，结果就是：<strong>明细的洪峰冲掉了本该留住的审计</strong>。</p>
+    <p>这一篇讲的是<strong>右边那个</strong>。它经常被当成「顺手记一下」，实际上数据侧后面三篇全靠它。</p>
 
-    <p>我们第一次被问这个问题是在一次内部审计：「上个月有没有人把客户名单发给模型？」我们没有答案——不是因为没记录，而是记录散在四个地方：应用的运行日志（已轮转丢弃）、监控计数（只有数字没有内容）、上游账单（只有 token 数）、以及某个团队的本地文件。</p>
+    <h3>数据侧这四篇的分工</h3>
+
+<pre><code>请求 ──▶ [13 写入] ──▶ request_log ──┬──▶ [14 归属]  字段是什么语义
+                                   ├──▶ [15 看板]  怎么汇总、怎么查
+                                   └──▶ [16 治理]  怎么归档、怎么删</code></pre>
+
+    <p>四篇合起来是一条完整的数据生命周期：<strong>写 → 标 → 查 → 删</strong>。每一篇只管其中一环，不越界。</p>
 
     <h2>二、四种写入路径</h2>
 
@@ -160,7 +167,7 @@
         </tr>
         <tr>
           <td><strong>Azure API Management</strong></td>
-          <td>对接持久化消息服务，强调合规审计</td>
+          <td>对接持久化消息服务，强调审计审计</td>
           <td>接近审计级</td>
         </tr>
       </tbody>
@@ -360,9 +367,9 @@
 
     <h2>九、下一篇</h2>
 
-    <p>这一篇讲「数据怎么落下来」。下一篇讲「落下来之后记给谁」——成本归因。</p>
+    <p>表里有数据了，下一个问题是：这些数据怎么变成人能看的东西。</p>
 
-    <p>那件事的关键不在计算，在一次快照：每次调用发生的那一刻，把「这个人当时属于哪个部门」记下来。否则员工一转岗，过去三个月的账就全乱了。</p>
+    <p>下一篇讲用量看板。它看起来只是「把数字画成图」，实际上难点在两个地方：<strong>同一个「调用量」为什么要算两遍</strong>，以及为什么面板不能直接查这张明细表。</p>
 
     <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
 

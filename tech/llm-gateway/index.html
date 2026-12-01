@@ -137,7 +137,7 @@
         </div>
 
         <div class="article-item">
-          <h3><a href="13-audit-log.html">第 13 篇：审计日志——出了问题，能不能查到那一次调用</a></h3>
+          <h3><a href="13-audit-log.html">第 13 篇：调用明细——出了问题，能不能查到那一次调用</a></h3>
           <div class="meta">2026-12 · 已发布</div>
           <p class="desc">每一次调用都要留痕，但日志量会大于请求峰值：有界队列、丢弃计数、批量落库；队列满了为什么丢日志而不是拖慢请求；丢掉的请求预算仍要按记录结算。</p>
           <p class="highlight">👉 核心观点：审计的价值在「查得到」，而队列满了那一刻正是它失效的时刻</p>
@@ -151,17 +151,17 @@
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 15 篇：明细治理——五千万行日志，怎么删才不拖垮库</a></h3>
-          <div class="meta">即将发布</div>
-          <p class="desc">按月分区与提前建分区；为什么大表迁移不能进应用启动流程；归档目录没配就只建不删；以及用 DROP 分区替代批量 DELETE 的真正原因。</p>
-          <p class="highlight">👉 核心观点：删数据的正确方式是让数据自己消失</p>
-        </div>
-
-        <div class="article-item disabled">
-          <h3><a>第 16 篇：用量看板——同一个「调用量」，为什么必须算两遍</a></h3>
+          <h3><a>第 15 篇：用量看板——同一个「调用量」，为什么必须算两遍</a></h3>
           <div class="meta">即将发布</div>
           <p class="desc">gateway 口径与 upstream 口径分别回答什么问题；为什么看板只查聚合表、不扫明细；小时趋势为什么限制回查七天；维度爆炸怎么避免。</p>
           <p class="highlight">👉 核心观点：口径不定义清楚，看板越准越误导</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 16 篇：明细治理——五千万行日志，怎么删才不拖垮库</a></h3>
+          <div class="meta">即将发布</div>
+          <p class="desc">按月分区与提前建分区；为什么大表迁移不能进应用启动流程；归档目录没配就只建不删；以及用 DROP 分区替代批量 DELETE 的真正原因。</p>
+          <p class="highlight">👉 核心观点：删数据的正确方式是让数据自己消失</p>
         </div>
 
         <div class="article-item disabled">
