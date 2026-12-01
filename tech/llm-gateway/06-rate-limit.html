@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>限流：一个人把并发打满时，怎么保护其他人 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="按请求数限还是按 token 限？限在本地还是限在服务端？这两个问题各有一个答案，而且都不是二选一。以及限流器自己挂掉的时候，为什么应该放行。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>限流——一个人把并发打满时，怎么保护其他人</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 6 篇</div>
+
+    <div class="takeaway">
+      <p>限流是所有治理手段里最容易被做浅的一个——加个计数器，超了就返回 429，看起来就完了。但它有两个必须先回答的问题：<strong>限什么（次数还是 token）、限在哪一级（单实例还是全局）</strong>。</p>
+      <p>而这两个问题的答案，都不是二选一。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、限流保护的是谁</h2>
+
+    <p>先说一个容易搞反的直觉：限流的动作作用在被限的人身上，但<strong>它保护的对象里，没有一个是这个人</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>保护谁</th><th>不限会怎样</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>上游配额</strong></td>
+          <td>一个团队的批量任务把厂商账号的额度打光，接下来所有人收到 429——而他们什么都没做错</td>
+        </tr>
+        <tr>
+          <td><strong>网关自身</strong></td>
+          <td>一个应用疯狂重试，把连接池占满，其他应用的请求排队等一个空位</td>
+        </tr>
+        <tr>
+          <td><strong>其他租户</strong></td>
+          <td>一个不理智的尖峰，变成所有人共同承担的延迟上升</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这个视角决定了后面所有的取舍：<strong>限流宁可误伤发起者，也不能波及旁观者</strong>。所以它天然偏向「宁可拒错，不可放过」——但这条原则有一个重要的例外，第四节会讲。</p>
+
+    <p>我们遇到的那次是这样：一个团队的评测脚本在下午两点启动，几千条样本并发提交。他们的应用其实做了限流——限的是自己的 QPS，数字看起来也合理。但厂商的配额是按账号算的，而这个账号下面挂着另外七个应用的 Key。</p>
+
+    <p>二十分钟后，其他应用的请求开始大面积 429。每个应用都在「正确地」执行自己的限流策略，合起来却把账号打穿了。<strong>这不是谁写错了代码，是没有人负责那个总和。</strong></p>
+
+    <h2>二、两个桶：QPM 与 TPM</h2>
+
+    <p>「一分钟能调多少次」听起来是一个数，实际上是两个，而且它们防的不是同一类事。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>QPM（每分钟请求数）</th><th>TPM（每分钟 token 数）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>限什么</strong></td><td>请求的<strong>次数</strong></td><td>消耗的 <strong>token 量</strong></td></tr>
+        <tr><td><strong>防什么</strong></td><td>脚本疯狂重试、短请求快攻</td><td>一次几十万字的超长上下文把额度吃光</td></tr>
+        <tr><td><strong>典型实现</strong></td><td>令牌桶：固定速率补充令牌</td><td>滑动窗口：按时间窗累计消耗</td></tr>
+        <tr><td><strong>超限的表现</strong></td><td>短时突发被压平</td><td>长请求被拒</td></tr>
+      </tbody>
+    </table>
+
+    <h3>为什么不能合成一个数</h3>
+
+    <p>只限 QPM 的系统有一个明显漏洞：<strong>一次超长上下文请求，可以在一秒钟内消耗掉别人一整天的额度</strong>。请求数只有 1，但它吃掉的 token 可能是几千次正常请求的总和。</p>
+
+    <p>只限 TPM 的系统有另一个漏洞：大量极短的请求（比如补全一个词）几乎不消耗 token，但每一次都要走完整的网关链路和上游连接。次数打满，token 却远远没到。</p>
+
+    <p>两者的计数单位、时间窗粒度、突发容忍度都不同，没法用一个系数折算。</p>
+
+    <h3>令牌桶与滑动窗口，差在哪</h3>
+
+    <p><strong>令牌桶</strong>是按固定速率往里放令牌、请求取走令牌——它的特点是<strong>允许突发</strong>：桶里有存量时，一下子来十个请求都能过，只要总量不超过桶容量。这对「平时很闲、偶尔跑一次批量」的场景是友好的。</p>
+
+    <p>代价是它<strong>不保证稳态速率</strong>：桶攒满之后，瞬时放行量可以远超平均值。所以它适合「防持续高频」，不适合「防瞬时冲击」。</p>
+
+    <p><strong>滑动窗口</strong>是统计「过去 60 秒内累计消耗了多少」——它不允许无上限的突发，但更精确地反映速率。token 量适合用它，因为 token 消耗本身就是累计型指标。</p>
+
+    <p>还有一个更简单的折中：<strong>固定窗口</strong>，比如「每分钟一个计数器，到点清零」。它实现最省事，但有一个著名的边界问题——如果请求集中在两个窗口的交界处，实际放行量可以是限额的两倍：前一分钟末尾放行一批，下一分钟开头再放行一批。</p>
+
+    <p>所以选哪种，取决于你要防的是「持续高频」还是「瞬时冲击」，以及能不能接受边界误差。</p>
+
+    <h3>一个实现上的现实问题</h3>
+
+    <p>TPM 有一个绕不开的困难：<strong>请求发出之前，你并不知道它会产生多少 token</strong>。</p>
+
+    <p>输出 token 数要等生成完才知道；输入 token 数虽然能算，但要和模型的分词器对齐。所以 TPM 在实际实现里通常是「按请求体大小粗估 + 事后按真实 usage 校正」。</p>
+
+    <p>这意味着 <strong>TPM 天然有偏差</strong>，尤其是输出很长的场景——粗估会低估。所以 TPM 更适合当作「防极端情况」的闸门，而不是精确的成本控制工具。精确的成本控制交给预算（第 7 篇）。</p>
+
+    <p>偏差的方向也要知道：粗估通常<strong>偏小</strong>（因为没算上输出），所以 TPM 会「放得比配的宽」——防住的是几十倍的异常，防不住百分之几十的超支。知道这个边界，才不会指望它来兜成本的底。</p>
+
+    <h3>顺带分清另一件事：限流不是预算</h3>
+
+    <p>这两个经常被混为一谈，但它们管的是两个不同的轴：</p>
+
+    <ul>
+      <li><strong>限流管速率</strong>：每分钟能发多少。</li>
+      <li><strong>预算管总量</strong>：这个月能花多少。</li>
+    </ul>
+
+    <p>一个人完全可以在限流之内、预算之外——每分钟都在限额内，一个月下来照样花掉整个部门的额度。反过来，一次长请求可能瞬间突破限流（如果没配 TPM），但预算还有大把富余。</p>
+
+    <p>所以两者都要，谁也替代不了谁。区别在于：限流的判断是<strong>毫秒级、高频、允许粗略</strong>；预算的判断是<strong>天级、低频、要求准确</strong>。这个差异直接决定了两者的实现形态完全不同——下一篇会看到。</p>
+
+    <h2>三、限流放在哪：两级，不是二选一</h2>
+
+    <p>这是这一篇真正的技术决策点。常见的写法是「用本地令牌桶还是分布式限流器」，好像必须选一个。但两者保护的东西根本不同，<strong>正确的设计是两级并存</strong>。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 520" role="img" aria-label="两级限流与三态决策">
+        <defs>
+          <marker id="r1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="r2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#d98b8b"/>
+          </marker>
+        </defs>
+
+        <text x="480" y="24" text-anchor="middle" font-size="13" fill="#2c3e50">请求进入限流环节（第 ② 步）</text>
+
+        <!-- 第一级 -->
+        <rect x="300" y="44" width="360" height="76" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="480" y="70" text-anchor="middle" font-size="13" fill="#2c3e50">① 本地令牌桶（Pod 级）</text>
+        <text x="480" y="90" text-anchor="middle" font-size="11" fill="#3f9a63">这个实例还能接吗 · 纳秒级 · 零网络</text>
+        <text x="480" y="108" text-anchor="middle" font-size="11" fill="#8a9199">保护：本 Pod 的连接池与线程</text>
+
+        <path d="M480,120 L480,152" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
+        <text x="495" y="142" font-size="11" fill="#3f9a63">通过</text>
+
+        <path d="M660,82 L740,82" stroke="#d98b8b" stroke-width="1.5" marker-end="url(#r2)"/>
+        <text x="752" y="78" font-size="11" fill="#b06a6a">超限 → 429</text>
+        <text x="752" y="94" font-size="10" fill="#8a9199">不再访问 Redis</text>
+
+        <!-- 第二级 -->
+        <rect x="300" y="156" width="360" height="76" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="182" text-anchor="middle" font-size="13" fill="#2c3e50">② 分布式计数（服务级）</text>
+        <text x="480" y="202" text-anchor="middle" font-size="11" fill="#667eea">全公司还能发吗 · 一次 Redis 往返</text>
+        <text x="480" y="220" text-anchor="middle" font-size="11" fill="#8a9199">保护：上游配额、总成本、全局速率</text>
+
+        <path d="M480,232 L480,264" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
+        <text x="495" y="254" font-size="11" fill="#3f9a63">通过</text>
+
+        <path d="M660,194 L740,194" stroke="#d98b8b" stroke-width="1.5" marker-end="url(#r2)"/>
+        <text x="752" y="190" font-size="11" fill="#b06a6a">超限 → 429</text>
+
+        <!-- 三态 -->
+        <rect x="300" y="268" width="360" height="60" rx="8" fill="#fffaf2" stroke="#e0b877" stroke-dasharray="4 3"/>
+        <text x="480" y="292" text-anchor="middle" font-size="12" fill="#2c3e50">第三态：UNAVAILABLE（限流器自己不可用）</text>
+        <text x="480" y="312" text-anchor="middle" font-size="11" fill="#8a9199">不等于 DENIED —— 是「不知道超没超」</text>
+
+        <path d="M640,298 L740,298" stroke="#3f9a63" stroke-width="1.5" marker-end="url(#r1)"/>
+        <text x="752" y="294" font-size="11" fill="#3f9a63">fail-open 放行</text>
+        <text x="752" y="310" font-size="10" fill="#8a9199">+ 告警</text>
+
+        <path d="M480,328 L480,360" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#r1)"/>
+
+        <rect x="380" y="364" width="200" height="44" rx="8" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="392" text-anchor="middle" font-size="13" fill="#2c3e50">放行，进入后续环节</text>
+
+        <!-- 阈值关系 -->
+        <line x1="60" y1="440" x2="900" y2="440" stroke="#e3e6ec"/>
+        <text x="480" y="468" text-anchor="middle" font-size="12" fill="#2c3e50">阈值关系：本地阈值 ≥ 服务级阈值 ÷ 副本数</text>
+        <text x="480" y="492" text-anchor="middle" font-size="11" fill="#8a9199">否则全局额度还没用完，本地就先开始误伤了</text>
+      </svg>
+      <figcaption>两级串联，不是二选一。第一级挡掉的不再往下走，所以它顺带省掉了 Redis 往返</figcaption>
+    </figure>
+
+    <h3>两级各自保护什么</h3>
+
+    <table>
+      <thead>
+        <tr><th></th><th>Pod 级（本地令牌桶）</th><th>服务级（分布式计数）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>放在哪</strong></td><td>进程内存</td><td>Redis 共享计数</td></tr>
+        <tr><td><strong>保护什么</strong></td><td>这个实例的连接池、线程、内存</td><td>上游配额、总成本、全公司速率</td></tr>
+        <tr><td><strong>开销</strong></td><td>纳秒级，零网络</td><td>每次一次往返</td></tr>
+        <tr><td><strong>视野</strong></td><td>只看得见自己</td><td>全局</td></tr>
+      </tbody>
+    </table>
+
+    <h3>只有一级会怎么坏</h3>
+
+    <p><strong>只有服务级</strong>：总量确实没超，但热点流量可能全落在一个 Pod 上——那个 Pod 的连接池先满，它的请求开始排队，而其他 Pod 闲着。症状是「总量合规，但总有用户觉得慢」，而且从全局指标上看不出来。<strong>这就是「一个人把并发打满」在分布式下的真实形态：不是打满全公司，是打满他所在的那一个实例。</strong></p>
+
+    <p><strong>只有 Pod 级</strong>：配置写的是每分钟 600 次，部署 4 个副本，实际放行是每分钟 2400 次。这不是 bug，是本地令牌桶的固有性质——每个 Pod 都以为自己是唯一的那一个。限额是「给整个服务定的」，就不能只放在实例里。</p>
+
+    <h3>顺序：先本地，后分布式</h3>
+
+    <p>两级串联，顺序不能反。本地先挡有两个好处：</p>
+
+    <ul>
+      <li><strong>省往返。</strong>已经在本地被拒的请求，不必再去问 Redis。第 5 篇说过认证要访问一次 Redis，如果限流每次都再访问一次，一个请求就是两次往返——本地这一级把相当一部分请求挡在了第一次之前。</li>
+      <li><strong>扛抖动。</strong>Redis 慢或不可用的时候，本地这一级仍然在工作，它天然就是降级路径。</li>
+    </ul>
+
+    <blockquote>
+      本地限流不只是省一次网络调用，它是分布式限流器的兜底。
+    </blockquote>
+
+    <h3>两级的阈值不能独立拍</h3>
+
+    <p>这是最容易漏的一条。如果本地阈值配得比「服务级阈值 ÷ 副本数」还紧，那全局额度还没用完，本地就开始拒绝了——相当于把服务级限额打了折扣，而且是随副本数变化的折扣。</p>
+
+    <p>正确的关系是：</p>
+
+<pre><code>本地阈值 ≥ 服务级阈值 ÷ 副本数</code></pre>
+
+    <p>等号成立时，两级刚好对齐；本地略松一点，就能容忍一定程度的热点倾斜（某个 Pod 多接一些）。但如果本地松太多，热点保护就失效了——那还不如不要这一级。</p>
+
+    <h3>限额本身怎么定</h3>
+
+    <p>限额不是拍出来的，是从下游能力倒推的。三个约束取最小值：</p>
+
+    <ul>
+      <li><strong>上游配额</strong>：厂商给的 TPM / QPM 是多少，留出余量之后就是天花板。</li>
+      <li><strong>网关自身</strong>：单实例压测得到的拐点，乘以副本数，再乘一个安全系数。</li>
+      <li><strong>业务预期</strong>：这个团队正常一天用多少，峰值是什么形态。</li>
+    </ul>
+
+    <p>三者取最小的那一个，然后按团队分配。这一步经常被跳过——直接拍一个「每分钟 600」，结果要么卡住了正常业务，要么根本没挡住异常。</p>
+
+    <h3>总额度怎么分给各团队</h3>
+
+    <p>总量固定之后，分配方式有三种，各有代价：</p>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>优点</th><th>问题</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>平均分</strong></td><td>简单、无争议</td><td>不符合实际用量，忙的团队不够、闲的团队浪费</td></tr>
+        <tr><td><strong>按历史用量分</strong></td><td>贴合现状</td><td>奖励浪费——用得越多分得越多</td></tr>
+        <tr><td><strong>按申请 + 定期调整</strong></td><td>最贴近真实需求</td><td>要人介入，且需要文档化的规则</td></tr>
+      </tbody>
+    </table>
+
+    <p>关键是<strong>规则要事先写下来</strong>，而不是每次出事时临时商量。否则「谁嗓门大谁额度多」，而这会直接教坏所有人。</p>
+
+    <h2>四、失败时的三种状态</h2>
+
+    <p>限流器的返回值不是一个布尔值，而是三种：</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>含义</th><th>处置</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>ACQUIRED</strong></td><td>拿到了配额</td><td>放行</td></tr>
+        <tr><td><strong>DENIED</strong></td><td>确实超了</td><td>429</td></tr>
+        <tr><td><strong>UNAVAILABLE</strong></td><td>限流器本身不可用</td><td>放行 + 告警（fail-open）</td></tr>
+      </tbody>
+    </table>
+
+    <h3>为什么必须把第三态单独拿出来</h3>
+
+    <p>前两个是「我知道答案」，第三个是「我不知道」。把它们混在一起，后果是：<strong>限流器本身故障，就变成了全站 429</strong>——一个保护机制自己成了故障源。</p>
+
+    <p>这就是第一节说的那个「偏向拒绝」原则的例外：<strong>当限流器无法判断的时候，应该放行</strong>。</p>
+
+    <p>理由和第 5 篇的认证正好相反：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>依赖不可用时</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>认证</strong></td><td>拒绝（fail-close）</td><td>保护的是身份边界——没验证过的请求，一个都不能放</td></tr>
+        <tr><td><strong>限流</strong></td><td>放行（fail-open）</td><td>保护的是资源分配——限流器故障不该让研发无法工作</td></tr>
+      </tbody>
+    </table>
+
+    <p>同样是「依赖不可用」，答案相反，因为它们要保护的东西根本不同。</p>
+
+    <p>放行不等于不管：<strong>UNAVAILABLE 必须单独计数并告警</strong>。因为这时候系统处在「没有限流保护」的状态，如果上游同时出现流量尖峰，就成了事故。</p>
+
+    <h3>两级组合起来有四种情况</h3>
+
+    <table>
+      <thead>
+        <tr><th>本地级</th><th>服务级</th><th>结果</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>通过</td><td>通过</td><td>放行（正常路径）</td></tr>
+        <tr><td>通过</td><td>拒绝</td><td>429 —— 全局超限</td></tr>
+        <tr><td>拒绝</td><td>—（不访问）</td><td>429 —— 本地超限，省掉一次往返</td></tr>
+        <tr><td>通过</td><td><strong>不可用</strong></td><td><strong>放行</strong> —— fail-open</td></tr>
+      </tbody>
+    </table>
+
+    <p>第四行是两级设计的一个额外好处：服务级限流器挂掉的时候，本地这一级还在工作，它至少保证了这个 Pod 不会被打爆。<strong>两级让「降级」变成了「降一半」，而不是「全无」</strong>。</p>
+
+    <h3>429 之后会发生什么</h3>
+
+    <p>有一个容易被忽略的放大效应：<strong>客户端收到 429 之后通常会重试</strong>，而重试会让限流更严重——被限的那批请求全部回来再撞一次。</p>
+
+    <p>所以 429 的响应里应该带上 <code>Retry-After</code>，明确告诉调用方等多久再试。同时网关侧对「同一个 Key 的连续 429」可以做短时快速拒绝——直接返回，不进限流判断，避免无效请求本身消耗判断资源。</p>
+
+    <p>这两条都不难做，但不做的话，限流会从「保护机制」变成「放大器」：越限越重试，越重试越限。</p>
+
+    <h2>五、改限额怎么立刻生效</h2>
+
+    <p>这一节讲一个非常具体、也非常常见的坑。</p>
+
+    <p>业务方说「这个团队的额度从每分钟 600 调到 1200」，你改了配置、发了版，然后发现——<strong>没生效</strong>。第二天才好。</p>
+
+    <p>根因在于分布式限流器的初始化语义：设置速率的操作是<strong>幂等的、但只在第一次有效</strong>。当限流键已经存在时，这个设置调用是空操作（no-op），不会覆盖已有配置。</p>
+
+    <p>所以新限额要等旧键过期（或被人删掉）才会生效。</p>
+
+    <p>解法是：<strong>改限额时删掉限流键，让下一次请求重新初始化</strong>。</p>
+
+    <p>副作用也要说清楚：删键会把当前窗口的计数清零，相当于给了一次小小的「额度重置」。在改限额这个语境下，这个副作用可以接受——但要在文档里写明，因为它是真实发生的额度豁免。</p>
+
+    <blockquote>
+      改限额不是「改一个配置值」，是一个需要清理状态的操作。
+    </blockquote>
+
+    <h3>怎么知道限额配得对不对</h3>
+
+    <p>三个信号，缺一不可：</p>
+
+    <ul>
+      <li><strong>拒绝率</strong>：长期接近 0，说明限额太松（等于没限）；长期有明显拒绝，可能是太紧，也可能是真有人超用。</li>
+      <li><strong>拒绝的分布</strong>：集中在少数几个 Key 上，是个别应用的问题；均匀分布在各 Key 上，说明总盘子不够。</li>
+      <li><strong>UNAVAILABLE 次数</strong>：这个数非零就说明限流器本身出了问题，与限额配置无关。</li>
+    </ul>
+
+    <p>只看第一个数会被误导——因为「拒绝率为 0」既可能是配得刚好，也可能是根本没生效。</p>
+
+    <h2>六、这一层的坑</h2>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>我们怎么做</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>配了每分钟 600，实际放行 2400</td>
+          <td>只有 Pod 级限流，4 个副本各算各的</td>
+          <td>限额是「给整个服务定的」就必须有服务级那一层</td>
+          <td>实际放行数 ÷ 配置值</td>
+        </tr>
+        <tr>
+          <td>总量没超，但总有用户觉得慢</td>
+          <td>只有服务级限流，热点流量打满单个 Pod</td>
+          <td>补 Pod 级作为第一道，阈值按「服务级 ÷ 副本数」定</td>
+          <td>各 Pod 的负载方差</td>
+        </tr>
+        <tr>
+          <td>改了限额不生效，第二天才好</td>
+          <td>分布式限流器的速率设置对已存在的键是空操作</td>
+          <td>改限额时删键重建，并在文档里写明计数会清零</td>
+          <td>限流键的创建时间</td>
+        </tr>
+        <tr>
+          <td>Redis 抖动导致全站 429</td>
+          <td>把 UNAVAILABLE 当成 DENIED 处理</td>
+          <td>三态区分：不可用时 fail-open，并单独告警</td>
+          <td>限流降级次数</td>
+        </tr>
+        <tr>
+          <td>长文档请求把额度吃光，别人进不来</td>
+          <td>只配了 QPM，没有 TPM</td>
+          <td>两个桶都要，TPM 作为防极端情况的闸门</td>
+          <td>TPM 的拒绝率</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>还有一个判断值得记住：限额应该写在配置里，而不是写死在代码里——因为它是<strong>业务决策，不是技术决策</strong>。技术团队负责算出「安全上限是多少」，业务团队负责决定「怎么分给各个团队」。这两件事分开，出事的时候才分得清是谁的判断错了。</p>
+
+    <p>把这一篇的结论收成三句：<strong>限流保护的是别人，不是被限的那个人；两级不是二选一——本地挡漏、分布式挡总量；限流器自己不可用时应该放行，这是整条链路上唯一一个 fail-open 的治理环节</strong>。</p>
+
+    <h2>七、下一篇</h2>
+
+    <p>限流管的是「速率」，不管理「总量」。一个人每分钟都在限额内，一个月下来照样可以花掉一个部门的预算。</p>
+
+    <p>下一篇讲预算。它的核心难点不在「怎么算钱」，而在一段特殊的区间：<strong>钱已经花出去了，但还没结算</strong>——那段时间里，这笔钱算谁的。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
