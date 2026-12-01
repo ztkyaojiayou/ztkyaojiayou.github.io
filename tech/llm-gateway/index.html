@@ -165,10 +165,10 @@
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 17 篇：多副本一致性——这个系统的难点都长在这里</a></h3>
+          <h3><a>第 17 篇：多副本一致性——同一份 Redis 状态，四种故障策略</a></h3>
           <div class="meta">即将发布</div>
-          <p class="desc">Key 状态、限流计数、预算账本、缓存失效——四个有状态语义各自的收敛方式与代价；哪些能容忍短暂不一致，哪些一秒都不能；单机内存方案为什么必然失真。</p>
-          <p class="highlight">👉 核心观点：分布式不是扩容问题，是有状态语义放哪的问题</p>
+          <p class="desc">Key 状态、限流计数、预算账本、响应缓存，四个有状态语义都收敛到同一份 Redis；而它对每种语义的故障处置完全不同——认证回退 DB 绝不放行、限流 fail-open 放行、预算 fail-open 且默认只统计、缓存 miss 回上游。</p>
+          <p class="highlight">👉 核心观点：同一个依赖挂了，四种处置——因为它们要保护的东西不同</p>
         </div>
 
         <div class="article-item disabled">
