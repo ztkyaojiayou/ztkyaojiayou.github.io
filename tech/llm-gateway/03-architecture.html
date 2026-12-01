@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>整体架构：分层的依据不是功能，是失败模式 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="十八项能力在请求路径上的顺序不是按功能排的。为什么认证必须在最前、预算必须在缓存之前、记录必须在所有环节之外——每一条背后都有一个反过来会怎样的事故。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>整体架构——分层的依据不是功能，是失败模式</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 3 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇把十八项摆开，这一篇回答：它们在一次请求里怎么排。但我不想给你一张“标准架构图”——那种图排版好看，却解释不了任何一个决策。</p>
+      <p>我只讲一件事：<strong>每一条顺序背后，都有一个「反过来会怎样」的具体事故</strong>。而这些顺序之所以不能换，是因为每一层防的根本不是同一类失败。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、顺序不是设计出来的，是被逼出来的</h2>
+
+    <p>一个容易犯的错误是：把十八项按功能分类——认证类、限流类、计费类——然后每一类做成一个模块，再决定调用顺序。这样设计出来的架构图通常很整齐，但整齐不代表正确。</p>
+
+    <p>真实的约束是另一回事：<strong>每一项在路径上的位置，是由「它失败时会发生什么」决定的</strong>。</p>
+
+    <p>举个例子。「先限流再认证」和「先认证再限流」，看起来只是两个函数调用换了个顺序，成本几乎一样。但前者的后果是：任何人拿着一个随便编的 Key，就能反复请求、把限流计数打满——<strong>限流器成了攻击放大器</strong>，所有人都被挡在外面，而攻击者付出的只是几次无效请求的带宽。</p>
+
+    <p>这类问题在功能清单上看不出来，只有在图上标出「谁在前谁在后」才会暴露。所以这一篇的图不是装饰，它是论证的一部分。</p>
+
+    <h2>二、一次请求的九个环节</h2>
+
+    <p>把一次同步请求拆开，它穿过九个环节。这张图是整个系列的地标——后面第 5 到 12 篇，每一篇都会说“这一环在第几步”，你不用重新建立心智模型。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 600" role="img" aria-label="一次请求经过的九个环节">
+        <defs>
+          <marker id="a3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="a3d" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#c9cfd8"/>
+          </marker>
+        </defs>
+
+        <text x="100" y="24" font-size="13" fill="#2c3e50">请求进入</text>
+
+        <!-- ① -->
+        <rect x="100" y="36" width="620" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="116" y="63" font-size="13" fill="#667eea">①</text>
+        <text x="146" y="55" font-size="13" fill="#2c3e50">认证</text>
+        <text x="146" y="72" font-size="11" fill="#8a9199">Key 存在吗、被禁用了吗</text>
+        <text x="716" y="63" font-size="12" fill="#b06a6a">401</text>
+
+        <path d="M410,80 L410,92" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a3)"/>
+
+        <!-- ② -->
+        <rect x="100" y="96" width="620" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="116" y="123" font-size="13" fill="#667eea">②</text>
+        <text x="146" y="115" font-size="13" fill="#2c3e50">内容安全</text>
+        <text x="146" y="132" font-size="11" fill="#8a9199">PII 脱敏 / 注入检测 / 敏感词</text>
+        <text x="716" y="123" font-size="12" fill="#b06a6a">400</text>
+
+        <path d="M410,140 L410,152" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a3)"/>
+
+        <!-- ③ -->
+        <rect x="100" y="156" width="620" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="116" y="183" font-size="13" fill="#667eea">③</text>
+        <text x="146" y="175" font-size="13" fill="#2c3e50">上下文预检</text>
+        <text x="146" y="192" font-size="11" fill="#8a9199">超过模型上限了吗 · 能算出超了多少</text>
+        <text x="716" y="183" font-size="12" fill="#b06a6a">400</text>
+
+        <path d="M410,200 L410,212" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a3)"/>
+
+        <!-- ④ -->
+        <rect x="100" y="216" width="620" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="116" y="243" font-size="13" fill="#667eea">④</text>
+        <text x="146" y="235" font-size="13" fill="#2c3e50">模型授权</text>
+        <text x="146" y="252" font-size="11" fill="#8a9199">这把 Key 有权限用这个模型吗</text>
+        <text x="716" y="243" font-size="12" fill="#b06a6a">403</text>
+
+        <path d="M410,260 L410,272" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a3)"/>
+
+        <!-- ⑤ -->
+        <rect x="100" y="276" width="620" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="116" y="303" font-size="13" fill="#667eea">⑤</text>
+        <text x="146" y="295" font-size="13" fill="#2c3e50">模型解析</text>
+        <text x="146" y="312" font-size="11" fill="#8a9199">注册过吗 · 这次该路由给哪个 Provider</text>
+        <text x="716" y="303" font-size="12" fill="#b06a6a">404</text>
+
+        <path d="M410,320 L410,332" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a3)"/>
+
+        <!-- ⑥ -->
+        <rect x="100" y="336" width="620" height="44" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="116" y="363" font-size="13" fill="#667eea">⑥</text>
+        <text x="146" y="355" font-size="13" fill="#2c3e50">预算</text>
+        <text x="146" y="372" font-size="11" fill="#667eea">这个月还剩多少 · 预扣一笔（只有确定会结算的请求才扣）</text>
+        <text x="716" y="363" font-size="12" fill="#b06a6a">402</text>
+
+        <path d="M410,380 L410,392" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a3)"/>
+
+        <!-- ⑦ -->
+        <rect x="100" y="396" width="620" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="116" y="423" font-size="13" fill="#667eea">⑦</text>
+        <text x="146" y="415" font-size="13" fill="#2c3e50">缓存</text>
+        <text x="146" y="432" font-size="11" fill="#8a9199">这个问题精确问过吗 · 命中则直接返回并退回预留</text>
+
+        <path d="M410,440 L410,452" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a3)"/>
+
+        <!-- ⑧ -->
+        <rect x="100" y="456" width="620" height="44" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="116" y="483" font-size="13" fill="#667eea">⑧</text>
+        <text x="146" y="475" font-size="13" fill="#2c3e50">路由与调用</text>
+        <text x="146" y="492" font-size="11" fill="#8a9199">超时 · 熔断 · 重试 · 降级 · 流式透传</text>
+        <text x="716" y="483" font-size="12" fill="#b06a6a">5xx</text>
+
+        <path d="M410,500 L410,514" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#a3)"/>
+
+        <rect x="100" y="518" width="620" height="36" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="410" y="541" text-anchor="middle" font-size="13" fill="#2c3e50">响应返回客户端</text>
+
+        <!-- ⑨ 旁路 -->
+        <path d="M730,536 L790,536 L790,566" stroke="#c9cfd8" stroke-width="1.5" stroke-dasharray="4 3" fill="none"/>
+        <rect x="700" y="566" width="250" height="30" rx="5" fill="#fafbfc" stroke="#d6dae3" stroke-dasharray="4 3"/>
+        <text x="825" y="586" text-anchor="middle" font-size="11" fill="#8a9199">⑨ 记录（旁路）：异步队列 → 批量落库</text>
+
+        <text x="100" y="590" font-size="11" fill="#8a9199">1–8 任一环节失败，请求即终止</text>
+      </svg>
+      <figcaption>九个环节。第 ⑥ 步标蓝，因为它是唯一一个「先扣后还」的动作；第 ⑨ 步用虚线，因为它的失败不影响响应</figcaption>
+    </figure>
+
+    <p>九步里，前八步是主链路——任何一步失败，这次请求就结束了。第九步是旁路，它失败不影响用户拿到结果。</p>
+
+    <p>接下来逐个说为什么是这个顺序。每一组都写成「现在是什么顺序」加「反过来会怎样」——有些是设计时就想清楚的，有些是踩过才补上的，后者我会标出来。</p>
+
+    <h2>三、为什么不能换顺序</h2>
+
+    <h3>① 必须在所有事情之前：否则限流器会变成攻击放大器</h3>
+
+    <p>这是最没有争议的一条，但理由往往被说成“不安全”——太笼统了。具体一点：</p>
+
+    <p>假设先限流、后认证。攻击者用随机字符串当 Key，每秒发一千次。限流器会在认证之前就开始计数，<strong>把这一千次全部算成有效配额消耗</strong>。如果限流是按 IP 或按来源计数的，那么正常用户和攻击者共享同一份配额——攻击者用几乎为零的成本，让所有人被限流。</p>
+
+    <p>反过来，先认证再限流，无效 Key 在第一步就被挡掉，连计数都不会产生。<strong>顺序决定了「谁的成本被消耗」，这比“安不安全”具体得多。</strong></p>
+
+    <p>顺带一个原则：认证是这九步里唯一一个「失败即不可用」的环节。它自己内部也有一堆细节（缓存怎么放、Redis 挂了怎么办），但那些都属于第 5 篇；这里只要记住一条——<strong>认证失败必须意味着拒绝，不能有任何“放行”的分支</strong>。</p>
+
+    <h3>② 内容安全放在预算之前：违规请求不该先扣一笔钱</h3>
+
+    <p>内容是“该不该发”，预算是“能不能花”。一个明显违规的请求，如果先预扣再拦截，会产生两个副作用：</p>
+
+    <ul>
+      <li><strong>一进一出都是开销。</strong>预扣和退还是两次 Redis 往返，而这次请求最终根本不发往上游，这两次往返是纯浪费。</li>
+      <li><strong>污染统计。</strong>如果预扣的记账没有和结算严格配对，被拦截的请求会在账本上留下痕迹，月底对账时变成差异项。</li>
+    </ul>
+
+    <p>还有一个更朴素的原因：内容安全是纯 CPU 计算——正则匹配、词表比对，成本极低；而一旦发往上游，就是真金白银。<strong>把便宜的检查放前面、昂贵的动作放后面，是通用的顺序原则</strong>：先做低成本的否定，再做高成本的尝试。</p>
+
+    <h3>③ 模型授权和解析必须在预算之前：这条最容易做错</h3>
+
+    <p>这一条我们的代码里有一条明确的注释：<strong>只有保证会落库结算的请求才预留额度</strong>。</p>
+
+    <p>“保证会落库结算”是什么意思？意思是：走到这一步之后，无论成功还是失败，都会产生一条记录，都会有结算动作。而在这之前——模型名写错、无权限访问这个模型、请求体格式错误——这些失败不会落库，也就不会结算。</p>
+
+    <p>如果在解析模型之前就预扣，那这些中途失败会导致<strong>预留额度泄漏</strong>：钱扣了，但没有任何结算动作把它退回来。表现是账本上的“已用”缓慢虚增，直到某天预算莫名其妙被打满，而实际用量只用了不到一半。</p>
+
+    <p>这类问题极难排查，因为它没有报错、没有告警，只是数字慢慢不对。我们当时注意到它，是因为有人随口说了句「预算怎么掉得比实际用量快」——如果没这句直觉，它可能会一直存在到某次预算真的被打满、业务被拦下来，才开始查。</p>
+
+    <p>所以坑表里这一行的「盯哪个数」是<strong>预留总额与结算总额的差额</strong>。正常情况下它应该趋近于零；一旦持续为正，说明有一批预留没有对应的结算——那就是泄漏。</p>
+
+    <h3>④ 预算在缓存之前：否则缓存能绕过预算</h3>
+
+    <p>这个顺序看起来有点反直觉——缓存命中根本不花钱，为什么要先预扣？</p>
+
+    <p>因为要保证“缓存也在配额之内”。如果先查缓存再预扣，一个白名单之外的请求只要撞上一个已缓存的答案，就能拿到结果——<strong>预算检查被完全跳过</strong>。</p>
+
+    <p>所以顺序是先预扣、再查缓存；命中之后把预留全额退回。这笔钱在账上停留的时间极短，但它保证了“每一次请求都经过预算”这个不变量。</p>
+
+    <blockquote>
+      顺序的作用有时不是“少做事”，而是“保证某个检查不被绕过”。
+    </blockquote>
+
+    <h3>⑤ 记录在所有环节之外：所以它能看见被拒绝的请求</h3>
+
+    <p>日志过滤器挂在最外面，意味着 401、402、403、429 这些被拒绝的请求也会留痕。如果它挂在认证之后，那么“谁在暴力尝试无效 Key”这件事就永远查不到——而这恰恰是安全排查最需要的记录。</p>
+
+    <p>但它在最外层不代表它要同步写。这是第 13 篇的主题，这里只说结论：<strong>位置在最外层，写入在线程之外</strong>。</p>
+
+    <h3>⑥ 为什么路由与调用必须在最后</h3>
+
+    <p>最后这一步有个特殊性：它是九个环节里<strong>唯一一个「有副作用」的</strong>——请求一旦发往上游，钱就开始花了，而且这个动作没法撤销。</p>
+
+    <p>前面七步全是判断：查一遍、算一遍、决定放不放行。只有第八步是真正的动作。所以顺序的逻辑很简单：<strong>所有能提前做的判断，都必须在动作之前做完</strong>。任何放到调用之后的检查，都已经晚了——那时候钱已经花出去了。</p>
+
+    <p>这也解释了为什么缓存要放在预算之后而不是之前：缓存虽然能省钱，但它的判断必须建立在「这个请求本来就有权发出」的前提上。</p>
+
+    <h2>四、分层的依据：每一层防一种失败</h2>
+
+    <p>现在回到标题那句话。为什么说分层的依据不是功能，是失败模式？</p>
+
+    <figure>
+      <svg viewBox="0 0 960 380" role="img" aria-label="九层各自防什么失败">
+        <!-- 第一行 -->
+        <rect x="20" y="24" width="170" height="30" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="105" y="44" text-anchor="middle" font-size="12" fill="#2c3e50">认证</text>
+        <text x="105" y="76" text-anchor="middle" font-size="11" fill="#8a9199">防：未授权访问</text>
+        <text x="105" y="102" text-anchor="middle" font-size="11" fill="#b06a6a">挂了：谁都能用</text>
+
+        <rect x="210" y="24" width="170" height="30" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="295" y="44" text-anchor="middle" font-size="12" fill="#2c3e50">内容安全</text>
+        <text x="295" y="76" text-anchor="middle" font-size="11" fill="#8a9199">防：合规风险</text>
+        <text x="295" y="102" text-anchor="middle" font-size="11" fill="#b06a6a">挂了：敏感信息外发</text>
+
+        <rect x="400" y="24" width="170" height="30" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="485" y="44" text-anchor="middle" font-size="12" fill="#2c3e50">上下文预检</text>
+        <text x="485" y="76" text-anchor="middle" font-size="11" fill="#8a9199">防：无效调用</text>
+        <text x="485" y="102" text-anchor="middle" font-size="11" fill="#b06a6a">挂了：上游报错</text>
+
+        <rect x="590" y="24" width="170" height="30" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="675" y="44" text-anchor="middle" font-size="12" fill="#2c3e50">模型授权</text>
+        <text x="675" y="76" text-anchor="middle" font-size="11" fill="#8a9199">防：越权用贵模型</text>
+        <text x="675" y="102" text-anchor="middle" font-size="11" fill="#b06a6a">挂了：成本失控</text>
+
+        <rect x="780" y="24" width="160" height="30" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="860" y="44" text-anchor="middle" font-size="12" fill="#2c3e50">预算</text>
+        <text x="860" y="76" text-anchor="middle" font-size="11" fill="#8a9199">防：成本超支</text>
+        <text x="860" y="102" text-anchor="middle" font-size="11" fill="#b06a6a">挂了：月底才发现</text>
+
+        <!-- 第二行 -->
+        <rect x="20" y="150" width="210" height="30" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="125" y="170" text-anchor="middle" font-size="12" fill="#2c3e50">缓存</text>
+        <text x="125" y="202" text-anchor="middle" font-size="11" fill="#8a9199">防：重复花同样的钱</text>
+        <text x="125" y="228" text-anchor="middle" font-size="11" fill="#3f9a63">挂了：只影响成本</text>
+
+        <rect x="250" y="150" width="210" height="30" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="355" y="170" text-anchor="middle" font-size="12" fill="#2c3e50">路由</text>
+        <text x="355" y="202" text-anchor="middle" font-size="11" fill="#8a9199">防：上游不可用</text>
+        <text x="355" y="228" text-anchor="middle" font-size="11" fill="#b06a6a">挂了：请求全挂</text>
+
+        <rect x="480" y="150" width="210" height="30" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="585" y="170" text-anchor="middle" font-size="12" fill="#2c3e50">超时</text>
+        <text x="585" y="202" text-anchor="middle" font-size="11" fill="#8a9199">防：无限等待</text>
+        <text x="585" y="228" text-anchor="middle" font-size="11" fill="#b06a6a">挂了：连接池占满</text>
+
+        <rect x="710" y="150" width="230" height="30" rx="5" fill="#f5f6f8" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="825" y="170" text-anchor="middle" font-size="12" fill="#5a6068">记录</text>
+        <text x="825" y="202" text-anchor="middle" font-size="11" fill="#8a9199">防：事后查不到</text>
+        <text x="825" y="228" text-anchor="middle" font-size="11" fill="#3f9a63">挂了：不影响请求</text>
+
+        <line x1="20" y1="258" x2="940" y2="258" stroke="#e3e6ec"/>
+
+        <text x="480" y="288" text-anchor="middle" font-size="13" fill="#2c3e50">九层，九种坏法</text>
+        <text x="480" y="316" text-anchor="middle" font-size="12" fill="#667eea">所以它们的「当依赖不可用时怎么办」也必须分别决定——第 17 篇的主线</text>
+        <text x="480" y="344" text-anchor="middle" font-size="11" fill="#8a9199">绿色两格的失败是「可接受」的，红色七格是不可接受的</text>
+      </svg>
+      <figcaption>每一层防的不是同一类问题，所以它们的失败后果也不同——这才是它们必须分开的理由</figcaption>
+    </figure>
+
+    <p>如果按功能分类，认证、授权、限流、预算可以合并成一个“准入模块”；内容安全和上下文预检可以合并成“请求预处理”。代码上完全做得到，很多系统就是这么写的。</p>
+
+    <p>这种合并的诱惑很真实：这四件事都要查 Key、都要读 Redis，放进一个类里看着很自然，还能省掉几次重复的 Key 查询。我们早期就合并过一部分，后来拆开了，原因就是下面这个。</p>
+
+    <p>但合并之后，你失去了一个东西：<strong>你没有办法对它们分别设定失败策略</strong>。</p>
+
+    <p>举个具体的。当 Redis 不可用时：</p>
+
+    <ul>
+      <li>认证不能放行——放行等于谁都能进，这是安全事故。</li>
+      <li>限流可以放行——限流失败不该让研发没法干活，可用性优先。</li>
+      <li>预算可以放行——内部场景只做统计预警，不做硬拦截。</li>
+      <li>缓存直接跳过——没命中就去上游，本来也支持。</li>
+    </ul>
+
+    <p>四种策略，对应四种完全不同的处置。合并之后，这一层只有一个失败策略，必然有一方被牺牲。这是第 17 篇的主线，这里先埋一个结论：</p>
+
+    <blockquote>
+      分层的价值不在「代码更好组织」，在「失败可以分别定义」。
+    </blockquote>
+
+    <h3>顺序靠什么保证</h3>
+
+    <p>还有一个工程上的问题：这个顺序是怎么被固定下来的？</p>
+
+    <p>靠的是<strong>显式的优先级数字</strong>，而不是代码里调用的先后。我们用的是过滤器链加优先级：认证在 -100、管理端鉴权 -95、内容安全 -90、上下文预检 -85——每个数字之间留出空档，是为了以后插入新环节时不用整体重排。</p>
+
+    <p>这个细节看着很小，但它解决一个真实的问题：如果顺序是靠「谁先注册谁先执行」隐式决定的，那么加一个过滤器就可能悄悄改变另一个环节的位置，而且不会报错。第 5 篇会讲这套机制的具体实现，这里先记住结论：<strong>顺序必须是被声明的，不能是被隐含的</strong>。</p>
+
+    <h2>五、记录：一个字段就是一项未来的能力</h2>
+
+    <p>第九步是记录。它在主链路之外，但它是后面三篇（审计、成本归因、看板）的数据源头。</p>
+
+    <p>先把「记录」这个词澄清一下：它不是调试日志。调试日志是给开发者看的，写完就丢；<strong>记录是一份结构化的、能按维度聚合的数据</strong>，要留几个月到几年。这两者的存储方式、写入路径、保留策略完全不同——混在一起设计，最后两边都不好用。</p>
+
+    <p>先说为什么它是旁路。审计、计费、统计这三件事，服务的都不是“这一次请求”：审计服务事后追溯，计费服务月底结算，统计服务运营决策。<strong>它们失败，用户仍然应该拿到答案</strong>。所以它们的实现必须异步、有界、可丢弃——具体怎么做到那是第 13 篇的事。</p>
+
+    <p>但这里有一个问题必须在架构阶段就回答：<strong>记什么</strong>。</p>
+
+    <p>因为字段决定了能力。这张表是这一节的核心：</p>
+
+    <table>
+      <thead>
+        <tr><th>字段</th><th>支撑什么能力</th><th>详见</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>api_key_id</code> / <code>user_id</code> / <code>org_id</code></td><td>成本归因：这笔钱记在谁头上</td><td>第 14 篇</td></tr>
+        <tr><td><code>model</code> / <code>provider</code></td><td>模型使用分布、换模型的收益评估</td><td>第 16 篇</td></tr>
+        <tr><td><code>prompt_tokens</code> / <code>completion_tokens</code> / <code>cost</code></td><td>计费、预算、成本趋势</td><td>第 7、16 篇</td></tr>
+        <tr><td><code>latency_ms</code> / <code>ttft</code></td><td>性能看板、首字延迟分析</td><td>第 16 篇</td></tr>
+        <tr><td><code>status</code> / <code>error_type</code> / <code>error_source</code></td><td>错误分析：是网关的问题、上游的问题，还是客户端的问题</td><td>第 16 篇</td></tr>
+        <tr><td><code>scope</code>（upstream / gateway）</td><td>双口径：调用量算不算缓存命中</td><td>第 16 篇</td></tr>
+        <tr><td><code>is_stream</code></td><td>流式占比、流式成本单独核算</td><td>第 10 篇</td></tr>
+        <tr><td><code>trace_id</code></td><td>链路追踪、跨系统问题定位</td><td>—</td></tr>
+        <tr><td><code>created_at</code></td><td>分区、归档、保留期</td><td>第 15 篇</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表要传达的判断只有一句：</p>
+
+    <blockquote>
+      这些字段必须在写入的第一天就定下来。<br>
+      事后再加字段，历史数据就是空的——<strong>字段是一次性的决定，缺失是永久的</strong>。
+    </blockquote>
+
+    <p>举个具体的：如果头三个月没记 <code>org_id</code>，那三个月的成本永远拆不到部门，因为没有别的数据能倒推回去。你可以在第四个月开始记，但前三个月就是一个黑洞——报表上会有一个“未知”，一直留在那里。</p>
+
+    <p>这和第 14 篇要讲的「请求时快照」是同一件事的两面：<strong>快照是为了不改写历史，字段是为了让历史能被问</strong>。</p>
+
+    <h3>一个反例</h3>
+
+    <p>我们最早期的日志只记了三样：时间、模型、总 token 数。</p>
+
+    <p>这份数据能回答的问题只有一个：这个月总共花了多少。它回答不了“哪个部门花得最多”“哪个模型用得最多”“失败率高不高”——因为这些维度根本没记。</p>
+
+    <p>想补的时候才发现：能补的只有从今天开始的数据。过去三个月的记录里没有 <code>org_id</code>，也没有 <code>status</code>，那份历史永远只能回答一个是非题。</p>
+
+    <p>这也是为什么我们说这一块“是架构问题而不是实现问题”——实现可以迭代，字段一旦漏了，历史就补不回来。</p>
+
+    <h3>反过来，有几样东西我们刻意不记</h3>
+
+    <ul>
+      <li><strong>不记 prompt 和 response 正文。</strong>正文里可能含敏感信息，存下来本身就是新风险（第 13 篇展开）。</li>
+      <li><strong>不记 IP 和 UA 作为计费维度。</strong>对成本归因没用，却增加了隐私面和存储量。</li>
+      <li><strong>不记每一次重试的中间状态。</strong>只记重试次数和最终结果——中间过程是调试信息，不是审计信息。</li>
+    </ul>
+
+    <p>记什么和记不记一样重要。每多记一个字段，就多一份存储成本、多一份泄露面、多一处要对账的地方。</p>
+
+    <h2>六、这一层的坑</h2>
+
+    <p>这一层（架构与顺序）的坑，几乎都不是“写错了”，而是“顺序放错了”，然后过很久才发现。</p>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>我们怎么做</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>预算莫名其妙被打满，实际只用了不到一半</td>
+          <td>预留发生在模型解析之前，中途失败把额度泄漏了</td>
+          <td>授权与解析都通过之后，才允许预扣</td>
+          <td>预留总额与结算总额的差额</td>
+        </tr>
+        <tr>
+          <td>被拒绝的请求查不到任何记录</td>
+          <td>日志过滤器挂在认证之后，401 根本没进日志</td>
+          <td>日志放最外层，只记录不阻塞</td>
+          <td>拒绝请求的日志覆盖率</td>
+        </tr>
+        <tr>
+          <td>缓存命中的请求仍然在扣钱</td>
+          <td>预扣之后，命中路径没有把预留退回</td>
+          <td>命中时全额退回，并单独标记为 gateway 口径</td>
+          <td>缓存命中的结算金额（应接近 0）</td>
+        </tr>
+        <tr>
+          <td>没有权限的 Key 能用上高价模型</td>
+          <td>授权检查放在计费动作之后，且失败没有阻断后续</td>
+          <td>授权先于任何计费动作，失败即终止</td>
+          <td>403 的次数与模型分布</td>
+        </tr>
+        <tr>
+          <td>三个月前的成本拆不到部门</td>
+          <td>建表时没记 <code>org_id</code>，事后无法补</td>
+          <td>字段在设计阶段就固定，宁可先空着</td>
+          <td>关键字段的空值率</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>把这一篇的结论收成三句：<strong>顺序由失败后果决定，不由功能分类决定；分层的价值是失败可以分别定义；记录的字段是架构决策，漏了补不回来</strong>。</p>
+
+    <h2>七、下一篇</h2>
+
+    <p>架构定完，进入第一块：统一接入。</p>
+
+    <p>下一篇讲协议层——为什么对外只能暴露一种协议、多厂商的差异在哪一处收敛、以及一个看起来很小的转换动作，为什么是整条链路上唯一允许「改写内容」的地方。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
