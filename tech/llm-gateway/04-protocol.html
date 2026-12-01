@@ -140,7 +140,101 @@
   }
 }</code></pre>
 
-    <p>把四段放在一起看，差异一目了然。但有意思的是：<strong>这些差异并不在同一个层次上</strong>。</p>
+    <h3>还有一次更复杂的往返：带工具调用</h3>
+
+    <p>普通对话只是开始。真正让两家协议分道扬镳的是工具调用——这是 Agent 场景的主路径，也是差异最大的一块。</p>
+
+    <p><strong>第一家：工具怎么声明。</strong>同样是「查询告警」这个工具，OpenAI 要套两层：</p>
+
+<pre><code>"tools": [{
+  "type": "function",
+  "function": {
+    "name": "query_alarm",
+    "description": "查询指定设备在时间范围内的告警",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string" },
+        "from":     { "type": "string" }
+      },
+      "required": ["deviceId"]
+    }
+  }
+}]</code></pre>
+
+    <p>Anthropic 少一层嵌套，参数 schema 换了名字：</p>
+
+<pre><code>"tools": [{
+  "name": "query_alarm",
+  "description": "查询指定设备在时间范围内的告警",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "deviceId": { "type": "string" },
+      "from":     { "type": "string" }
+    },
+    "required": ["deviceId"]
+  }
+}]</code></pre>
+
+    <p><strong>第二家：模型怎么发起调用。</strong>OpenAI 把调用挂在 message 的 <code>tool_calls</code> 上，参数是<strong>一个 JSON 字符串</strong>：</p>
+
+<pre><code>"choices": [{
+  "message": {
+    "role": "assistant",
+    "content": null,
+    "tool_calls": [{
+      "id": "call_9x2a",
+      "type": "function",
+      "function": {
+        "name": "query_alarm",
+        "arguments": "{\"deviceId\":\"WTG-003\",\"from\":\"2026-11-01\"}"
+      }
+    }]
+  },
+  "finish_reason": "tool_calls"
+}]</code></pre>
+
+    <p>Anthropic 把它做成 content 数组里的一个块，参数是<strong>已经解析好的对象</strong>：</p>
+
+<pre><code>"content": [
+  { "type": "text", "text": "我查一下这台机组的告警。" },
+  {
+    "type": "tool_use",
+    "id": "toolu_01abc",
+    "name": "query_alarm",
+    "input": { "deviceId": "WTG-003", "from": "2026-11-01" }
+  }
+],
+"stop_reason": "tool_use"</code></pre>
+
+    <p><strong>第三家：结果怎么回传。</strong>OpenAI 用一条独立的 <code>tool</code> 角色消息：</p>
+
+<pre><code>{ "role": "tool", "tool_call_id": "call_9x2a", "content": "{\"count\": 3}" }</code></pre>
+
+    <p>Anthropic 用一条 <code>user</code> 消息里包一个 <code>tool_result</code> 块：</p>
+
+<pre><code>{
+  "role": "user",
+  "content": [{
+    "type": "tool_result",
+    "tool_use_id": "toolu_01abc",
+    "content": "{\"count\": 3}"
+  }]
+}</code></pre>
+
+    <p>四处差异里，最要命的是第二处：<strong>OpenAI 的 <code>arguments</code> 是字符串，必须再解析一次；Anthropic 的 <code>input</code> 是对象，直接可用。</strong></p>
+
+    <p>这不只是写法不同。字符串意味着解析可能失败——模型偶尔会吐出不合法的 JSON，而两家的容错行为不一样。网关如果不在这一层做统一处理，这个差异会漏到每一个调用方。</p>
+
+    <blockquote>
+      工具调用是三层差异的混合体：<br>
+      定义结构是结构层、参数格式是语义层、能力支持是能力层。
+    </blockquote>
+
+    <p>这也是为什么它值得单独看一眼——如果只看普通对话，会误以为「协议差异就是把字段名对一遍」。</p>
+
+    <p>把上面八段放在一起看，差异一目了然。但有意思的是：<strong>这些差异并不在同一个层次上</strong>。</p>
 
     <h2>三、差异的三层</h2>
 
