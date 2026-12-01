@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>API Key：生命周期管理是核心 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="颁发、存储、认证、失效、禁用——一把 Key 的六个阶段，每个都有坑。以及两种完全不同的 Key：我们发给业务的，和网关自己持有的厂商 Key。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>API Key——生命周期管理是核心</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 5 篇</div>
+
+    <div class="takeaway">
+      <p>「生成一串随机字符串，存数据库，查表比对」——听起来半小时能写完。但它有六个阶段，每个阶段失败的方式都不一样，而且<strong>最难的不是认证，是失效</strong>。</p>
+      <p>另外先说清楚一件事：这个系统里有<strong>两种完全不同的 Key</strong>，混起来会让后面所有讨论都跑偏。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、一个 Key 的一生</h2>
+
+    <p>一个 API Key 从诞生到消亡，要经过六个阶段。把它们串起来看，会发现每个阶段的失败后果完全不同：</p>
+
+    <figure>
+      <svg viewBox="0 0 960 240" role="img" aria-label="API Key 的六个生命周期阶段">
+        <defs>
+          <marker id="k1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <rect x="16" y="60" width="140" height="56" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="86" y="84" text-anchor="middle" font-size="13" fill="#2c3e50">颁发</text>
+        <text x="86" y="104" text-anchor="middle" font-size="10" fill="#8a9199">完整值只出现一次</text>
+
+        <path d="M156,88 L186,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#k1)"/>
+
+        <rect x="192" y="60" width="140" height="56" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="262" y="84" text-anchor="middle" font-size="13" fill="#2c3e50">存储</text>
+        <text x="262" y="104" text-anchor="middle" font-size="10" fill="#8a9199">哈希 + 密文两份</text>
+
+        <path d="M332,88 L362,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#k1)"/>
+
+        <rect x="368" y="60" width="140" height="56" rx="6" fill="#fff" stroke="#d6dae3"/>
+        <text x="438" y="84" text-anchor="middle" font-size="13" fill="#2c3e50">认证</text>
+        <text x="438" y="104" text-anchor="middle" font-size="10" fill="#8a9199">每次请求都要过</text>
+
+        <path d="M508,88 L538,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#k1)"/>
+
+        <rect x="544" y="60" width="140" height="56" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="614" y="84" text-anchor="middle" font-size="13" fill="#2c3e50">缓存</text>
+        <text x="614" y="104" text-anchor="middle" font-size="10" fill="#3f9a63">多 Pod 必须一致</text>
+
+        <path d="M684,88 L714,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#k1)"/>
+
+        <rect x="720" y="60" width="140" height="56" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="790" y="84" text-anchor="middle" font-size="13" fill="#2c3e50">失效</text>
+        <text x="790" y="104" text-anchor="middle" font-size="10" fill="#b06a6a">要立刻生效</text>
+
+        <path d="M860,88 L890,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#k1)"/>
+
+        <rect x="896" y="60" width="52" height="56" rx="6" fill="#fafbfc" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="922" y="92" text-anchor="middle" font-size="11" fill="#8a9199">降级</text>
+
+        <text x="86" y="150" text-anchor="middle" font-size="10" fill="#8a9199">泄露面最大</text>
+        <text x="262" y="150" text-anchor="middle" font-size="10" fill="#8a9199">两种用途</text>
+        <text x="438" y="150" text-anchor="middle" font-size="10" fill="#8a9199">高频路径</text>
+        <text x="614" y="150" text-anchor="middle" font-size="10" fill="#3f9a63">最难一致</text>
+        <text x="790" y="150" text-anchor="middle" font-size="10" fill="#b06a6a">要求最急</text>
+        <text x="922" y="150" text-anchor="middle" font-size="10" fill="#8a9199">不能放行</text>
+
+        <text x="480" y="196" text-anchor="middle" font-size="12" fill="#2c3e50">六个阶段中，前三个是「让它能用」，后三个是「让它能被收回」</text>
+        <text x="480" y="220" text-anchor="middle" font-size="11" fill="#8a9199">而真正难的，是后半段</text>
+      </svg>
+      <figcaption>六个阶段。绿色那一步（缓存）是整篇的核心难点：它决定了失效要走多远、多久才能生效</figcaption>
+    </figure>
+
+    <h2>二、两个 Key，别搞混</h2>
+
+    <p>在深入之前，必须先把一个最容易混的东西分开：<strong>这个系统里有两套 Key，它们的持有者、用途、生命周期完全不同。</strong></p>
+
+<pre><code>业务应用 ──[我们的 Key]──> AI 网关 ──[厂商的 Key]──> 上游模型
+              ↑                            ↑
+        内部准入凭证                   网关自己的秘密
+        发给业务、可回收                绝不外传、长期持有</code></pre>
+
+    <table>
+      <thead>
+        <tr><th></th><th>我们的 API Key</th><th>厂商的 API Key</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>谁持有</strong></td><td>各业务应用、开发者</td><td>只有网关</td></tr>
+        <tr><td><strong>证明什么</strong></td><td>「你有权调用网关」</td><td>「网关有权调用厂商」</td></tr>
+        <tr><td><strong>数量</strong></td><td>几百把，按应用 / 人分配</td><td>每厂商一把或几把</td></tr>
+        <tr><td><strong>存储</strong></td><td>我们自己的库：哈希 + 密文</td><td>加密存放在网关可读的地方</td></tr>
+        <tr><td><strong>生命周期</strong></td><td>按应用发放、按应用禁用</td><td>长期持有，厂商轮换时更新</td></tr>
+        <tr><td><strong>泄露后果</strong></td><td>一个应用被盗用，可以定点禁用</td><td>整个公司的额度被盗用</td></tr>
+        <tr><td><strong>能不能给业务</strong></td><td>就是发给业务的</td><td><strong>绝对不能</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>本质上，我们的 API Key 是一个 <strong>bearer token</strong>——和登录鉴权里那个 access token 是同一类东西。区别在于：access token 通常生命周期短、有刷新机制，而 API Key 是长期的。<strong>所以它的管理重心不在「刷新」，在「分发与回收」</strong>——这也正是这一篇讲生命周期而不是讲存储格式的原因。</p>
+
+    <h3>为什么「业务拿不到厂商 Key」本身就是网关的价值</h3>
+
+    <p>第 1 篇讲网关的价值时，讲的是治理：限流、计费、审计。但还有一条更基础的，容易被忽略：<strong>凭证隔离</strong>。</p>
+
+    <p>如果各应用直接持有厂商 Key，那把 Key 就再也收不回来了——它散落在配置文件、CI 变量、开发者本地的环境变量里。想单独禁掉某个应用的访问？做不到，因为几个应用共用同一把 Key，禁了会影响所有人。Key 泄露了？只能整把轮换，所有应用跟着改配置。</p>
+
+    <p>网关把这个关系倒过来了：<strong>业务拿的是我们发的 Key，厂商 Key 只存在于网关</strong>。于是「收回某一个应用的权限」变成了一次数据库更新，而不是一场跨团队的协调。</p>
+
+    <h3>厂商 Key 怎么管</h3>
+
+    <p>既然厂商 Key 是全公司额度的总闸门，它的管理就比我们发的 Key 更要紧。但这里要先纠正一个常见的过度反应：<strong>「厂商 Key 绝不能入库」并不是一条铁律</strong>。</p>
+
+    <p>数据库是我们自己的、在内网、有访问控制。存进去并不天然比放在环境变量里更危险。真正要守的是三条红线：</p>
+
+    <ol>
+      <li><strong>不进代码仓库。</strong>这条没有例外——提交历史是永久的，删掉也没用。</li>
+      <li><strong>不进日志。</strong>很多框架会顺手把请求头打出来，<code>Authorization</code> 就这样进了日志文件。</li>
+      <li><strong>落盘必须加密，且主密钥与数据分开存放。</strong>加密了但密钥和密文放在一起，等于没加密。</li>
+    </ol>
+
+    <p>红线之内，存在哪里取决于三件事：谁需要读它、轮换要多快、有没有审计要求。</p>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>适合什么</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>环境变量</strong></td>
+          <td>厂商少、轮换不频繁、部署形态固定</td>
+          <td>轮换要重启；多环境多实例管理麻烦</td>
+        </tr>
+        <tr>
+          <td><strong>加密落库 + 管理页面</strong></td>
+          <td>厂商多、需要热更新、多人协作运维</td>
+          <td>引入「谁能看这个页面」的新权限问题</td>
+        </tr>
+        <tr>
+          <td><strong>密钥管理服务</strong></td>
+          <td>有合规要求、需要自动轮换与完整审计</td>
+          <td>依赖外部服务，运维面增加</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>中间那种在企业里很常见，因为它顺手解决了下面这个问题。</p>
+
+    <h3>轮换：不能中断服务</h3>
+
+    <p>厂商 Key 会定期轮换，泄露时还要紧急轮换。最容易做错的是：改配置、重启、中间那几秒所有请求失败。</p>
+
+    <p>正确做法是支持<strong>双 Key 并存</strong>——同一个 Provider 可以同时持有新旧两把 Key：</p>
+
+    <ol>
+      <li>把新 Key 加进配置（新旧同时有效）</li>
+      <li>观察一段时间，确认新 Key 正常</li>
+      <li>移除旧 Key</li>
+      <li>在厂商侧吊销旧 Key</li>
+    </ol>
+
+    <p>这要求 Provider 配置支持「一个模型多把 Key」，以及基于时间的切换能力。如果 Key 是放在管理页面的数据库里，第 1 步和第 3 步都是热更新，不用重启；如果是环境变量，就必须重启——这就是前面那张表里「轮换要重启」的代价。</p>
+
+    <h3>泄露应急：顺序很重要</h3>
+
+    <p>发现泄露，第一动作是<strong>在厂商侧吊销</strong>，而不是先改网关配置——因为在你改配置的这几分钟里，泄露的 Key 仍然可用。</p>
+
+    <p>配套的是监控：盗用最直接的表现是<strong>某天的调用量或成本突然跳变</strong>。这个信号应该在用量看板上能被一眼看到，而不是月底对账才发现。</p>
+
+    <h3>多账号：配额分散在多个 Key 上</h3>
+
+    <p>一家厂商常常会开多个账号——单账号的配额或并发有限制，开多个能摊开。这时网关需要知道「这把 Key 属于哪个账号、这个账号还剩多少额度」，路由时把账号作为一个维度。</p>
+
+    <p>这比单账号复杂：成本要按账号聚合，限流要按账号算，某个账号被限流时还应该能路由到另一个。如果只把厂商 Key 当成一个字符串，这些信息就全丢了。</p>
+
+    <h3>两种 Key，管理重心是反的</h3>
+
+    <p>把这两套放在一起看，会发现它们的管理重点正好相反：</p>
+
+    <ul>
+      <li><strong>对外发的 Key</strong>：重点是<strong>分发与回收</strong>——发得快、禁得掉、丢了能补。</li>
+      <li><strong>对内的厂商 Key</strong>：重点是<strong>保存与轮换</strong>——永不外泄、定期更换、泄露能应急。</li>
+    </ul>
+
+    <p>一个的生命周期是「发出去、慢慢收回」，另一个是「长期持有、定期替换」。混着设计，两边的需求都会落空：用管对外 Key 的方式管厂商 Key，就会觉得「反正能禁用，泄露了再换」；用管厂商 Key 的方式管对外 Key，就会觉得「几百把 Key 什么时候才轮换得完」。</p>
+
+    <h2>三、颁发：完整 Key 只出现一次</h2>
+
+    <p>回到我们自己的 Key。颁发这一步只有一个原则：</p>
+
+    <blockquote>
+      完整的 Key 只在创建响应里出现一次，之后系统里再也不出现。
+    </blockquote>
+
+    <p>列表页只显示前缀，日志里只有前缀，任何人（包括管理员）都无法再看到完整值。</p>
+
+    <p>为什么这么严格？因为 Key 一旦落进截图、聊天记录、工单描述，就等于泄露了——而这些场景你没法控制。</p>
+
+    <p>配套有一条容易漏的纪律：<strong>创建接口的响应不能被审计日志完整记录下来</strong>。第 3 篇讲过审计「不记正文」，这里是同一条纪律的延伸：有些响应体本身就是敏感数据。</p>
+
+    <h2>四、存储：为什么同一个 Key 要存两份</h2>
+
+    <p>这是这一篇最反直觉的一节。库里对一把 Key 存了两份东西：</p>
+
+    <table>
+      <thead>
+        <tr><th>存什么</th><th>用来干什么</th><th>特性</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>SHA-256 哈希</strong></td>
+          <td>认证时比对</td>
+          <td>不可逆——即使库被拖走，也拿不到原 Key</td>
+        </tr>
+        <tr>
+          <td><strong>AES-256-GCM 密文</strong></td>
+          <td>展示、找回</td>
+          <td>可逆——但需要一把在数据库之外的主密钥</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>为什么不能只存哈希</h3>
+
+    <p>只存哈希是最安全的做法，但它有一个实际问题：<strong>用户丢了 Key，你没法找回</strong>。</p>
+
+    <p>能做的只有重建——而重建意味着所有调用方都要改配置、重新上线。对于一把被十几个应用使用的 Key，这个成本相当高。</p>
+
+    <p>所以在「安全」和「可用」之间，这里选择了两者都要：哈希负责安全，密文负责可用。</p>
+
+    <h3>为什么不能只存明文或密文</h3>
+
+    <p>只存明文，数据库泄露等于全部 Key 泄露，而且认证比对时要在内存里处理明文，日志、堆转储、异常栈都可能把带出来。</p>
+
+    <p>只存密文也不行——认证时每次都要解密再比对，主密钥的使用频率会变得非常高，泄露面反而更大。</p>
+
+    <p>所以两份各司其职：<strong>认证走哈希（快、安全），展示走密文（低频、需要密钥）</strong>。</p>
+
+    <h3>但这套设计有一个前提</h3>
+
+    <p>密文的 AES 主密钥<strong>必须与数据库分开存放</strong>——放在配置中心、密钥管理服务，或者至少是环境变量。</p>
+
+    <p>如果主密钥也放在同一个库里，那「两份存储」就退化成了「一份明文」：拿到库的人能解出所有 Key。这个前提不成立，整个设计就没有意义。</p>
+
+    <h2>五、认证：第 ① 步发生的三件事</h2>
+
+    <p>认证位于请求链路的最前面（第 3 篇的锚点图第 ① 步）。它要做三件事，顺序不能错。</p>
+
+    <h3>① 查缓存，命中则比对</h3>
+
+    <p>先用 Key 的哈希去缓存里找。命中就直接拿到 Key 实体（含状态、归属、模型白名单），不需要访问数据库。</p>
+
+    <p>这一步是高频路径——每个请求都要走一次，所以它必须是廉价的。</p>
+
+    <h3>② 未命中，回源并回填</h3>
+
+    <p>缓存未命中时查数据库，查到后回填缓存。这里有一个容易被忽略的细节：<strong>「查不到」也要缓存</strong>。</p>
+
+    <p>否则一个人拿着一串无效 Key 反复请求，每次都会穿透到数据库——这把认证变成了一个放大器。</p>
+
+    <p>做法是缓存一个哨兵值，表示「这个哈希不存在」。</p>
+
+    <h3>③ 检查状态：不存在、已禁用、已过期统一返回 401</h3>
+
+    <p>三种失败对外是同一个响应：<code>401 Unauthorized</code>。</p>
+
+    <p>为什么要统一？因为区分它们等于给攻击者一个枚举器：先确认「这个 Key 存在但被禁用了」，再去猜别的。统一之后，攻击者从响应里得不到任何信息。</p>
+
+    <p>而在内部（日志、监控）这三者是分开的——运维需要知道到底是哪一种。</p>
+
+    <h3>模型白名单不在这里</h3>
+
+    <p>「这把 Key 能用哪些模型」是第 ④ 步（授权）的事，不在认证这一步。</p>
+
+    <p>原因很简单：认证阶段还不知道这次要访问哪个模型——模型名在请求体里，而认证是在过滤器里做的，那时还没解析请求体。所以认证只回答「你是谁」，不回答「你能干什么」。</p>
+
+    <p>这个拆分还有一个好处：两者的失败码不同（401 与 403），调用方可以据此判断是自己配错了 Key，还是权限不够。</p>
+
+    <h2>六、失效：改完怎么让所有 Pod 立刻知道</h2>
+
+    <p>这一节是整篇的核心，也是多副本系统里最容易被低估的地方。</p>
+
+    <h3>四种时机，四种策略</h3>
+
+    <table>
+      <thead>
+        <tr><th>时机</th><th>策略</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>创建</strong></td>
+          <td>写穿（写完直接放进缓存）</td>
+          <td>让新 Key 的第一个请求不打数据库</td>
+        </tr>
+        <tr>
+          <td><strong>请求</strong></td>
+          <td>旁路（先查缓存，未命中再回源并回填）</td>
+          <td>常态路径，要求廉价</td>
+        </tr>
+        <tr>
+          <td><strong>更新 / 禁用</strong></td>
+          <td><strong>删缓存</strong>，不是改缓存</td>
+          <td>删比改安全——并发场景下改缓存会写入旧值</td>
+        </tr>
+        <tr>
+          <td><strong>批量改归属</strong></td>
+          <td>按前缀批量删</td>
+          <td>组织同步后一次清完，避免逐条</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>关键问题：缓存放在哪</h3>
+
+    <p>如果缓存是<strong>进程内</strong>的（比如本地内存缓存），那「删缓存」只能删掉当前这个 Pod 的那一份。另外几个 Pod 手里还是旧值，禁用要等到它们的缓存自然过期才生效。</p>
+
+    <p>这就是为什么生产环境必须用<strong>共享缓存</strong>：删一次，全集群生效。这是第 17 篇「同一份 Redis，四种故障策略」的来源之一——认证的缓存必须跨 Pod 一致。</p>
+
+    <p>如果因为某些原因必须用本地缓存，那就需要额外一套广播机制：删自己那一份的同时，通知所有 Pod 一起删。但广播是「尽力而为」的——某个 Pod 在广播期间重启了，它就没收到。<strong>所以广播之外还需要 TTL 兜底</strong>，把「最终一致」的时间窗口从「未知」压到「最多一个 TTL」。</p>
+
+    <blockquote>
+      共享缓存让失效变成一次写操作；本地缓存让失效变成一次分布式协调。<br>
+      这是两种完全不同的复杂度。
+    </blockquote>
+
+    <h3>为什么这一节比「认证」更重要</h3>
+
+    <p>认证是一个纯函数：给定一个 Key，返回一个结果。它错了会立刻暴露（所有请求都失败）。</p>
+
+    <p>失效不是——它错了是<strong>静默</strong>的：禁用一把泄露的 Key，系统返回「已禁用」，但某个 Pod 还在放行。日志上看不出异常，监控上也没告警。你可能要等到安全审计时才发现。</p>
+
+    <p>所以这一块的验证方式不是「功能测试」，是<strong>「禁用后立刻发请求，看还能不能进来」</strong>——而且要在多副本环境下测。</p>
+
+    <p>这一点要强调：单副本环境下这个测试是<strong>必然通过</strong>的，因为只有一份缓存，删了就是删了。真正的验证必须起两个实例：在 A 上禁用，立刻用同一把 Key 请求 B。只有这样才测得到「删自己那份没用」这个真实问题。</p>
+
+    <h2>七、故障：Redis 挂掉时，认证不能放行</h2>
+
+    <p>这是第 17 篇「四种故障策略」的第一个实例，也是唯一一个方向和别人相反的。</p>
+
+    <p>当共享缓存不可用时，认证有两个选择：</p>
+
+    <ul>
+      <li><strong>放行</strong>（fail-open）：请求继续，但没有任何身份验证。</li>
+      <li><strong>拒绝</strong>（fail-close）：所有请求 401。</li>
+    </ul>
+
+    <p>认证必须选后者。理由很直白：<strong>没有验证过的请求，和被拒绝的请求，哪个风险更大？</strong></p>
+
+    <p>但这不意味着「直接全挂」是唯一解法。更合理的做法是<strong>降级到数据库</strong>：缓存不可用，就每次请求都查库。这样做有两个后果需要同时处理：</p>
+
+    <ul>
+      <li><strong>数据库压力会突然上升。</strong>原来被缓存挡住的流量全部打过来。</li>
+      <li><strong>延迟会上升。</strong>认证从一次 Redis 往返变成一次 SQL 查询。</li>
+    </ul>
+
+    <p>所以实践中会加一个「快速失败窗口」：检测到缓存不可用后，在一小段时间内直接跳过缓存、全部走库，避免每次请求都先尝试缓存、超时、再回退——那样会把延迟放大好几倍。</p>
+
+    <p>对比一下限流：限流在依赖不可用时是 <strong>fail-open</strong>（放行），因为限流保护的是资源，不是身份；而且限流器故障不应该让研发无法工作。认证保护的是身份边界，一个都不能放。</p>
+
+    <blockquote>
+      同样是「依赖不可用」，认证和限流的答案相反——<br>
+      因为它们要保护的东西根本不同。
+    </blockquote>
+
+    <h2>八、这一层的坑</h2>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>我们怎么做</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>禁用一把 Key，好几分钟才真正生效</td>
+          <td>缓存是进程内的，每个 Pod 各有一份，删只删了自己那份</td>
+          <td>生产统一用共享缓存，删一次全集群生效；若用本地缓存则必须配广播 + TTL 兜底</td>
+          <td>禁用之后仍然成功的请求数</td>
+        </tr>
+        <tr>
+          <td>大量无效 Key 把数据库打满</td>
+          <td>查不到的 Key 不缓存，每次都穿透到库</td>
+          <td>缓存哨兵值，标记「不存在」</td>
+          <td>认证路径的数据库 QPS</td>
+        </tr>
+        <tr>
+          <td>用户丢了 Key 找不回来，只能重建</td>
+          <td>只存了哈希，不可逆</td>
+          <td>哈希 + 密文两份，主密钥外置</td>
+          <td>重建次数</td>
+        </tr>
+        <tr>
+          <td>数据库泄露 = 所有 Key 泄露</td>
+          <td>加密主密钥和数据放在同一个库里</td>
+          <td>主密钥必须外置，与数据分开存放</td>
+          <td>密钥来源（配置中心 / 环境变量）</td>
+        </tr>
+        <tr>
+          <td>缓存故障期间全站 401</td>
+          <td>认证降级策略没做，或做了 fail-open</td>
+          <td>降级到数据库 + 快速失败窗口，但绝不放行</td>
+          <td>降级期间的认证成功率</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>九、下一篇</h2>
+
+    <p>认证回答了「你是谁」。接下来的问题是：<strong>你这一刻能发多少</strong>。</p>
+
+    <p>下一篇讲限流。它比看起来复杂：QPM 和 TPM 是两个完全不同的桶，本地令牌桶和分布式令牌桶适用的场景不同，而 Redis 挂掉时它和认证的处置方向<strong>正好相反</strong>。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
