@@ -164,10 +164,10 @@
           <p class="highlight">👉 核心观点：删数据的正确方式是让数据自己消失</p>
         </div>
 
-        <div class="article-item disabled">
-          <h3><a>第 17 篇：性能与资源——50 QPS 的系统，为什么有一千个连接</a></h3>
-          <div class="meta">即将发布</div>
-          <p class="desc">一次推理要几十秒，所以「50 QPS」实际意味着近千个同时在途的请求。连接数在响应式架构下不是瓶颈，真正的墙在另外四个地方：fd 上限、上游连接池大小、超时回收、中间设备的空闲断连。</p>
+        <div class="article-item">
+          <h3><a href="17-performance.html">第 17 篇：性能与资源——50 QPS 的系统，为什么有一千个连接</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
+          <p class="desc">一次推理要几十秒，「50 QPS」实际意味着近千个在途请求；为什么 Redis、数据库连接池、线程数、CPU 都不是瓶颈；真正的三堵墙是 fd、上游连接池与上游配额；以及延迟如何通过 Little's Law 自己放大并发。</p>
           <p class="highlight">👉 核心观点：容量单位是并发，不是 QPS</p>
         </div>
 
