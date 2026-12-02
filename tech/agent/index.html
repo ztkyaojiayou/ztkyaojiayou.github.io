@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>企业级 Agent 系统 - 系列文章</title>
-  <meta name="description" content="从一次模型调用，到一组能被托付的任务：边界与场景、一次提问走完的完整链路、以及怎么证明它做对了。二十四篇分三段。">
+  <meta name="description" content="从一个场站运维人员的一天，到一组能被托付的任务：业务与边界、一次提问走完的完整链路、以及怎么证明它做对了。二十八篇分三段。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -41,187 +41,215 @@
 
         <div class="intro">
           <p>网关解决的是「请求怎么可靠地到达模型」，Agent 解决的是另一件事：<strong>怎么让模型连着做对一串事</strong>。两者挨着，但难点几乎不重叠——网关怕的是不幂等，Agent 怕的是不可验证。</p>
-          <p>二十四篇分三段：<strong>第一段讲边界与场景</strong>，企业级 Agent 该做什么、不该做什么，凭什么这么定；<strong>第二段跟一次提问走完</strong>，从收敛、工具、RAG 一直到降级；<strong>第三段证明它对</strong>，评测、可比性、优化、延迟，以及这个系统真正难的是什么。</p>
+          <p>二十八篇分三段：<strong>第一段讲业务、边界与格局</strong>，这个系统在帮谁、该做什么不该做什么、别人怎么做；<strong>第二段跟一次提问走完</strong>，从架构决策、收敛、工具、RAG 一直到降级；<strong>第三段证明它对</strong>，评测、可比性、优化、延迟与上线运营。</p>
           <p>和网关那个系列一样，这里只写落地过的部分：每个结论配一个放弃的方案，每条能力配一个代价。</p>
         </div>
 
         <div class="intro">
-          <p><strong>第一段 · 边界与场景</strong>　回答「企业级 Agent 该做什么、不该做什么」。</p>
+          <p><strong>第一段 · 业务、边界与格局</strong>　这个系统在帮谁、该做什么不该做什么、别人怎么做。</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 1 篇：为什么需要企业级 Agent——把「会聊天」变成「能交差」</a></h3>
+          <h3><a>第 1 篇：场站运维的一天——这个系统到底在帮谁</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">告警怎么产生、谁在值班、缺陷单怎么从告警走到消缺、场站—设备—测点是什么层级。先把业务基线立住，后面所有「为什么这么设计」才有参照。</p>
+          <p class="highlight">👉 核心观点：不懂业务的架构，最后只能做成一个通用聊天框</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 2 篇：为什么需要企业级 Agent——把「会聊天」变成「能交差」</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">场站里的一个告警要走七个系统：查实时值、查曲线、查阈值、比同型设备、查屏蔽清单、查历史工单、最后写报告。他要的不是聊天机器人，是有人替他把这七步走完，而且过程可核对。</p>
           <p class="highlight">👉 核心观点：企业里稀缺的不是能回答，是能交差</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 2 篇：企业级 Agent 到底在做什么——一份场景清单背后的三条约束</a></h3>
+          <h3><a>第 3 篇：企业级 Agent 到底在做什么——一份场景清单背后的三条约束</a></h3>
           <div class="meta">筹备中</div>
-          <p class="desc">行业里不缺场景清单和收益数字，缺的是「你现在真能做哪个」的判据：数据基础、业务闭环、权限边界。按这三条一筛，电力场站的场景会自然分成三层——现在就能做的、有条件的、碰都不能碰的。</p>
+          <p class="desc">行业里不缺场景清单和收益数字，缺的是「你现在真能做哪个」的判据：数据基础、业务闭环、权限边界。按这三条一筛，电力场站的场景会分成三层——现在就能做的、有条件的、碰都不能碰的，以及哪些本来该留给第二阶段。</p>
           <p class="highlight">👉 核心观点：决定你能做什么的，不是场景列表，是约束条件</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 3 篇：边界——AI 能判什么，和能写到哪一步</a></h3>
+          <h3><a>第 4 篇：边界——AI 能判什么，和能写到哪一步</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">判定权不能让，因为不能有两处权威；写权限是五级不是两级——只读、草稿、落草稿库、确认后执行、自动执行，每一级的准入门槛不同。以及真允许写业务系统时，必须过的五关：可逆、幂等、操作者明确、权限不放大、可追溯。</p>
           <p class="highlight">👉 核心观点：写错了能回滚，才值得往下一级走</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 4 篇：权限与越权——能问什么，和不能说什么</a></h3>
+          <h3><a>第 5 篇：权限与越权——能问什么，和不能说什么</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">场站授权闸、知识库权限闸，以及最容易被忽略的一条：越权时必须说「你没有权限」，不能说「没有数据」——后者会让运维以为设备真没问题。话术进了评测的硬断言。</p>
           <p class="highlight">👉 核心观点：话术也是正确性的一部分</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 5 篇：两个子系统——问知识和查数据，为什么要拆开</a></h3>
+          <h3><a>第 6 篇：两个子系统——问知识和查数据，为什么要拆开</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">判据只有一条：答案写死在文档里，还是活在某套系统里。拆开之后，RAG 不是一个前置步骤，而是一个工具，由 ReAct 自己决定要不要用——这让「要不要查知识」变成一个可评测的决策。</p>
           <p class="highlight">👉 核心观点：分开之后，「对」才能被分别定义</p>
         </div>
 
+        <div class="article-item disabled">
+          <h3><a>第 7 篇：行业对标——别人怎么做，我们为什么不那么做</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">横向对比几类参考方案：哪些核心链路值得借鉴，哪些拿到电力场景里直接不成立。以及为什么现成的 Agent 平台不能直接拿来用——不是它们不好，是它们解决的是另一个问题。</p>
+          <p class="highlight">👉 核心观点：看清别人做了什么，才知道自己该不做什么</p>
+        </div>
+
         <div class="intro">
-          <p><strong>第二段 · 一次提问走完</strong>　从收敛、工具、RAG 一直到降级。</p>
+          <p><strong>第二段 · 一次提问走完</strong>　从架构决策、收敛、工具、RAG 一直到降级。</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 6 篇：整体架构——两个应用、两个库，以及「互不依赖」的双保险</a></h3>
+          <h3><a>第 8 篇：整体架构——两个应用、两个库，以及「互不依赖」的双保险</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">分层的依据不是功能，是失败模式。而「两个应用互不依赖」这条纪律，只查代码引用会漏一半——因为依赖能从传递依赖里悄悄进来。所以是两道检查，不是一道。</p>
           <p class="highlight">👉 核心观点：一条纪律要有两种方式同时守着</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 7 篇：ReAct 循环——框架给了循环，没给你收敛</a></h3>
+          <h3><a>第 9 篇：架构决策——七个「为什么不选另一个」</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">框架、向量库、部署形态、通信方式、存储拆分——每一个选择都配一个被否掉的替代方案，以及它什么条件下应该被重新考虑。</p>
+          <p class="highlight">👉 核心观点：没有替代方案的选型，不叫决策，叫习惯</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 10 篇：ReAct 循环——框架给了循环，没给你收敛</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">步数上限、退出行为、降级三态。以及一个诚实的反例：多 Agent 编排打开之后，指标通过率翻倍，人工一看，工具取证是 0/8。</p>
           <p class="highlight">👉 核心观点：没有收敛判据的循环，等于没有超时</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 8 篇：工具三态——「查了没有」不等于「没查成功」</a></h3>
+          <h3><a>第 11 篇：工具三态——「查了没有」不等于「没查成功」</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">ok / empty / fail。如果压成两态，模型要么把没查到编成「没有」，要么把确实没有虚报成故障。这是整个系统的地基。</p>
           <p class="highlight">👉 核心观点：一个契约的粒度，决定了模型会不会撒谎</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 9 篇：工具怎么长出来——12 个只读工具背后的业务建模</a></h3>
+          <h3><a>第 12 篇：工具怎么长出来——12 个只读工具背后的业务建模</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">工具不是按 API 拆的，是按运维人员的问法拆的。站名和设备 id 的翻译、屏蔽清单、只查缺陷工单——每一个工具背后都是一个业务判断，而不是一个接口。</p>
           <p class="highlight">👉 核心观点：工具是业务的投影，不是接口的镜像</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 10 篇：一个场景一个入口——企业级 Agent 到底如何结合实际业务</a></h3>
+          <h3><a>第 13 篇：一个场景一个入口——企业级 Agent 到底如何结合实际业务</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">告警分析的五段取证、告警统计为什么必须走聚合口、群组异常怎么判单台还是场站级。同一套 Agent，五种问法，而每种问法的形态都不一样。</p>
           <p class="highlight">👉 核心观点：入口怎么切，决定了 Agent 能不能用</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 11 篇：RAG 入库——一条文档从上传到变成向量</a></h3>
+          <h3><a>第 14 篇：RAG 入库——一条文档从上传到变成向量</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">解析、质量闸门、结构化切块、向量与稀疏双写。以及为什么规程类文档不能按固定窗口切：条款是有语义边界的。</p>
           <p class="highlight">👉 核心观点：切块错一次，后面每一步都在为它买单</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 12 篇：RAG 检索——查询从进来到拿到证据</a></h3>
+          <h3><a>第 15 篇：RAG 检索——查询从进来到拿到证据</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">召回、过滤、融合、重排。核心是顺序：先过滤再召回，和召回后再过滤，看似只是次序，实际决定了「该有的会不会被挤掉」——而 A 场站的规程回答 B 场站的问题，在这个业务里是事故。</p>
           <p class="highlight">👉 核心观点：每一步都在丢东西，关键是先丢哪个</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 13 篇：RAG 生成——零证据时不要生成</a></h3>
+          <h3><a>第 16 篇：RAG 生成——零证据时不要生成</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">检索不到证据就不调模型；检索进来的内容当作数据、不当指令；每个结论都绑定到可点开的原件。三种降级，对用户是三种不同的承诺。</p>
           <p class="highlight">👉 核心观点：会说「不知道」，比答得像更有价值</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 14 篇：知识库治理——文档换了，旧答案怎么办</a></h3>
+          <h3><a>第 17 篇：知识库治理——文档换了，旧答案怎么办</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">版本链、回滚、一致性体检、知识缺口分析。知识库不是一个越堆越大的文件夹，而是一份需要持续维护的资产。</p>
           <p class="highlight">👉 核心观点：知识的过期，比知识的缺失更危险</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 15 篇：上下文与记忆——摘要能理解指代，不能当事实</a></h3>
+          <h3><a>第 18 篇：上下文与记忆——摘要能理解指代，不能当事实</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">窗口、预算、滚动摘要。摘要用来理解「它」指的是谁，但绝不能把摘要里的数字当成本次查询的结果——这个界限一破，回答就会开始编。</p>
           <p class="highlight">👉 核心观点：压缩不是丢信息，是选择丢哪一种</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 16 篇：流式——事件契约比内容更重要</a></h3>
+          <h3><a>第 19 篇：流式——事件契约比内容更重要</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">六种帧，以及为什么工具结果是结构化直达前端，而不是让模型转述一遍。还有首 token 之前那十几秒，靠什么撑住。</p>
           <p class="highlight">👉 核心观点：让模型转述它已经拿到的数据，是自找失真</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 17 篇：降级与失败路径——永不 5xx 的代价</a></h3>
+          <h3><a>第 20 篇：降级与失败路径——永不 5xx 的代价</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">模型没接通、工具服务没起、检索挂死、数据库不可用——四种依赖故障，四种处置方式，但用户看到的永远是同一件事。以及为什么 Agent 的失败不该用 500 表达。</p>
           <p class="highlight">👉 核心观点：Agent 的失败不是请求失败，是答了一半</p>
         </div>
 
         <div class="intro">
-          <p><strong>第三段 · 证明它对</strong>　评测、可比性、优化、延迟，以及真正难的是什么。</p>
+          <p><strong>第三段 · 证明它对</strong>　评测、可比性、优化、延迟与上线运营。</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 18 篇：RAG 评测——证据找没找到，怎么机器判</a></h3>
+          <h3><a>第 21 篇：RAG 评测——证据找没找到，怎么机器判</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">题集、金标、召回与排序指标，以及最容易做假的那件事：没有金标的题应该剔除，而不是按 0 分算。</p>
           <p class="highlight">👉 核心观点：指标的分母，决定了指标能不能用</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 19 篇：Agent 评测——从埋点还原它想了什么</a></h3>
+          <h3><a>第 22 篇：Agent 评测——从埋点还原它想了什么</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">工具选得对不对、几步之内解决、有没有绕圈、有没有越权表述——全部从埋点还原，不用模型打分。回答对不够，过程也要对。</p>
           <p class="highlight">👉 核心观点：只看得分，会漏掉「答对了但过程是错的」</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 20 篇：可比性——两个数字能不能比，先过指纹这一关</a></h3>
+          <h3><a>第 23 篇：可比性——两个数字能不能比，先过指纹这一关</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">同一题集、同一语料、同一模型、同一开关，否则重打基线。置信区间跨 0 的提升，不算提升；不可比的时候说不可比，比给个数字更专业。</p>
           <p class="highlight">👉 核心观点：拒绝出数，也是一种结论</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 21 篇：RAG 优化——加了混合检索和重排，凭什么说它变好了</a></h3>
+          <h3><a>第 24 篇：RAG 优化——加了混合检索和重排，凭什么说它变好了</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">混合检索、重排、父子块回捞、查询改写、查询拆分、上下文去重叠——六种改法都做过，真正要回答的是哪几种有效。有的提升显著，有的跑完发现分不出差别。</p>
           <p class="highlight">👉 核心观点：先有尺子，再谈优化</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 22 篇：延迟与容量——Agent 的时间花在哪</a></h3>
+          <h3><a>第 25 篇：延迟与容量——Agent 的时间花在哪</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">网关的延迟是一次调用，Agent 的延迟是轮次乘以每轮——而轮次是不确定的。这就是为什么首 token 之前要有那段硬撑的等待，也是为什么容量要按并发而不是 QPS 算。</p>
           <p class="highlight">👉 核心观点：轮次不确定，是 Agent 独有的性能问题</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 23 篇：可观测——降级必须可计数</a></h3>
+          <h3><a>第 26 篇：可观测——降级必须可计数</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">降级是静默的，指标看起来全都正常，唯一变化的是语义——限额不再是那个限额，账不再是那个账。所以每一次降级都要留下可查的痕迹。</p>
           <p class="highlight">👉 核心观点：不报错，不等于没事</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 24 篇：难点盘点——Agent 系统真正难的是什么</a></h3>
+          <h3><a>第 27 篇：从实验室到试点——上线、灰度与运营</a></h3>
           <div class="meta">筹备中</div>
-          <p class="desc">哪些难是真的，哪些只是没约定清楚。以及这套系统里被明确放弃的东西——放弃不是失败，是判断。</p>
+          <p class="desc">十几个开关默认关、行为突变必须可回滚、反馈怎么回到题集、知识由谁维护、答错了谁负责。系统上线只是开始，而不是结束。</p>
+          <p class="highlight">👉 核心观点：能上生产，不是因为功能全，是因为每一处都能退回去</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 28 篇：难点盘点——Agent 系统真正难的是什么</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">哪些难是真的，哪些只是没约定清楚。以及这套系统里被明确放弃的东西——哪些是一开始就不做，哪些是做了一半又砍掉的。</p>
           <p class="highlight">👉 核心观点：先问该不该做，再问怎么做好</p>
         </div>
 
