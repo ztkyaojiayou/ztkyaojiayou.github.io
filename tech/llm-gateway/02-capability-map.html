@@ -112,7 +112,7 @@
         <rect x="768" y="24" width="176" height="34" rx="6" fill="#f5f6f8" stroke="#c9cfd8" stroke-dasharray="4 3"/>
         <text x="856" y="46" text-anchor="middle" font-size="13" fill="#5a6068">数据与运营</text>
         <rect x="768" y="66" width="176" height="28" rx="5" fill="#fafbfc" stroke="#d6dae3"/>
-        <text x="856" y="85" text-anchor="middle" font-size="11" fill="#5a6068">审计日志</text>
+        <text x="856" y="85" text-anchor="middle" font-size="11" fill="#5a6068">调用明细</text>
         <rect x="768" y="100" width="176" height="28" rx="5" fill="#fafbfc" stroke="#d6dae3"/>
         <text x="856" y="119" text-anchor="middle" font-size="11" fill="#5a6068">成本归因</text>
         <rect x="768" y="134" width="176" height="28" rx="5" fill="#fafbfc" stroke="#d6dae3"/>
@@ -278,7 +278,7 @@
         <tr><th>功能</th><th>服务于什么</th><th>挂了会怎样</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>审计日志</strong></td><td>事后追溯：谁在什么时候问了什么</td><td>丢日志，请求照常成功</td></tr>
+        <tr><td><strong>调用明细</strong></td><td>事后追溯：谁在什么时候问了什么</td><td>丢日志，请求照常成功</td></tr>
         <tr><td><strong>成本归因</strong></td><td>月底算账：这笔钱记在哪个部门</td><td>对账有差异，请求照常成功</td></tr>
         <tr><td><strong>用量看板</strong></td><td>运营决策：谁用得最多、错在哪</td><td>面板空着，请求照常成功</td></tr>
         <tr><td><strong>明细治理</strong></td><td>数据生命周期：留多久、怎么删</td><td>磁盘涨，请求照常成功</td></tr>
@@ -287,7 +287,7 @@
 
     <p>「挂了会怎样」这一列是这一块存在的意义。它决定了这一块的所有实现都必须<strong>异步、有界、可丢弃</strong>——第 13 篇会讲，当日志队列满了的时候，正确做法是丢日志，而不是让请求排队等一个写库的位置。</p>
 
-    <p>还有一个决定要在设计阶段就拍板：<strong>审计日志记什么</strong>。</p>
+    <p>还有一个决定要在设计阶段就拍板：<strong>调用明细记什么</strong>。</p>
 
     <ul>
       <li><strong>谁</strong>：用户、部门、Key——这是成本归因和事后追溯的基础。</li>
@@ -296,7 +296,7 @@
       <li><strong>结果如何</strong>：成功还是失败、错误类型是哪一类。</li>
     </ul>
 
-    <p>「不记正文」这一条要单独强调：正文里可能包含敏感信息，把它存下来本身就是新的风险。审计要回答的是「谁在什么时候发了多少内容」，不是「内容说了什么」——这两个诉求需要的字段完全不同。</p>
+    <p>「不记正文」这一条要单独强调：正文里可能包含敏感信息，把它存下来本身就是新的风险。明细要回答的是「谁在什么时候发了多少内容」，不是「内容说了什么」——这两个诉求需要的字段完全不同。</p>
 
     <p>旁路这一块最容易犯的错，是<strong>把异步做成同步</strong>。比如「顺手统计一下这次用了多少 token」——听起来无害，但它意味着每次请求都要等一次计数写入。一旦这次写入变慢（数据库抖动、网络抖动），整个请求链路跟着变慢，而监控上看到的只是「网关变慢了」，没人会想到是统计的问题。</p>
 
@@ -319,7 +319,7 @@
         <tr>
           <td><strong>「企业级」本身的要求</strong></td>
           <td>15</td>
-          <td>其余全部——认证、授权、限流、预算、路由、容灾、超时、流式、缓存、内容安全、上下文、审计、看板……</td>
+          <td>其余全部——认证、授权、限流、预算、路由、容灾、超时、流式、缓存、内容安全、上下文、调用明细、看板……</td>
         </tr>
       </tbody>
     </table>

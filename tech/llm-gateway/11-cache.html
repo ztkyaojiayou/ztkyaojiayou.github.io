@@ -74,7 +74,7 @@
         <text x="170" y="66" text-anchor="middle" font-size="13" fill="#2c3e50">精确缓存</text>
         <text x="170" y="92" text-anchor="middle" font-size="11" fill="#3f9a63">判断：字节是否相同</text>
         <text x="170" y="116" text-anchor="middle" font-size="11" fill="#8a9199">不需要理解内容</text>
-        <text x="170" y="150" text-anchor="middle" font-size="12" fill="#3f9a63">✓ 网关做</text>
+        <text x="170" y="150" text-anchor="middle" font-size="12" fill="#3f9a63">✓ 网关提供</text>
         <text x="170" y="186" text-anchor="middle" font-size="10" fill="#8a9199">对所有调用方都成立</text>
 
         <rect x="350" y="40" width="260" height="180" rx="8" fill="#fdf3f3" stroke="#d98b8b"/>
@@ -109,7 +109,7 @@
     温度      +  最大长度  +  工具定义
 )</code></pre>
 
-    <p><strong>租户标识不能省。</strong>不带的后果不只是「数据串了」，是<strong>权限越界</strong>——A 团队的请求命中了 B 团队的缓存，拿到了 B 有权访问、而 A 无权访问的内容。这在审计上是说不清的。</p>
+    <p><strong>租户标识不能省。</strong>不带的后果不只是「数据串了」，是<strong>权限越界</strong>——A 团队的请求命中了 B 团队的缓存，拿到了 B 有权访问、而 A 无权访问的内容。这在事后是说不清的。</p>
 
     <p><strong>温度不能省。</strong>同样的问题，温度 0 和 0.7 得到的结果不同，共用一个缓存等于用一个确定性的答案替代了随机性的答案。</p>
 
