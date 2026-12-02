@@ -149,6 +149,31 @@
 
     <p>还有一个细节：TTL 不该设太长。模型和提示词都可能变，而 key 不一定能反映这些变化。一个几小时的 TTL 比一套「精确失效机制」更实用——后者需要业务告诉你「什么时候该失效」，而那又是一个业务判断。</p>
 
+    <h3>但「能做」，不等于「该默认做」</h3>
+
+    <p>前面论证的是「网关有能力做精确缓存」。有一个推论很容易被跳过：<strong>有能力做，和默认对所有请求都做，是两件事。</strong></p>
+
+    <p>传统 API 网关确实也做响应缓存——Kong 的 proxy-cache、nginx 的 proxy_cache、CDN 都是。但它们缓存的是<strong>幂等的 GET 资源表示</strong>：<code>GET /users/1</code> 两次拿到同一个结果，这在语义上是成立的。</p>
+
+    <p>LLM 请求不是这样。它是 POST、是生成式的，而且<strong>温度大于 0 时，「同样的输入、不同的输出」本身就是设计意图</strong>。把这种请求缓存下来，省的不是一次查询，是改写语义。</p>
+
+    <p>所以真正的问题不是「网关该不该做缓存」，而是：</p>
+
+    <blockquote>
+      「这一次请求能不能复用上次的答案」，<br>
+      只有调用方知道。网关不替它判断。
+    </blockquote>
+
+    <p>主流 AI 网关的做法正好印证这一点——全部是<strong>按请求开启</strong>，没有一家默认对全部流量开：Cloudflare 要显式带 <code>cf-aig-cache-ttl</code> 头，Portkey 要在请求里声明 <code>cache.mode</code>，LiteLLM 要在配置里打开 <code>cache</code>。</p>
+
+    <p>我们的做法是<strong>按 Key 开关、默认关闭</strong>：只有明确声明「我的请求可以复用」的 Key 才走缓存。网关仍然提供这个能力（这是它的价值所在——统一的 key 组成、跨应用共享），但把「值不值得」的判断还给了掌握信息的那一方。</p>
+
+    <h3>还有一个细节：温度</h3>
+
+    <p>即使开启缓存，也要单独处理温度。把 <code>temperature</code> 放进 key，只能区分<strong>不同</strong>温度，不能区分「同一温度下的两次采样」——温度大于 0 时，两次一模一样的请求本来就该拿到不同答案，命中缓存等于把一次采样固化成标准答案。</p>
+
+    <p>所以只缓存温度 0 的请求。这条限制会显著降低命中率，但它划的是缓存能不能成立的那条线：<strong>缓存一个不确定的调用，缓存下来的就是一次运气。</strong></p>
+
     <h2>三、语义缓存：为什么它不该在网关做</h2>
 
     <h3>判据</h3>
@@ -250,7 +275,7 @@ B：「齿轮箱油温高怎么办」</code></pre>
         <tr><th>做不做</th><th>做什么</th><th>为什么</th></tr>
       </thead>
       <tbody>
-        <tr><td>✅ 做</td><td><strong>精确缓存</strong></td><td>省的是真金白银的 token</td></tr>
+        <tr><td>⚠️ 按 Key 开关</td><td><strong>精确缓存</strong></td><td>有能力做，但「值不值得」由调用方决定</td></tr>
         <tr><td>✅ 做</td><td><strong>单飞</strong></td><td>省的是并发时的重复调用</td></tr>
         <tr><td>➡️ 透传</td><td><strong>prefix cache</strong></td><td>厂商侧的能力，网关只负责把参数带过去</td></tr>
         <tr><td>❌ 不做</td><td><strong>语义缓存</strong></td><td>判断依据不在网关手里</td></tr>

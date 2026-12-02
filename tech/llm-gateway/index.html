@@ -171,11 +171,11 @@
           <p class="highlight">👉 核心观点：容量单位是并发，不是 QPS</p>
         </div>
 
-        <div class="article-item disabled">
-          <h3><a>第 18 篇：多副本一致性——同一份 Redis 状态，四种故障策略</a></h3>
-          <div class="meta">即将发布</div>
-          <p class="desc">Key 状态、限流计数、预算账本、响应缓存，四个有状态语义都收敛到同一份 Redis；而它对每种语义的故障处置完全不同——认证回退 DB 绝不放行、限流 fail-open 放行、预算 fail-open 且默认只统计、缓存 miss 回上游。</p>
-          <p class="highlight">👉 核心观点：同一个依赖挂了，四种处置——因为它们要保护的东西不同</p>
+        <div class="article-item">
+          <h3><a href="18-multi-replica.html">第 18 篇：多副本一致性——同一份 Redis 状态，四种故障策略</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
+          <p class="desc">生产没有本地缓存，所有 Pod 共用一份 Redis，一致性天然成立——问题变成「它坏了怎么办」。回源、熔断式跳过、降级到本地、直接放行，四种策略的差异不在实现偏好，在「错了之后谁能纠正」。</p>
+          <p class="highlight">👉 核心观点：能不能放行，取决于放行后的错误会不会被别处接住</p>
         </div>
 
         <div class="article-item disabled">

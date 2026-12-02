@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>多副本一致性：同一份 Redis 状态，四种故障策略 - AI 网关与 Agent 工程</title>
+  <meta name="description" content="生产环境没有本地缓存，所有 Pod 读的是同一份 Redis——一致性天然成立，问题变成了「它坏了怎么办」。而四种组件给出的答案完全不同。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>多副本一致性——同一份 Redis 状态，四种故障策略</h1>
+    <div class="post-meta">AI 网关与 Agent 工程 · 第 18 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇讲一个副本在压力下会怎样。这一篇讲多个副本共享同一份状态时，会发生什么。</p>
+      <p>结论可能和你想的不一样：<strong>我们并没有「多副本一致性问题」——因为没有本地缓存，所有 Pod 读的是同一份 Redis。</strong>真正的问题变成了另一个：<strong>那份共享状态坏了怎么办</strong>。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先把「共享了什么」说清楚</h2>
+
+    <p>「多副本一致性」这个话题，很多人一上来就讲得像是在解决什么难题。但先要问一句：<strong>副本之间到底有什么东西是需要同步的？</strong></p>
+
+    <p>答案取决于有没有本地缓存。</p>
+
+    <p>如果每个 Pod 各自在进程内缓存一份 API Key，那就有真正的一致性问题：A 改了一把 Key，B 的进程里还留着旧副本，得想办法通知它。<strong>但如果所有 Pod 都直接读同一份 Redis，就不存在这个问题</strong>——A 删掉那个键，B 下一次读自然就没了。</p>
+
+    <p>我们的生产配置是后者：</p>
+
+<pre><code>gateway:
+  cache:
+    backend: redis     # 所有 Pod 共用同一份</code></pre>
+
+    <p>本地缓存（Caffeine）只在开发和 MCP 那个 profile 里用。<strong>生产环境没有「每个 Pod 各存一份」这回事。</strong></p>
+
+    <p>这里值得停下来问一句：<strong>为什么不在前面加一层本地缓存？</strong>认证是每个请求都要做的，加一层进程内缓存能省掉一次 Redis 往返，看起来是纯赚。</p>
+
+    <p>因为认证缓存里装的是<strong>权限</strong>。加一层本地缓存，就等于在「禁用一把 Key」和「所有副本都知道它被禁用」之间插入了一个窗口——而在这个窗口里，那把已经被禁用的 Key 仍然畅通无阻。</p>
+
+    <p>省下的是几毫秒，换来的是一段<strong>静默的越权期</strong>。这个交换在查配置这类纯读场景里是划算的，在权限场景里不划算。<strong>本地缓存从来不是免费的加速，它是在一致性和延迟之间买了一个折扣。</strong>我们没买。</p>
+
+    <p>真正被共享的是三样状态：</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>用途</th><th>写它的时机</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>API Key 实体</strong></td><td>认证</td><td>管理端创建 / 修改 / 禁用</td></tr>
+        <tr><td><strong>限流令牌桶</strong></td><td>准入</td><td>每个请求</td></tr>
+        <tr><td><strong>预算账本</strong></td><td>配额与归因</td><td>每个请求的预留与结算</td></tr>
+      </tbody>
+    </table>
+
+    <p>因为只有一份，一致性在这一层是<strong>天然成立</strong>的。这个选择的代价不在一致性上，在别处：<strong>Redis 从「缓存」变成了「单点」</strong>——它挂了，认证、限流、预算三条链路同时受影响。</p>
+
+    <p>所以这一篇真正要回答的问题不是「怎么保持一致」，而是：</p>
+
+    <blockquote>
+      那份共享状态坏掉的时候，<br>
+      每个组件该做什么？
+    </blockquote>
+
+    <h2>二、先问一个问题：错了会怎样</h2>
+
+    <p>回答「坏了怎么办」之前，得先回答「坏成什么样要命」。三样状态，错的后果差得很远：</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>不一致的后果</th><th>能容忍多久</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>认证</strong></td><td><strong>越权访问</strong>——被禁用的 Key 还能用，没权限的模型照样调</td><td>不能容忍</td></tr>
+        <tr><td><strong>预算</strong></td><td>少记一笔账，用量不准</td><td>可以，但账上要留白</td></tr>
+        <tr><td><strong>限流</strong></td><td>短暂超限，请求超出限额</td><td>可以，上游 429 会纠正</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表就是全篇的骨架。<strong>故障策略不该由「哪个实现方便」决定，应该由最右列决定。</strong></p>
+
+    <p>注意第一行和第二、三行的性质不同：越权是<strong>静默</strong>的——没有任何地方会报错，也没有任何机制会把它纠正回来。而超限会被上游拒绝，记账不准会被对账发现。<strong>能不能容忍，本质上是「错了之后有没有别的地方能发现它」。</strong></p>
+
+    <p>举个具体的：一把 Key 因为泄漏被禁用。如果失效存在几分钟的窗口，这几分钟里持有它的人仍然畅通无阻——而这不会出现在任何成功率、延迟或错误率的曲线上。<strong>系统会显示一切正常，同时它在放行一个本该被拒绝的人。</strong></p>
+
+    <p>这就是越权没有容错余地的原因：它不是「表现差一点」，是<strong>表现正确、但结果是错的</strong>。而后者恰恰是所有监控体系最看不见的一类故障。</p>
+
+    <h2>三、四种策略</h2>
+
+    <p>把这三样状态的故障处理摊开看，会发现它们用了四种完全不同的办法。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="Redis 故障时四个组件的四种处理策略">
+        <rect x="40" y="46" width="130" height="40" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="105" y="71" text-anchor="middle" font-size="11" fill="#2c3e50">Pod A</text>
+        <rect x="185" y="46" width="130" height="40" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="250" y="71" text-anchor="middle" font-size="11" fill="#2c3e50">Pod B</text>
+        <rect x="330" y="46" width="130" height="40" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="395" y="71" text-anchor="middle" font-size="11" fill="#2c3e50">Pod C</text>
+
+        <path d="M170,66 L520,66" stroke="#9aa4b2" stroke-width="1.2"/>
+        <path d="M315,66 L520,66" stroke="#9aa4b2" stroke-width="1.2"/>
+        <path d="M460,66 L520,66" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#p1)"/>
+
+        <rect x="526" y="46" width="180" height="40" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="616" y="71" text-anchor="middle" font-size="11" fill="#3f9a63">Redis（唯一一份状态）</text>
+
+        <text x="740" y="71" font-size="10" fill="#8a9199">没有本地副本</text>
+
+        <line x1="40" y1="112" x2="920" y2="112" stroke="#e3e6ec"/>
+        <text x="40" y="138" font-size="12" fill="#b06a6a">Redis 不可用时，三条链路给出四种回答</text>
+
+        <rect x="40" y="156" width="200" height="86" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="60" y="180" font-size="11" fill="#2c3e50">① 回源</text>
+        <text x="60" y="200" font-size="10" fill="#8a9199">认证：查 DB，再回填</text>
+        <text x="60" y="222" font-size="10" fill="#b06a6a">代价：多一次 DB 往返</text>
+
+        <rect x="255" y="156" width="200" height="86" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="275" y="180" font-size="11" fill="#2c3e50">② 熔断式跳过</text>
+        <text x="275" y="200" font-size="10" fill="#8a9199">故障后数秒内不再尝试</text>
+        <text x="275" y="222" font-size="10" fill="#b06a6a">代价：直接压到 DB</text>
+
+        <rect x="470" y="156" width="200" height="86" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="490" y="180" font-size="11" fill="#2c3e50">③ 降级到本地</text>
+        <text x="490" y="200" font-size="10" fill="#8a9199">限流：进程内令牌桶</text>
+        <text x="490" y="222" font-size="10" fill="#b06a6a">代价：限额放大 N 倍</text>
+
+        <rect x="685" y="156" width="200" height="86" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="705" y="180" font-size="11" fill="#2c3e50">④ 直接放行</text>
+        <text x="705" y="200" font-size="10" fill="#8a9199">预算：fail-open</text>
+        <text x="705" y="222" font-size="10" fill="#b06a6a">代价：账目留白</text>
+
+        <text x="40" y="292" font-size="11" fill="#2c3e50">四种策略的共同点：都承认「这一层坏了」，区别只在「把代价放到哪里」</text>
+        <text x="40" y="316" font-size="11" fill="#8a9199">没有一种能做到「什么都没发生」——那只有不加这层状态才可能</text>
+
+        <defs>
+          <marker id="p1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>同一份状态坏了，四个模块给出四种不同的回答</figcaption>
+    </figure>
+
+    <h3>① 回源：认证的默认路径</h3>
+
+    <p>认证本来就是 cache-aside 结构：先查缓存，miss 就查库，查到再回填。所以「Redis 挂了」对它来说，无非是每次都 miss。</p>
+
+    <p>这条路径不需要额外设计，但有一个细节必须处理：<strong>故障期间不能让每个请求都先去等一次缓存超时。</strong>我们的缓存操作超时是几百毫秒，一个请求本来只要几毫秒就能完成认证，现在要先卡在那儿等超时——<strong>Redis 的故障会被放大成延迟故障</strong>。</p>
+
+    <h3>② 熔断式跳过：让「不再尝试」成为主动选择</h3>
+
+    <p>所以第一个异常一旦发生，就打开一个<strong>几秒的跳过窗口</strong>：这段时间内所有请求直接走 DB，完全不碰缓存。</p>
+
+    <pre><code>if (now &lt; skipUntil) return Optional.empty();   // 当作没缓存
+try { get from cache }
+catch { skipUntil = now + backoff; ... }</code></pre>
+
+    <p>这不是一个缓存优化，是一个<strong>熔断器</strong>。它把「每个请求都等一次超时」变成「每几秒才有一个请求去试探」。</p>
+
+    <p>窗口的长度是一个纯粹的取舍：<strong>太短</strong>，探测太频繁，相当于什么都没跳；<strong>太长</strong>，Redis 早就恢复了却没人发现，白白多压着数据库好几秒。我们的取值和缓存操作超时是同一个数量级——它表达的意思是「再等一次探测的成本，不比原地等一次超时更贵」。</p>
+
+    <p>代价也很清楚：<strong>窗口期内所有请求都压到数据库上</strong>。而数据库连接池只有十几个（第 17 篇），这时候它会被认证查询占满，连日志的批量写入都可能排队。这就是「回源风暴」——它不是策略选错了，是策略自带的副作用。</p>
+
+    <h3>③ 降级到本地：限流的退路</h3>
+
+    <p>限流是唯一一个「即使不准也能凑合用」的组件。Redis 不可用时，它退回进程内的令牌桶。</p>
+
+    <p>但这件事实必须说清楚：<strong>降级之后，全局限额变成了「每个 Pod 各自的限额」，总量放大了 N 倍。</strong></p>
+
+    <p>限额 1200 RPM 的 Key，在 4 个副本上降级，实际可能跑到 4800 RPM。这不是 bug，是这套降级方案的定义。能接受它的理由只有一个：<strong>从「完全失控」变成「超限 N 倍」，仍然是有节制的错误</strong>——而且超限之后还有上游 429 兜底。</p>
+
+    <h3>④ 直接放行：预算的选择</h3>
+
+    <p>预算账本不可用时，我们选的是放行并告警。</p>
+
+    <p>理由有两层。第一层是配置的：预算默认<strong>只统计、不拒绝</strong>（<code>enforcement-enabled: false</code>），所以「放行」本来就是这个组件在正常情况下的行为——一个不拦人的东西，坏了自然也不该开始拦人。</p>
+
+    <p>第二层更重要：<strong>预算拦不住的时候，账还能事后算</strong>。用量明细和聚合表都还在（第 13、15 篇），故障期间的消耗可以从别处补回来。而如果选择拒绝，等于用一个统计组件拖垮整个业务链路。</p>
+
+    <p>代价是那段时间的账上有留白。这条留白必须<strong>能被看见</strong>，否则它会悄悄变成「这个月用量怎么少了」的谜题。</p>
+
+    <h2>四、为什么不能统一成一种策略</h2>
+
+    <p>看完这四种，很自然会想：能不能统一？所有组件都 fail-open，或者都 fail-closed，至少行为一致、好理解。</p>
+
+    <p>两个反例各打死一边：</p>
+
+    <ul>
+      <li><strong>全部 fail-open：</strong>Redis 一抖，被禁用的 Key 重新变得可用。<strong>越权是静默的</strong>——没有人会收到告警，也没有任何机制会把它纠正回来。这是四种错误里唯一不可挽回的一种。</li>
+      <li><strong>全部 fail-closed：</strong>Redis 一抖，全站 503。一个旁路组件挂掉，把主链路也带走了。这和<strong>第 13 篇</strong>那条原则是同一句话：<strong>不要让次要组件的可用性决定主链路的可用性。</strong></li>
+    </ul>
+
+    <p>所以必须区分。而区分的判据可以浓缩成一句：</p>
+
+    <blockquote>
+      能不能放行，取决于「放行之后，<br>
+      错的那一下会不会被别的地方发现并纠正」。
+    </blockquote>
+
+    <table>
+      <thead>
+        <tr><th>出错的东西</th><th>别处能纠正吗</th><th>结论</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>越权</strong></td><td>没有任何地方会发现</td><td><strong>不能放</strong></td></tr>
+        <tr><td><strong>超限</strong></td><td>上游 429 会拒绝</td><td>可以放</td></tr>
+        <tr><td><strong>记账</strong></td><td>明细与对账能补</td><td>可以放</td></tr>
+      </tbody>
+    </table>
+
+    <p>这条判据是可以搬走的。任何系统在设计降级策略时，都可以先问这一句：<strong>我放过去的这个错误，会不会在下一层被接住？</strong>接得住就放，接不住就宁可拒绝。</p>
+
+    <h2>五、一个常见的误解：广播</h2>
+
+    <p>讲到这里，有一件事值得单独拎出来说，因为它很容易被讲错。</p>
+
+    <p>代码里有一段看起来很像一致性机制的东西：管理端修改 Key 时，会往一个 Redis 频道发布一条失效消息，其他 Pod 订阅到之后各自清掉缓存。文档里也容易写成「把一致性窗口从 TTL 压缩到秒级」。</p>
+
+    <p>但把两条路径摊开看：</p>
+
+<pre><code>发布方：cacheDelete(key)   →   DEL redis:gateway:apikey:{hash}
+        publish(key)
+
+订阅方：收到消息 → cacheDelete(key)  →  再 DEL 一次同一个 key</code></pre>
+
+    <p>生产环境里缓存本身就是 Redis。<strong>第一次 DEL 已经让所有 Pod 立刻看不到旧值了</strong>，订阅方做的只是把同一个键再删一遍。</p>
+
+    <p>也就是说：<strong>这套广播在共享缓存的结构下是冗余的。</strong>它只在「每个 Pod 各有一份本地缓存」时才真正起作用——那才是需要被通知的对象。</p>
+
+    <p>这件事的启示比它本身更重要：</p>
+
+    <blockquote>
+      很多「最终一致」的说法，<br>
+      其实是从本地缓存的场景里带过来的。
+    </blockquote>
+
+    <p>本地缓存下，删除要让别人知道，广播负责通知，TTL 负责兜住通知丢了的极端情况——三个机制缺一不可。可一旦缓存本身就是共享的，这三个机制的中间两个就都失去了对象，只剩 TTL 还在——而它此时的作用也变了：<strong>不是一致性窗口，只是防止键永久堆积</strong>。</p>
+
+    <p>换句话说，「一致性」这个词在这里要重新定义一遍：<strong>不是「多久之后副本会一致」，而是「这份状态在任何时刻都只有一份」。</strong>前者需要传播，后者只需要共享。</p>
+
+    <h3>如果真要开本地缓存，需要补什么</h3>
+
+    <p>把这套结构反过来看，正好能看清本地缓存的完整代价。要让「每个 Pod 各存一份」成立，至少要补三样东西：</p>
+
+    <ul>
+      <li><strong>通知</strong>：广播，解决「别人改了，我这边怎么知道」；</li>
+      <li><strong>兜底</strong>：TTL，解决「通知丢了怎么办」——这是最后一道防线，也是唯一不依赖任何链路健康的机制；</li>
+      <li><strong>顺序</strong>：版本号或单调递增的修订号，解决「通知比数据库提交还早到」这类竞态。</li>
+    </ul>
+
+    <p>三样里，后两样<strong>完全是因为缓存不再共享才出现的</strong>。共享缓存把这个三个问题一起消掉了，代价是前面说的那个：Redis 从缓存变成了单点。</p>
+
+    <p>所以「要不要加本地缓存」，本质上是在两个不完美之间选：<strong>要么接受一次网络往返，要么接受一套自己维护的失效协议。</strong>没有第三条路。</p>
+
+    <h2>六、降级态必须是可见的</h2>
+
+    <p>四种策略有个共同点：它们都是在系统处于<strong>非正常状态</strong>时生效的。而这类状态最容易出的问题不是策略不对，是<strong>没人知道它正在发生</strong>。</p>
+
+    <p>三个必须被单独观测的状态：</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>影响的是什么</th><th>看什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>缓存跳过窗口打开</strong></td><td>所有认证都压到 DB</td><td>窗口是否处于打开状态、DB 连接使用率</td></tr>
+        <tr><td><strong>限流降级到本地</strong></td><td>实际限额放大 N 倍</td><td>降级持续时长、降级期间的请求量</td></tr>
+        <tr><td><strong>预算 fail-open</strong></td><td>这段时间的账不完整</td><td>故障区间 +「账目留白」标记</td></tr>
+      </tbody>
+    </table>
+
+    <p>这里有一个容易想反的地方：<strong>降级本身是好事，但不知道自己正在降级的系统很危险。</strong></p>
+
+    <p>因为在降级态下，所有指标看起来都「正常」——请求成功、延迟不高、没有报错。唯一变化的是<strong>语义</strong>：限额不再是那个限额，账不再是那个账，认证多绕了一圈。这些变化不会出现在任何传统的可用性指标里。</p>
+
+    <p>所以这一层的设计要求是：<strong>每一次降级都要留下一条痕迹，而且这条痕迹要能被查到「持续了多久、影响了多少请求」。</strong></p>
+
+    <h3>怎么让降级可查</h3>
+
+    <p>三条最低要求，一条比一条容易漏：</p>
+
+    <ul>
+      <li><strong>有明确的起点和终点。</strong>降级不是一瞬间的事件，是一段区间。只打一条日志，事后就说不清它持续了四十秒还是四十分钟。</li>
+      <li><strong>要带影响面。</strong>「限流降级了四十秒」和「限流降级了四十秒，期间经手一千二百个请求」，是完全不同价值的两句话——后者才能算清楚那段时间的限额到底放大了多少。</li>
+      <li><strong>要和业务指标放在同一块看板上。</strong>降级态如果只活在运维的仪表盘里，写月报的人永远不会知道那几天的数字要打折看。</li>
+    </ul>
+
+    <p>第三条最容易漏，但它决定了<strong>「降级期间产生的数据，事后还能不能被正确解读」</strong>——而那往往比降级本身更重要。一次十秒的降级不可怕，可怕的是三个月后有人拿那十秒里的数字做了个决定。</p>
+
+    <h2>七、这一层的坑</h2>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>根因</th><th>我们怎么做</th><th>盯哪个数</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Redis 抖一下，全站变慢几十倍</td>
+          <td>每个请求都在等缓存超时</td>
+          <td>故障后开跳过窗口，直接走 DB</td>
+          <td>跳过窗口是否打开</td>
+        </tr>
+        <tr>
+          <td>缓存故障后数据库被打满</td>
+          <td>回源风暴——所有 Pod 同时回源</td>
+          <td>跳过窗口 + 故障期间单独看 DB 连接</td>
+          <td>DB 连接使用率</td>
+        </tr>
+        <tr>
+          <td>某个时段实际调用量远超限额</td>
+          <td>限流降级到本地，限额变成每 Pod 一份</td>
+          <td>承认这个放大，并在降级期间告警</td>
+          <td>降级时长、期间请求量</td>
+        </tr>
+        <tr>
+          <td>月底发现某几天用量对不上</td>
+          <td>预算 fail-open 期间账目留白，且没被标记</td>
+          <td>故障区间打标，报表上单独显示</td>
+          <td>留白占比</td>
+        </tr>
+        <tr>
+          <td>以为「禁用 Key 要等几分钟才生效」</td>
+          <td>把本地缓存的 TTL 语义套到了共享缓存上</td>
+          <td>明确：Redis 后端下删除即生效</td>
+          <td>—</td>
+        </tr>
+        <tr>
+          <td>Redis 故障期间没有任何告警</td>
+          <td>降级是静默的，指标全部正常</td>
+          <td>降级状态单独暴露为指标</td>
+          <td>降级态持续时间</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>把这一篇收成三句：<strong>生产没有本地缓存，所以一致性天然成立，问题变成了「共享状态坏了怎么办」；四种策略的差异不是实现偏好，是「错了之后谁能纠正」；而降级态最危险的地方，是它让所有指标看起来都正常。</strong></p>
+
+    <p>最后补一句关于「一致性」这个词的判断：它经常被当成一个技术指标来谈——强一致、最终一致、秒级窗口。但在这一类系统里，更该问的其实是<strong>「这份状态有没有第二份」</strong>。没有第二份，就不存在传播问题，剩下的只是单点风险；有第二份，才需要争论窗口有多长。</p>
+
+    <p>先把这个问题问清楚，能省掉很多关于一致性的空谈。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>到这里，十九篇的正文写完了十八篇。</p>
+
+    <p>下一篇是整个系列的收尾：不再讲某一个环节，而是回头盘点——<strong>这个系统里真正难的是什么，以及哪些地方我们其实还没做好</strong>。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
