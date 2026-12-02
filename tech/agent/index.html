@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>企业级 Agent 系统 - 系列文章</title>
+  <meta name="description" content="从一次模型调用，到一组能被托付的任务：编排、工具、上下文、执行循环与可观测，以及为什么 Agent 的「对」很难定义。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <!-- ===== 页面 Hero ===== -->
+  <section class="page-hero">
+    <div class="hero-content">
+      <h1>企业级 Agent 系统</h1>
+      <p class="subtitle">从一次模型调用，到一组能被托付的任务</p>
+    </div>
+  </section>
+
+  <!-- ===== 文章列表 ===== -->
+  <section class="blog-post">
+    <div class="container">
+      <div class="article-list">
+
+        <div class="intro">
+          <p><strong>本系列筹备中。</strong>网关解决的是「请求怎么可靠地到达模型」，Agent 解决的是另一件事：<strong>怎么让模型连着做对一串事</strong>。两者挨着，但难点几乎不重叠——网关怕的是不幂等，Agent 怕的是不可验证。</p>
+          <ul>
+            <li>组成：模型、工具、记忆、编排，各自负责什么</li>
+            <li>工具调用：为什么它比普通函数调用难</li>
+            <li>上下文：窗口、压缩与检索的取舍</li>
+            <li>执行循环：怎么推进，以及怎么停下来</li>
+            <li>多 Agent：什么时候需要，什么时候是负担</li>
+            <li>评测：Agent 的「对」，到底怎么定义</li>
+          </ul>
+          <p>和网关那个系列一样，这里只写落地过的部分：每个结论配一个放弃的方案，每条能力配一个代价。</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 1 篇：Agent 的四个部件，以及它们各自的失败方式</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">模型、工具、记忆、编排——四个部件单独看都不难，难的是它们的故障会互相伪装：一个工具超时，看起来像模型推理错误。</p>
+          <p class="highlight">👉 核心观点：先分清是谁坏了，再谈怎么修</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 2 篇：工具调用——为什么它比函数调用难</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">参数是模型生成的、可能不合法；调用是有副作用的、可能不能重试；结果还要被塞回上下文。三件事叠起来，才让它变成一个真正的工程问题。</p>
+          <p class="highlight">👉 核心观点：不可重试的调用，必须显式设计</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 3 篇：上下文管理——窗口不够时，先扔什么</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">截断、摘要、检索，三种办法各有各的失真方式。以及为什么「上下文越长越好」在企业场景里通常不成立。</p>
+          <p class="highlight">👉 核心观点：压缩不是丢信息，是选择丢哪一种</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 4 篇：执行循环——什么时候该停</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">规划、执行、观察的循环没有天然终点。步数上限、预算上限、收敛判断，本质上都是在回答「什么时候认输」。</p>
+          <p class="highlight">👉 核心观点：不设终点的循环，等于没有超时</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 5 篇：多 Agent——分工的收益与协调的成本</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">拆分能带来隔离与并行，也会带来通信、状态与一致性的新问题。判断依据不是「够不够酷」，是协调成本有没有低于收益。</p>
+          <p class="highlight">👉 核心观点：先证明单 Agent 做不了，再拆</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 6 篇：怎么证明 Agent 做对了</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">网关看成功率就够了，Agent 不行——它可能每一步都成功，整体结果是错的。评测集、可回放、人工抽检，三者各自能证明什么。</p>
+          <p class="highlight">👉 核心观点：不可验证的自动化，只是把人工挪到了下游</p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
