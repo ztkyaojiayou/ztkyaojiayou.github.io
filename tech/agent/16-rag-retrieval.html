@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>RAG 检索：查询从进来到拿到证据 - 企业级 Agent 系统</title>
+  <meta name="description" content="一条问句从全库一万两千个块，到最后进上下文的两条，中间被删了七次。而其中只有两次删错了是事故。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </nav>
+
+  <article class="post-body">
+
+    <h1>RAG 检索——查询从进来到拿到证据</h1>
+    <div class="post-meta">企业级 Agent 系统 · 第 16 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇结尾说「要取对」。取对有多难？先看一个数字。</p>
+      <p>这条链配的是 <code>top-k = 5</code>，看起来一次查询有五个名额。而实际跑一遍，最后进上下文的往往只有<strong>两条</strong>。</p>
+      <p>那三条去哪了、是被谁删的、删得对不对——这就是检索这一层全部的内容。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、一个向量库，你能问它三种问题</h2>
+
+    <p>「向量库」这个名字有点误导。它容易让人以为里面只有一个能力：给一段文字，找出意思相近的几段。</p>
+
+    <p>实际上，同一个库你能问它三类完全不同的问题：</p>
+
+    <ul>
+      <li><strong>哪些块符合这些属性？</strong>——场景是「运维」、库编码在这个清单里、场站是 A 或通用</li>
+      <li><strong>哪些块和这句话意思最接近？</strong>——把问句算成一个向量，按余弦相似度取最近的几个</li>
+      <li><strong>哪些块字面上包含这些词？</strong>——按词频和逆文档频率打分</li>
+    </ul>
+
+    <p>第一类叫<strong>元数据过滤</strong>，后两类叫<strong>向量检索</strong>和 <strong>BM25</strong>。它们的名字听起来像三个竞品，其实不是——第一个决定「你能看到什么」，后两个决定「你看得清不清」。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="向量库的三种查法，以及各自会漏掉什么">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">同一个库，三种问法——漏的东西完全不一样</text>
+
+        <rect x="40" y="122" width="110" height="56" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="95" y="155" text-anchor="middle" font-size="11" fill="#5a6068">一个问句</text>
+
+        <path d="M154,150 L216,74" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#g1)"/>
+        <path d="M154,150 L216,150" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#g1)"/>
+        <path d="M154,150 L216,226" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#g1)"/>
+
+        <rect x="220" y="46" width="210" height="56" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="240" y="70" font-size="11" fill="#3f9a63">元数据过滤</text>
+        <text x="240" y="88" font-size="9" fill="#8a9199">domain / kbCode / stations</text>
+
+        <rect x="220" y="122" width="210" height="56" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="240" y="146" font-size="11" fill="#2c3e50">向量检索</text>
+        <text x="240" y="164" font-size="9" fill="#8a9199">COSINE ≥ 阈值，取最近的 K 个</text>
+
+        <rect x="220" y="198" width="210" height="56" rx="5" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="240" y="222" font-size="11" fill="#c5851a">BM25</text>
+        <text x="240" y="240" font-size="9" fill="#8a9199">词频 × 逆文档频率</text>
+
+        <text x="452" y="68" font-size="10" fill="#3f9a63">不漏——它按属性判，属性是客观的</text>
+        <text x="452" y="86" font-size="9" fill="#8a9199">但它不排序：只决定候选池有多大</text>
+
+        <text x="452" y="144" font-size="10" fill="#b06a6a">漏：精确词</text>
+        <text x="452" y="162" font-size="9" fill="#8a9199">型号、条款号、缩略语会被语义抹平</text>
+
+        <text x="452" y="220" font-size="10" fill="#b06a6a">漏：同义</text>
+        <text x="452" y="238" font-size="9" fill="#8a9199">「停机」和「跳闸」一个词都不重叠</text>
+
+        <text x="40" y="286" font-size="11" fill="#2c3e50">一个收窄范围，两个决定相关性——三者不是互相替代的关系。</text>
+
+        <defs>
+          <marker id="g1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>三种查法的差别不在「效果好坏」，在「漏什么」——而它们的漏法互不重叠</figcaption>
+    </figure>
+
+    <h3>两个例子，正好互为正反面</h3>
+
+    <p>运维问：「GW155-3.0MW 机型变桨系统报故障，怎么处置？」</p>
+
+    <p>这句话里的型号是<strong>型号</strong>，不是普通名词。而向量检索会把「GW155-3.0MW」和「GW155-2.0MW」算得极近——它们字面上只差一个字符，语义上都是「某个风机型号」。于是一份 2.0MW 的处置规程可能被召回，而且相似度很高。</p>
+
+    <p>BM25 不会犯这个错：型号作为一个词，命中就是命中，没命中就是没命中。</p>
+
+    <p>反过来，另一句：「油温高了怎么办？」</p>
+
+    <p>而知识库里写的是「冷却系统异常时的处置措施」。这两句<strong>一个字都不重合</strong>——BM25 的得分是 0，向量检索却能连上，因为它们在语义上是同一件事。</p>
+
+    <p>所以这两条路谁也不能替代谁。<strong>它们的漏法不重叠，这才是同时保留两条路的唯一理由。</strong></p>
+
+    <p>而元数据过滤在这个组合里的角色完全不同：它不参与「谁更相关」的竞争，它先把<strong>一盘不该被看到的菜</strong>从桌子上撤掉。撤错了不是答得不好，是看到不该看的。</p>
+
+    <h2>二、三种查法，两类后果</h2>
+
+    <p>把这三件事放一起，会看到一条很清楚的分界：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>删什么</th><th>判据</th><th>错了的后果</th><th>谁来发现</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>第一种：范围</strong></td>
+          <td>不该被这个人看到的</td>
+          <td><strong>客观</strong>（场站、知识库）</td>
+          <td><strong>事故</strong></td>
+          <td>审计、事故复盘</td>
+        </tr>
+        <tr>
+          <td><strong>第二种：相关性</strong></td>
+          <td>不够相关的</td>
+          <td><strong>主观</strong>（阈值、名次）</td>
+          <td>答得糊一点</td>
+          <td>用户反馈、评测</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>而这两种删，<strong>在代码里长得一模一样。</strong></p>
+
+    <p>都是一个 <code>continue</code>，都是一条结果没进上下文，日志里都少一行。你要是只看「召回了几条、用了几条」，根本分不出哪条是被权限挡掉的，哪条是被阈值挡掉的。</p>
+
+    <p>这个相似性是有代价的：它让两类完全不同的问题，在被发现的时候长成同一个样子——「检索不准」。</p>
+
+    <p>而它们的严重性差一个数量级。第一种删错，是 A 场站的规程回答了 B 场站的问题，在这个业务里是事故；第二种删错，只是这次答得没那么好。</p>
+
+    <blockquote>
+      同一个 <code>continue</code>，<br>
+      一边是效果问题，一边是合规问题。
+    </blockquote>
+
+    <p>所以这一篇后面讲到任何一个「删」，我都会标明它属于哪一类。因为判据完全不同：第二种可以调参，第一种<strong>调参就是在放松要求</strong>。</p>
+
+    <h2>三、一条问句的收敛全过程</h2>
+
+    <p>现在把整条链摊开。先看系统视图——哪几步在哪一侧、哪些是可选的：</p>
+
+    <figure>
+      <svg viewBox="0 0 960 420" role="img" aria-label="检索链路的三层：服务端、排序、内存，以及可选层的位置">
+        <rect x="400" y="20" width="160" height="34" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="42" text-anchor="middle" font-size="11" fill="#5a6068">一个问句</text>
+        <path d="M480,54 L480,80" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#k1)"/>
+
+        <rect x="40" y="82" width="880" height="112" rx="6" fill="#fafbfc" stroke="#c9cfd8"/>
+        <text x="58" y="104" font-size="10" fill="#8a9199">① 服务端</text>
+
+        <rect x="150" y="110" width="170" height="52" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="235" y="132" text-anchor="middle" font-size="10" fill="#3f9a63">元数据过滤</text>
+        <text x="235" y="150" text-anchor="middle" font-size="9" fill="#8a9199">domain = · kbCode in</text>
+
+        <path d="M324,136 L386,117" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k1)"/>
+        <path d="M324,136 L386,165" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k1)"/>
+
+        <rect x="390" y="94" width="190" height="42" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="485" y="112" text-anchor="middle" font-size="10" fill="#2c3e50">向量召回</text>
+        <text x="485" y="128" text-anchor="middle" font-size="9" fill="#8a9199">top-25 · 阈值 0.6</text>
+
+        <rect x="390" y="144" width="190" height="42" rx="5" fill="#fffaf2" stroke="#e0b877" stroke-dasharray="4 3"/>
+        <text x="485" y="162" text-anchor="middle" font-size="10" fill="#c5851a">BM25 召回</text>
+        <text x="485" y="178" text-anchor="middle" font-size="9" fill="#8a9199">top-20 · 可选</text>
+
+        <text x="604" y="122" font-size="9" fill="#8a9199">两路并行，过滤条件同时生效</text>
+        <text x="604" y="140" font-size="9" fill="#8a9199">虚线框 = 可选层，默认关</text>
+
+        <path d="M480,194 L480,212" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#k1)"/>
+
+        <rect x="40" y="214" width="880" height="84" rx="6" fill="#fafbfc" stroke="#c9cfd8"/>
+        <text x="58" y="236" font-size="10" fill="#8a9199">② 排序</text>
+
+        <rect x="150" y="240" width="180" height="44" rx="5" fill="#fffaf2" stroke="#e0b877" stroke-dasharray="4 3"/>
+        <text x="240" y="260" text-anchor="middle" font-size="10" fill="#c5851a">RRF 融合</text>
+        <text x="240" y="276" text-anchor="middle" font-size="9" fill="#8a9199">按名次，不按分数</text>
+
+        <path d="M334,262 L386,262" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k1)"/>
+
+        <rect x="390" y="240" width="180" height="44" rx="5" fill="#fffaf2" stroke="#e0b877" stroke-dasharray="4 3"/>
+        <text x="480" y="260" text-anchor="middle" font-size="10" fill="#c5851a">rerank</text>
+        <text x="480" y="276" text-anchor="middle" font-size="9" fill="#8a9199">取 top-5 · 800ms 超时</text>
+
+        <text x="600" y="266" font-size="9" fill="#8a9199">任一失败 ⇒ 回退原序，不报错</text>
+
+        <path d="M480,298 L480,316" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#k1)"/>
+
+        <rect x="40" y="318" width="880" height="84" rx="6" fill="#fafbfc" stroke="#c9cfd8"/>
+        <text x="58" y="340" font-size="10" fill="#8a9199">③ 内存</text>
+
+        <rect x="140" y="344" width="140" height="44" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="210" y="371" text-anchor="middle" font-size="10" fill="#3f9a63">站点过滤</text>
+
+        <path d="M284,366 L306,366" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k1)"/>
+
+        <rect x="310" y="344" width="120" height="44" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="370" y="371" text-anchor="middle" font-size="10" fill="#5a6068">截回 top-5</text>
+
+        <path d="M434,366 L456,366" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k1)"/>
+
+        <rect x="460" y="344" width="120" height="44" rx="5" fill="#fffaf2" stroke="#e0b877" stroke-dasharray="4 3"/>
+        <text x="520" y="371" text-anchor="middle" font-size="10" fill="#c5851a">父块回捞</text>
+
+        <path d="M584,366 L606,366" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k1)"/>
+
+        <rect x="610" y="344" width="170" height="44" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="695" y="371" text-anchor="middle" font-size="10" fill="#5a6068">预算 6000 字</text>
+
+        <text x="804" y="360" font-size="9" fill="#8a9199">至少保留一条</text>
+        <text x="804" y="376" font-size="9" fill="#8a9199">只能从尾部截</text>
+
+        <text x="40" y="416" font-size="11" fill="#2c3e50">三个地方在筛：服务端筛表达得出来的条件，内存筛表达不出来的，预算筛装不下的。</text>
+
+        <defs>
+          <marker id="k1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>可选层的顺序是有讲究的：它们各自挂在哪里，决定了能不能保住前面的成果</figcaption>
+    </figure>
+
+    <p>下面用一条具体的问句走一遍。场景：B 场站值班员问「齿轮箱油温达到多少必须停机？」</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>在哪一步</th><th>剩多少</th><th>丢掉的是</th><th>丢错的后果</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>0</td><td>全库块</td><td>~12,000</td><td>—</td><td>—</td></tr>
+        <tr><td>1</td><td><strong>元数据过滤</strong></td><td>~4,000</td><td>别的场景、无权访问的库</td><td><strong>越权</strong></td></tr>
+        <tr><td>2</td><td><strong>向量召回</strong>（阈值已生效）</td><td>8</td><td>相似度不足、25 名以后</td><td>漏召回</td></tr>
+        <tr><td>3</td><td>BM25 召回</td><td>+6</td><td>—（只补不替）</td><td>精确词漏召回</td></tr>
+        <tr><td>4</td><td><strong>RRF 融合</strong></td><td>14</td><td><strong>一条都不丢</strong>，只重排</td><td>排序错</td></tr>
+        <tr><td>5</td><td>rerank 取 top-5</td><td>5</td><td>9 条</td><td>排序错</td></tr>
+        <tr><td>6</td><td><strong>站点过滤</strong></td><td><strong>3</strong></td><td>2 条 A 场站的规程</td><td><strong>事故</strong></td></tr>
+        <tr><td>7</td><td>截回 top-5</td><td>3</td><td>无（已经不足 5）</td><td>—</td></tr>
+        <tr><td>8</td><td>父块回捞</td><td>3（正文变长）</td><td>无</td><td>—</td></tr>
+        <tr><td>9</td><td><strong>上下文预算</strong></td><td><strong>2</strong></td><td>1 条（从尾部截）</td><td>少一条证据</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>全库一万两千条，最后进上下文两条。</strong>而这 2 条要撑起一段能拿去交差的回答。</p>
+
+    <p>逐行看一遍，会注意到几件前面提过、现在能对上号的事：</p>
+
+    <ul>
+      <li><strong>第 1 行和第 6 行是权限，其余七行都是效果。</strong>两类删在这张表里混在一起，混得毫无痕迹。</li>
+      <li><strong>第 2 行只有 8 条，不是 25 条。</strong>因为放大的是名额，阈值没动——0.6 先把大部分挡在门外了。</li>
+      <li><strong>第 4 行一条都没丢。</strong>融合只是重排。这一点很重要：融合是唯一一个「不删东西」的步骤，所以它错了不会让结果变少，只会让结果变差——更难发现。</li>
+      <li><strong>第 6 行从 5 掉到 3。</strong>而这一步筛的正是权限。三个名额被拿走了。</li>
+      <li><strong>第 9 行从 3 掉到 2。</strong>不是因为相关，纯粹是因为装不下。</li>
+    </ul>
+
+    <p>下面几节，就是把表里有内容的那几行展开。</p>
+
+    <h2>四、被做反的顺序：元数据过滤必须在召回之前</h2>
+
+    <p>这是整条链上最容易做反的一步，而做反之后看起来一切正常。</p>
+
+    <p>反例很简单：既然最终都要按站点筛，那能不能<strong>先取 top-5，再按站点筛</strong>？代码还短一点。</p>
+
+    <p>看一遍会发生什么。B 场站问「齿轮箱油温达到多少必须停机？」，而库里有两类文档：</p>
+
+    <ul>
+      <li>一份<strong>通用规程</strong>，讲所有机型共性的油温保护</li>
+      <li>各场站的<strong>实施细则</strong>——它们是从同一套模板改出来的，措辞高度相似</li>
+    </ul>
+
+    <p>问题就出在「同一套模板」上。A 场站的细则和 B 场站的细则，向量距离近到几乎一样；再加上 A 场站的文档更多，一次 top-5 召回下来，<strong>5 条里 4 条是 A 场站的</strong>。</p>
+
+    <p>然后筛：4 条被删，剩下 1 条。</p>
+
+    <p>如果运气再差一点——那 1 条通用规程也没进 top-5——就是 0 条。</p>
+
+    <p>第一个后果是「答得没那么好」，第 6 行那个 5 → 3 就是这种。</p>
+
+    <p>第二个后果严重得多：</p>
+
+    <blockquote>
+      0 条会被上层读成「知识库没有」，<br>
+      而不是「你的权限不够」。
+    </blockquote>
+
+    <p>因为检索接口返回的是一个空列表，而第 12 篇讲过的那个判定在这里第三次出现：<strong>「查了没有」和「没查成」在结构上必须分开。</strong>可这里的问题更绕——它既不是「没查到」，也不是「没查成」，它是「查到了，但被我自己删光了」。</p>
+
+    <p>而这个第三种情况，对外看起来和前两种里的第一种一模一样。</p>
+
+    <p>于是模型说：「知识库中没有找到与该问题相关的资料。」</p>
+
+    <p>用户听到的是：<strong>知识库内容不够</strong>。于是他去找人补文档、去催知识库建设、去质疑语料质量。</p>
+
+    <p>而真正的修复只是把过滤提前一步。</p>
+
+    <p>这就是一个<strong>权限问题被伪装成知识缺口</strong>的完整过程。它不会报错、不会告警、监控上看不出任何异常——只有某一天有人较真去查了一次日志，才发现那批「缺失」的文档其实一直在库里。</p>
+
+    <h3>和第 7 篇那个坑不是一回事</h3>
+
+    <p>第 7 篇提过对标对象的一个问题：<strong>存了权限字段，但检索时根本不过滤。</strong>那是一次真实的越权——A 场站的规程确实回答了 B 场站的问题。</p>
+
+    <p>而这一节讲的是另一种：<strong>过滤做了，但做晚了。</strong></p>
+
+    <p>两者在代码上的差别只有一个位置，在业务后果上却几乎相反——</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>过滤没做</th><th>过滤做晚了</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>看到的</strong></td>
+          <td>别人的答案，而且理直气壮</td>
+          <td>「知识库没有」</td>
+        </tr>
+        <tr>
+          <td><strong>用户的理解</strong></td>
+          <td>这就是我要的</td>
+          <td>你们的库太薄了</td>
+        </tr>
+        <tr>
+          <td><strong>怎么发现</strong></td>
+          <td>审计或事故复盘</td>
+          <td><strong>几乎发现不了</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>左边这个更严重，右边这个更隐蔽。<strong>而两个都是同一个原因：范围条件没有被当成「检索的前置条件」，而是被当成了一个可以事后再补的过滤。</strong></p>
+
+    <h2>五、向量库表达不了「数组包含」</h2>
+
+    <p>道理讲清楚了，接下来是工程问题：<strong>把过滤提前，做得到吗？</strong></p>
+
+    <p>三个过滤条件的表，是这一节的全部困难所在：</p>
+
+    <table>
+      <thead>
+        <tr><th>字段</th><th>语义</th><th>能不能服务端过滤</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>domain</code></td><td>等值：这个块的场景是不是「运维」</td><td><strong>能</strong></td></tr>
+        <tr><td><code>kbCode</code></td><td>IN：这个块属于不在可见清单里</td><td><strong>能</strong></td></tr>
+        <tr><td><code>stations</code></td><td>数组包含：<strong>本场站 或 <code>*</code></strong></td><td><strong>不能</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>前两个是标准表达式能表达的：等值、集合成员。第三个不行——它要问的是「这个块的 stations 数组里，有没有一个元素等于当前场站，或者等于星号」。</p>
+
+    <p>而标准的过滤表达式里<strong>没有 contains 这个运算</strong>。</p>
+
+    <p>于是有三条路，代价各不相同：</p>
+
+    <ul>
+      <li><strong>第一条：改数据模型。</strong>把 stations 拍平成单一的「所属场站」，就能做等值过滤了。但它会丢掉「一份文档既适用于 A 站也适用于 B 站」这个能力，等于用业务表达能力换工程便利。不合适。</li>
+      <li><strong>第二条：召回后再过滤。</strong>就是上一节那个反例——名额被跨站文档吃掉，最坏情况是零。</li>
+      <li><strong>第三条：放大召回，再过滤，再截回。</strong>既然怕名额不够，那就多取一些。</li>
+    </ul>
+
+    <p>我们选了第三条。具体是：服务端按 <code>top-k × 5</code> 要候选，内存里只放行「stations 含当前站或 <code>*</code>」的那部分，最后截回 <code>top-k</code>。</p>
+
+    <h3>×5 这个数字是怎么来的</h3>
+
+    <p>它不是拍出来的，是反推的。</p>
+
+    <p>要保证「过滤后还能凑满 5 条」，最坏的情况是<strong>前 25 条全是跨站文档</strong>——那么第 26 条才轮到本场的。所以 5 倍是「跨站文档占比不超过 80%」时的一个安全余量。</p>
+
+    <p>换句话说，<strong>这个倍数本质上是一个赌注</strong>：赌跨站文档不会占到八成以上。</p>
+
+    <p>赌输了会怎样？不会报错，只会表现为「某些问题的证据变少」。而这种变化，你从外面看不出来——它和「库里确实没有」长得一模一样。</p>
+
+    <h3>所以必须把两个数都打出来</h3>
+
+    <p>日志里有一行是这样的：</p>
+
+<pre><code>RAG 检索完成：station=B01 recalled=25 kept=3</code></pre>
+
+    <p><code>recalled</code> 是放大之后拿回来的条数，<code>kept</code> 是过滤完剩下的。<strong>两者的差值就是被内存过滤吃掉的量。</strong></p>
+
+    <p>这行日志的作用，是让「赌注押错了」这件事变得可见。没有它，你只知道问题存在——「为什么这个问题答得不好」——但永远不知道是被谁吃掉的。</p>
+
+    <p>顺带说一句，这行日志也是排查「为什么没召回」的第一条线索：如果 <code>recalled</code> 本身就只有 8，那问题在阈值或向量库；如果 <code>recalled=25</code> 而 <code>kept=0</code>，那是这个场站根本没有对应文档。</p>
+
+    <h3>但放大不等于保证</h3>
+
+    <p>这里有个容易被误读的细节：<strong>放大的是 topK，不是阈值。</strong></p>
+
+    <p>第 2 行那个「只出来 8 条」就是这么回事。请求写的是 <code>topK=25</code>，但阈值 0.6 同时生效——相似度不够的压根不会出现在结果里，所以 25 只是<strong>上限</strong>，不是承诺。</p>
+
+    <p>而这件事让第 6 行那个 5 → 3 变得更好理解：候选本来就不多，再被跨站吃掉两条，就只剩三条了。</p>
+
+    <h3>一个还没解的缺口：rerank 会把放大吃掉</h3>
+
+    <p>老实说，这个设计有个洞，我们现在还没堵上。</p>
+
+    <p>链路的顺序是：<code>向量召回 25 条 → rerank 取 5 条 → 站点过滤</code>。</p>
+
+    <p>而 rerank <strong>没有站点概念</strong>——它只按「这段文本和这个问题有多相关」打分。所以它取出的 5 条里，可能有 2 条是 A 场站的。</p>
+
+    <p>结果就是：放大召回的 25 条被 rerank 一刀砍到 5，然后站点过滤再从这 5 里砍掉 2 条，最后只剩 3 条。<strong>放大保护的是向量路，rerank 一截断，保护就失效了。</strong></p>
+
+    <p>这个缺口说明一件事：<strong>每一层的优化都是局部最优的。</strong>加放大是为了保住名额，加 rerank 是为了排序更准，两个都对，但放在一起就互相抵消了一部分。</p>
+
+    <p>修法有两条：把站点过滤提到 rerank 之前（但那样 rerank 就在一个更小的池子里挑，效果会掉），或者让 rerank 的候选池先去掉跨站（本质上还是第一条）。两条都要在效果和复杂度之间再权衡一次——所以它现在还挂着。</p>
+
+    <p>写出来的目的是说明一件事：<strong>这类缺口不会自己暴露。</strong>它只表现为「用了 rerank 之后，某些场站的证据似乎变少了」，而这句话你不会主动去验证。</p>
+
+    <h3>翻案条件</h3>
+
+    <p>最后，这一整套「放大 + 内存过滤」有个明确的退役条件：<strong>如果向量库支持原始 JSON 表达式</strong>，能把「数组里有没有某个值」直接写进服务端过滤——那内存这一层整个可以删掉，×5 也可以取消。</p>
+
+    <p>把这个条件写下来，比写一句「以后优化」有用。因为它把「什么时候该回来改这里」变成了一个可判定的问题。</p>
+
+    <blockquote>
+      当一个正确性要求在技术上实现不了时，<br>
+      你要做的不是降低要求，是用冗余去换。
+    </blockquote>
+
+    <p>而冗余必须记账。多召回的 20 条、被吃掉的 22 条，都要是数字，不能只是一个「大概还行」。</p>
+
+    <h2>六、两个旋钮：阈值与 top-k</h2>
+
+    <p>向量路上有两个数字，看起来都是「调优参数」，实际方向完全一致。</p>
+
+    <p><strong>阈值 0.6。</strong>低于这个相似度的，一律不进。<br>
+    <strong>top-k 5。</strong>最多取五条，多的不要。</p>
+
+    <p>一个是「最低分」，一个是「最多几个」。它们共同的效果是：<strong>宁可少答，不可错答。</strong></p>
+
+    <p>而这个方向和站点过滤是同向的——三个约束叠在一起，结果是「很少给出很长的证据列表」。这也是为什么开头那个「五个名额最后剩两条」不是异常，是常态。</p>
+
+    <p>两个参数各自的失败形态：</p>
+
+    <ul>
+      <li><strong>阈值太低</strong>：召回一堆弱相关的东西。模型会被带偏——它不是不懂分寸，是上下文里就摆着这些，它只能参考。</li>
+      <li><strong>阈值太高</strong>：该进的不进。表现出来是「明明库里有，就是搜不到」。</li>
+      <li><strong>top-k 太大</strong>：占上下文。而且多出来的往往是凑数的，反而稀释了关键那条。</li>
+      <li><strong>top-k 太小</strong>：一个复杂问题往往需要两三段证据拼起来，只给一条就答不全。</li>
+    </ul>
+
+    <p>这里要说一句实话：<strong>这两个数不是调出来的最优值，是「没测出更好之前」的默认值。</strong>调参这件事，没有评测集的时候基本等于凭感觉——第 25 篇会给测法。</p>
+
+    <h3>空结果不是失败</h3>
+
+    <p>这一条在这一篇里第三次出现，因为它在检索层有一个具体的落点。</p>
+
+    <p>检索的返回有两个维度：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>含义</th><th>上层该怎么处理</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>available = false</code></td>
+          <td><strong>检索不了</strong>：没接通、超时、向量库挂了</td>
+          <td>如实说「暂时无法确认」</td>
+        </tr>
+        <tr>
+          <td><code>available = true</code> + 空列表</td>
+          <td><strong>检索到了，但没有够格的</strong></td>
+          <td>可以说「没有找到」</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>两者绝不混。前者是一个<strong>缺口</strong>，后者是一个<strong>结论</strong>——而它们的区别，正是第 12 篇那三个状态里最重要的一条。</p>
+
+    <p>混了会怎样？把「向量库挂了」说成「没有相关文档」，用户会去质疑语料；把「确实没有」报成「检索失败」，用户会去催修系统。<strong>两种误判都会导致一次方向完全错误的排查。</strong></p>
+
+    <h2>七、两路怎么合：BM25 与 RRF</h2>
+
+    <p>第一节说了为什么要两条路。这一节说怎么把它们合起来——而这里有一个大多数实现都会踩的坑。</p>
+
+    <h3>先说存储</h3>
+
+    <p>BM25 不是「另一种向量」，是稀疏向量 + 倒排结构。所以它需要单独的集合：本仓库里叫 <code>ee_knowledge_chunk_bm25</code>，字段包括块正文、稀疏向量、文档 ID、块序号、场景、库编码、场站、文件名、标题、章节路径。</p>
+
+    <p>为什么不用现成的那个集合？因为现成集合的 schema 是固定的，<strong>装不下 BM25 Function 需要的那几个字段</strong>。所以另起一个，用独立的连接去读写——两条路各管各的，互不影响。</p>
+
+    <p>还有个门槛：<strong>服务端版本要够</strong>。低版本建集合会失败，而失败的表现是「BM25 路永远返回空」——不是报错，是安静地退化。所以开关关掉的时候，这个 Bean 压根不装配，连尝试都不尝试。</p>
+
+    <h3>再说融合：分数不可比</h3>
+
+    <p>最直觉的融合方式是加权平均：<code>0.7 × 向量分 + 0.3 × BM25 分</code>。</p>
+
+    <p>不行。两个分数<strong>根本不在一个量纲上</strong>：</p>
+
+    <ul>
+      <li>余弦相似度是一个被压在 0 到 1 之间的值，而且实际分布往往挤在 0.7 到 0.9 这个窄带里</li>
+      <li>BM25 的分数没有上界，取决于词频、文档长度、语料规模——换个语料，同一句话的分数能差一个数量级</li>
+    </ul>
+
+    <p>加权平均的前提是两个分数可以比较。而这两个不能。你调出来的 0.7 / 0.3，换一批文档就失效了。</p>
+
+    <p>所以我们用的是 <strong>RRF</strong>（Reciprocal Rank Fusion）——它<strong>不看分数，只看名次</strong>：</p>
+
+<pre><code>score(块) = Σ 1 / (c + rank + 1)
+
+c = 60（平滑常数）
+rank 从 0 起，两路各算各的</code></pre>
+
+    <p>也就是说：在某一路里排第 1，贡献 <code>1/61</code>；排第 20，贡献 <code>1/81</code>。两路都命中的块，两个贡献相加，自然排到前面。</p>
+
+    <p>这个设计的妙处在于<strong>它只依赖顺序</strong>。顺序是相对的、可比的，而分数不是。所以换语料、换嵌入模型、换 BM25 分词器，这个融合都不会崩。</p>
+
+    <p><code>c</code> 的作用是控制「名次差异有多重要」。c 越小，头部和尾部的差距越大，就越相信单路的第一名；c 越大，各名次贡献越接近，就越平均。</p>
+
+    <h3>三个实现细节</h3>
+
+    <p><strong>① 去重键是 <code>documentId + chunkIndex</code>，不是内容。</strong>因为同一个块在两路里是两条独立的记录，只有靠这个键才能认出「这是同一个东西」。</p>
+
+    <p><strong>② 同分时向量路在前。</strong>排序是稳定的，而累加是按「先向量、后 BM25」的顺序做的。所以两条路都排第一的块，最后落在向量路的位置上。这是个很小的决定，但它保证了<strong>结果可复现</strong>——同样的输入，两次跑出来的顺序一样。</p>
+
+    <p><strong>③ 单路输入 = 原序。</strong>这是整条降级链的基础：如果 BM25 关了、挂了、返回空，那融合的输入就只剩向量一路，而「一路的 RRF」输出的顺序恰好等于原顺序。</p>
+
+    <p>第三条看着像数学巧合，其实是设计出来的。<strong>它让「降级」和「正常」在输出上逐字一致</strong>——所以关掉开关不需要额外的分支代码，也不需要额外的测试。</p>
+
+    <h2>八、检索为空之后：多轮兜底链</h2>
+
+    <p>前面讲的都是「怎么找到」，这一节讲「没找到之后」。而这里的困难来自一个很日常的现象：</p>
+
+    <p>用户说：「那三号风机呢？」</p>
+
+    <p>这句话作为一个检索 query，是<strong>坏的</strong>——它没有主语、没有谓语、没有对象。向量检索拿到它，只会召回到一堆含有「三号风机」的块，至于是不是同一个问题，谁也不知道。</p>
+
+    <p>所以链路上有兜底。顺序是这样，<strong>不能调换</strong>：</p>
+
+    <ol>
+      <li><strong>检索前拆分</strong>：如果问句里有并列词（和、与、对比、分别、以及），或者出现了两个以上设备号，就让模型拆成 2 到 4 个子问题，分别检索再合并去重</li>
+      <li><strong>首次检索</strong>：命中就结束，正常往下走</li>
+      <li><strong>只在为空时</strong>：改写 query，再检索一次</li>
+      <li><strong>仍然为空</strong>：把上一轮的用户问题拼进来，再试一次</li>
+      <li><strong>还是空</strong>：交给上层——「查了没有」是结论，由它决定怎么说</li>
+    </ol>
+
+    <h3>为什么改写只在「空」之后</h3>
+
+    <p>这是这一节最值得说的取舍。</p>
+
+    <p>既然改写能提升召回，为什么不每次都在检索前做一遍？</p>
+
+    <p>因为代价是全局的，收益是局部的。每一次改写至少多一次模型调用（或者一次额外的规则处理），可能还多一次检索——延迟翻倍。而<strong>大多数问题本身是完整的</strong>，不需要改。</p>
+
+    <blockquote>
+      为少数情况付全局代价，<br>
+      是最常见的一种过度设计。
+    </blockquote>
+
+    <p>所以触发条件是「已经失败了」——这时候多花一次调用的钱是值得的，因为不花的代价是这一整轮答不出来。</p>
+
+    <p>这个模式在别处也出现过：第 11 篇的重试、第 15 篇的重跑，都是同一个思路——<strong>把昂贵的步骤挂在失败路径上，而不是主路径上。</strong></p>
+
+    <h3>为什么规则优先</h3>
+
+    <p>改写有三条规则，都在模型之前跑：</p>
+
+    <ul>
+      <li>问句里含<strong>指代词</strong>（它、这个、该、上述、刚才）</li>
+      <li>问句以<strong>省略式开头</strong>（再、还、另外、那）</li>
+      <li>问句<strong>极短</strong>（八个字以内）</li>
+    </ul>
+
+    <p>命中任意一条，就把上一轮的问题拼在前面。零模型调用、零延迟、完全可解释。</p>
+
+    <p>只有三条规则都没接住，才交给模型改写。这个顺序的道理和上一节一样：<strong>能确定解决的，不要交给概率。</strong></p>
+
+    <p>还有个细节：改写只影响<strong>检索用的 query</strong>，不改用户原文，也不改最终回答。否则用户会看到自己没说过的话出现在记录里——那是个更麻烦的问题。</p>
+
+    <h2>九、最后几道闸：父块、上下文预算、硬超时</h2>
+
+    <p>证据拿到了，还没有结束。从「一批块」到「一段可以塞进提示词的文本」，还有三步。</p>
+
+    <h3>父块：小块召回，大块阅读</h3>
+
+    <p>切块是在「检索精度」和「语义完整」之间做的一个折中：块小，匹配得准；块大，读得懂。</p>
+
+    <p>父块这个做法是把这个折中拆成两半——<strong>用小块去召回，用大块去阅读</strong>。命中一个 200 字的段落后，再把它所属的整个章节（上限 3000 字）捞出来，替换掉那段正文。</p>
+
+    <p>三条纪律：</p>
+
+    <ul>
+      <li><strong>查不到父块不是失败</strong>：原样保留子块，接着往下走</li>
+      <li><strong>超长只截断，不整条丢</strong>：宁可给半章，也不给零</li>
+      <li><strong>顺序不变</strong>：相关性顺序由上游决定，这一层只换正文</li>
+    </ul>
+
+    <h3>上下文预算：最后一道确定性的闸</h3>
+
+    <p>第 9 行那个 3 → 2 就是它干的。上限 6000 字符，超了就从尾部截。</p>
+
+    <p>两条纪律值得单独写出来：</p>
+
+    <p><strong>① 顺序就是相关性，所以只能从尾部截。</strong>传到这一步的证据已经是排好序的，从头截等于扔掉最相关的。</p>
+
+    <p><strong>② 至少保留一条。</strong>预算再紧也不能返回空——因为空证据会被上层读成「没查到」，一个配置问题就变成了一个知识缺口。</p>
+
+    <p>它还有一个「包含式去重」：如果两条证据的正文互为包含，只留一条。这里踩过一个坑，值得说：</p>
+
+    <p>最初的实现是「互为包含就丢<strong>新的</strong>」。听起来合理——先来的更相关，所以留先来的。</p>
+
+    <p>但父块展开恰好是反的：<strong>后到的父章节包含先到的子块</strong>。于是长父章节被短子块挤掉了，<strong>父块展开白做</strong>。</p>
+
+    <p>修法不是调顺序，是改判据：<strong>按信息量取大者</strong>，同时保证替换之后仍不超预算。</p>
+
+    <p>这个 bug 的教训比 bug 本身重要：<strong>两个优化层叠在一起时，前面的优化可能被后面的某个细节悄悄抵消。</strong>而表现出来只是「父块好像没生效」——你不会怀疑去重逻辑。</p>
+
+    <p>顺带说清它是什么、不是什么：这是<strong>安全阀</strong>，不是压缩算法。它只做确定性的去重和截断，不做任何摘要——摘要要额外调模型，而且摘要本身会失真（第 19 篇）。</p>
+
+    <h3>硬超时：为什么检索要自己一道闸</h3>
+
+    <p>这是整条链上最不起眼、但最救命的一道。</p>
+
+    <p>向量库客户端在连不上服务端时会<strong>自己重试</strong>——默认 75 次、每次间隔 3 秒，加起来两百多秒。而这期间它<strong>不抛异常</strong>，调用线程就那么挂着。</p>
+
+    <p>后果非常难看：请求挂住，客户端超时，监控上看起来是「接口没响应」；而应用的健康检查一切正常，因为你连不上的是向量库，不是应用。</p>
+
+    <p>所以这里必须有一道<strong>业务层的硬超时</strong>：把调用扔进一个独立的小线程池，超过 5 秒就取消、按「检索不可用」降级。</p>
+
+    <p>线程池开得很小（2 到 4 个线程、32 的队列）。这不是配置失误，是刻意的：<strong>依赖挂了的时候，宁可快速失败，也不要堆积请求</strong>。一个排队两百个请求的检索层，会把整个应用拖垮。</p>
+
+    <p>这和第十一篇那句「取消必须是真取消」是同一件事：不取消的等待，和没超时没区别——算力在烧、连接在占。</p>
+
+    <h3>四条共同纪律</h3>
+
+    <p>把这一节和第七节的三层放在一起看（BM25、rerank、父块），会发现三件完全不同的事，遵守着同一套纪律：</p>
+
+    <table>
+      <thead>
+        <tr><th>纪律</th><th>具体表现</th><th>为什么重要</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>默认关</strong></td>
+          <td>关的时候连 Bean 都不装配</td>
+          <td>零开销，不是「跑一遍再判断要不要用」</td>
+        </tr>
+        <tr>
+          <td><strong>失败即退化</strong></td>
+          <td>异常 / 超时 / 为空 ⇒ 原样返回上一层的结果</td>
+          <td>一个可选层的故障，不该让主链路失败</td>
+        </tr>
+        <tr>
+          <td><strong>每条路径都计数</strong></td>
+          <td>跳过、失败、成功分开记</td>
+          <td>否则你不知道这个开关到底有没有在工作</td>
+        </tr>
+        <tr>
+          <td><strong>不改变内容身份</strong></td>
+          <td>rerank 只重排不换内容；父块换正文不换顺序</td>
+          <td>引用标注、评测金标都依赖「这块还是这块」</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第三条最容易被省掉。「反正失败就退化了，用户没感觉」——可这个「没感觉」正是问题：你不知道它是<strong>一直在正常工作</strong>，还是<strong>从上线起就一直在退化</strong>。</p>
+
+    <p>一个从来没成功过的 rerank，和一只有百分之十请求用上的 rerank，在功能表现上是一样的：都没什么用。但前者的原因可能是配置漏了一项，改一行就好；后者是容量不够，得加钱。混在一起看，你永远不会知道该做哪件事。</p>
+
+    <h2>十、下一篇</h2>
+
+    <p>证据拿到了。但在拿它说话之前，还有一条纪律要先立住——</p>
+
+    <p>而这可能是整个 RAG 里最重要的一条：<strong>零证据时不要生成。</strong></p>
+
+    <p>下一篇讲生成：提示词里放什么、引用怎么绑、以及为什么「没找到」这句话必须由系统来说，而不是由模型来说。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
