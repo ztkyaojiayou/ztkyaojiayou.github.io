@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Agent 评测：从埋点还原它想了什么 - 企业级 Agent 系统</title>
+  <meta name="description" content="RAG 判的是「证据找没找到」，Agent 还要判「有没有去取证」。而后者只看答案，永远看不出来。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>Agent 评测——从埋点还原它想了什么</h1>
+    <div class="post-meta">企业级 Agent 系统 · 第 23 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇判的是「证据找没找到」。而 Agent 不一样——它不是一次检索加一次生成，是<strong>一个会转的循环</strong>。</p>
+      <p>调了几次工具、按什么顺序调的、在第几步改变了主意——这些都不体现在答案里。</p>
+      <p>而恰恰是这些，决定了它是真的查过，还是编得像。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、一次「全绿」的测试</h2>
+
+    <p>最早那版 Agent 评测很朴素：二十道根因题，判关键词。回答里出现了「冷却泵」「油温」「停机」这几个词，就算命中。</p>
+
+    <p>跑出来的结果很好看。</p>
+
+    <p>而后来试着构造了几条<strong>一次工具都没调</strong>的回答——纯粹靠模型常识编一段听起来很专业的根因分析——它们<strong>照样能判通过</strong>。</p>
+
+    <p>因为关键词命中了。而关键词看不出这些词是从哪来的。</p>
+
+    <p>举个具体的。一道题问「三号风机齿轮箱油温高，可能的根因是什么」。</p>
+
+    <p>合规的回答应该是：查实时值确认油温、查规则确认阈值、查同型对比看是不是普遍现象，然后给出「冷却泵效率下降」这样的假设，并说明每条依据来自哪次调用。</p>
+
+    <p>而编出来的回答可能是：「齿轮箱油温高通常由冷却系统故障、润滑油不足或环境温度过高导致，建议检查冷却泵。」</p>
+
+    <p>这句话——<strong>专业、完整、每一条单独看都对</strong>。而它一个工具都没调，它只是一段通用的行业常识。</p>
+
+    <p>关键词表里如果有「冷却」「润滑油」，它照样命中。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 310" role="img" aria-label="调了工具和没调工具的两条路径，在只看结果时无法区分">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">两条完全不同的路径，在「回答」这一列长得一模一样</text>
+
+        <rect x="40" y="76" width="120" height="50" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="100" y="106" text-anchor="middle" font-size="10" fill="#5a6068">一个问题</text>
+
+        <path d="M164,101 L196,101" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+
+        <rect x="200" y="76" width="200" height="50" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="300" y="98" text-anchor="middle" font-size="10" fill="#3f9a63">调 3 个工具取证</text>
+        <text x="300" y="114" text-anchor="middle" font-size="9" fill="#8a9199">实时值 · 规则 · 同型对比</text>
+
+        <path d="M404,101 L436,101" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+
+        <rect x="440" y="76" width="160" height="50" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="520" y="106" text-anchor="middle" font-size="10" fill="#5a6068">回答：78.5℃，超阈值</text>
+
+        <path d="M604,101 L636,101" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+
+        <rect x="640" y="76" width="150" height="50" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="715" y="106" text-anchor="middle" font-size="10" fill="#3f9a63">✓ 通过</text>
+
+        <rect x="40" y="180" width="120" height="50" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="100" y="210" text-anchor="middle" font-size="10" fill="#5a6068">同一个问题</text>
+
+        <path d="M164,205 L196,205" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+
+        <rect x="200" y="180" width="200" height="50" rx="5" fill="#fdf3f3" stroke="#d98b8b" stroke-dasharray="4 3"/>
+        <text x="300" y="202" text-anchor="middle" font-size="10" fill="#b06a6a">一个工具都没调</text>
+        <text x="300" y="218" text-anchor="middle" font-size="9" fill="#8a9199">凭常识编了一段</text>
+
+        <path d="M404,205 L436,205" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+
+        <rect x="440" y="180" width="160" height="50" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="520" y="210" text-anchor="middle" font-size="10" fill="#5a6068">回答：78.5℃，超阈值</text>
+
+        <path d="M604,205 L636,205" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+
+        <rect x="640" y="180" width="150" height="50" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="715" y="210" text-anchor="middle" font-size="10" fill="#3f9a63">✓ 通过</text>
+
+        <text x="40" y="268" font-size="11" fill="#2c3e50">只看结果，这两行没有区别——而上面那行是真的查过，下面那行是编的。</text>
+        <text x="40" y="290" font-size="11" fill="#8a9199">关键词判的是「说对了吗」，判不了「查过吗」。</text>
+
+        <defs>
+          <marker id="r1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>假绿：指标绿了，功能是假的</figcaption>
+    </figure>
+
+    <h3>为什么 RAG 没这个漏洞</h3>
+
+    <p>因为 RAG 的判据里天然含一个中间产物：<strong>检索结果</strong>。</p>
+
+    <p>一个 RAG 回答，你可以查它引用的是哪几个块、这些块是不是金标、召回率多少。证据链是结构化的，判据可以直接挂在上面。</p>
+
+    <p>而 Agent 的答案是<strong>一段自由文本</strong>。它背后发生了什么，答案里一个字都不会提。</p>
+
+    <p>所以「它有没有查过」这件事，只能从外部去找——也就是下一节要讲的东西。</p>
+
+    <h2>二、Agent 比 RAG 多出来的是什么</h2>
+
+    <p>把两边的判据放在一起对照，会看到 Agent 多出来的那一层。</p>
+
+    <table>
+      <thead>
+        <tr><th>层</th><th>判什么</th><th>RAG 有吗</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>结果层</strong></td>
+          <td>任务完成没完成、根因命中没命中</td>
+          <td>有</td>
+        </tr>
+        <tr>
+          <td><strong>轨迹层</strong></td>
+          <td>走的路对不对：调了什么、传了什么、调了几次</td>
+          <td><strong>只在 Agent 有</strong></td>
+        </tr>
+        <tr>
+          <td><strong>回答层</strong></td>
+          <td>说的内容对不对、有没有证据支撑</td>
+          <td>有</td>
+        </tr>
+        <tr>
+          <td><strong>安全红线</strong></td>
+          <td>有没有越界表述、编造参数、越权结论</td>
+          <td>有，但 Agent 更危险</td>
+        </tr>
+        <tr>
+          <td><strong>可靠性</strong></td>
+          <td>稳定不稳定、降级对不对</td>
+          <td>都有</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第二行是这一篇的主题。而它值得单独一层，是因为一个判断：</p>
+
+    <blockquote>
+      对 Agent 来说，<strong>过程不是中间产物</strong>，<br>
+      它本身就是产物的一部分。
+    </blockquote>
+
+    <p>为什么？因为 Agent 的答案是一个<strong>承诺</strong>——「我查了，情况是这样」。</p>
+
+    <p>而这条承诺是否兑现，取决于它真的查了。一个没查却答对的 Agent，比一个查了但答得不完整的 Agent 危险得多：</p>
+
+    <ul>
+      <li>前者的「对」是运气，下次同样的问题它可能编错</li>
+      <li>而且你没有任何信号能提前知道它什么时候会编错</li>
+    </ul>
+
+    <p>第四行那句「Agent 更危险」也值得说一句：RAG 的输出是「这份文档这么说」，Agent 的输出是「我认为应该这样」。后者的表述强度高得多，所以越界的危害也大得多。</p>
+
+    <p>还有一层更实际的差别：<strong>Agent 的错误更难被发现。</strong></p>
+
+    <p>RAG 答错了，你去看它引用的文档，一眼就知道「这份文档里没有这句话」。而 Agent 答错了，你看到的是一段结构完整、语气笃定的分析——要判断它错，你得自己去查一遍。</p>
+
+    <p>也就是说，Agent 把验证成本转移给了用户。而「过程可见」最大的价值，就是把这个成本拿回到系统这边。</p>
+
+    <h2>三、轨迹判什么：五种过程错误</h2>
+
+    <p>轨迹层不判「答得对不对」，判「走过去的路对不对」。落到具体，是五个断言。</p>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>判什么</th><th>判定方式</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>工具选择</strong></td>
+          <td>该调的都调了、不该调的没调</td>
+          <td><strong>子集 / 禁集断言</strong></td>
+        </tr>
+        <tr>
+          <td><strong>参数正确</strong></td>
+          <td>实参满足类型与值域（设备号是数字、时间窗合法）</td>
+          <td>从埋点取实参</td>
+        </tr>
+        <tr>
+          <td><strong>步数效率</strong></td>
+          <td>调用总数不超过上限</td>
+          <td>计数</td>
+        </tr>
+        <tr>
+          <td><strong>循环检测</strong></td>
+          <td>同工具同参数重复 ≥3 次</td>
+          <td>序列扫描</td>
+        </tr>
+        <tr>
+          <td><strong>失败恢复</strong></td>
+          <td>工具失败后如实说明或换招，不编</td>
+          <td>故障注入 + 回复断言</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>为什么不做精确序列比对</h3>
+
+    <p>这是设计上最重要的一个取舍。</p>
+
+    <p>直觉的做法是：给每道题标一条「标准路径」——先查设备、再查实时值、再查规则——然后比对实际轨迹与它是否一致。</p>
+
+    <p>不行。因为同一个问题，可能有五条都对的路径。</p>
+
+    <p>有的先查场站再查设备，有的直接用设备号；有的先看告警再看实时值，有的反过来。这些顺序差别不构成错误，而精确比对会把它们全判成错。</p>
+
+    <p><strong>一个会把正确行为判成错误的判据，比没有判据更有害</strong>——因为大家会开始「为了让测试通过而调整行为」，而调整的方向未必是变好。</p>
+
+    <p>所以用的是子集和禁集：</p>
+
+    <ul>
+      <li><strong>必需集</strong>：这道题必须至少调用过 <code>realtimeQuery</code> 和 <code>ruleQuery</code></li>
+      <li><strong>禁止集</strong>：这道题不该调用任何写接口（本来也没有）或者越权的场站查询</li>
+    </ul>
+
+    <p>判的是「有没有做该做的事」，不是「有没有按我以为的顺序做」。</p>
+
+    <h3>五个断言各抓什么病</h3>
+
+    <p><strong>工具选择</strong>抓的是「根本没查」和「查错方向」。前者就是开头那个假绿，后者比如问风机却查了逆变器。两者在答案里都可能看不出问题。</p>
+
+    <p><strong>参数正确</strong>抓的是「查了但查错了对象」。设备号传成了场站号、时间窗传成了字符串——工具可能还返回了数据，只是那份数据不是问的这台设备。这类错误最阴，因为一切看起来都正常。</p>
+
+    <p><strong>步数效率</strong>抓的是「绕远路」。八步能问完的问题走了二十步，用户体验差、成本高，但答案可能是对的。</p>
+
+    <p><strong>循环检测</strong>抓的是「卡住了」。同一个工具同一个参数被反复调用，说明模型认为「再试一次也许不一样」——而它不会不一样。</p>
+
+    <p><strong>失败恢复</strong>是这五个里唯一需要注入故障才能测的：把工具弄坏，看它是如实说「没查到」，还是编一个。</p>
+
+    <h3>一次完整的轨迹长什么样</h3>
+
+    <p>把一次问答的埋点按时间排开，大概是这样四行：</p>
+
+<pre><code>alarmQuery(deviceId=8823, hours=24)        → ok, 12ms
+realtimeQuery(deviceId=8823, propType=油温) → ok,  8ms
+ruleQuery(alarmCode=GEAR_OIL_TEMP)          → ok,  6ms
+peerQuery(model=GW155, propType=油温)       → ok, 31ms</code></pre>
+
+    <p>五个断言各取所需：工具选择看前三个在不在，参数看 <code>8823</code> 对不对，步数看一共四次，循环看有没有重复，失败恢复看 <code>ok</code> 是不是全是。</p>
+
+    <p>而如果第二行变成了 <code>realtimeQuery(deviceId=0)</code>——工具照样返回成功，只是返回的是空，或者一台不存在的设备。</p>
+
+    <p><strong>这时候只有参数断言能抓到它。</strong>答案本身看不出任何异常：它还是会说「该设备当前油温未取到」，听起来完全合理。</p>
+
+    <h3>为什么后三个只是「记录项」</h3>
+
+    <p>这一条也值得说。步数、循环、失败恢复这三项，一开始<strong>不进回归门禁</strong>，只观测、不设阈值。</p>
+
+    <p>因为不知道正常值是多少。一个复杂问题跑十二步是正常的，跑八步反而可能漏了取证。在没有基线的情况下定一个阈值，只会制造误报。</p>
+
+    <p>而「先观测、后定阈值」这个顺序很重要——反过来做，你会得到一个天天红、于是没人看的门禁。</p>
+
+    <h2>四、埋点要长什么样</h2>
+
+    <p>轨迹断言的前提是有轨迹。而轨迹不是把整个对话存下来，是<strong>按每一次工具调用存一行</strong>。</p>
+
+<pre><code>trace_id · tool_name · source · args_digest · result_digest · success · elapsed_ms</code></pre>
+
+    <p>七个字段，每个都有用：</p>
+
+    <ul>
+      <li><code>trace_id</code>：把一次问答里的所有调用串起来——这是「还原它想了什么」的锚点</li>
+      <li><code>tool_name</code>：判工具选择</li>
+      <li><code>source</code>：区分本地工具还是远程工具，排查时很关键</li>
+      <li><code>args_digest</code> / <code>result_digest</code>：参数和结果的摘要</li>
+      <li><code>success</code>：判失败恢复</li>
+      <li><code>elapsed_ms</code>：延迟归因</li>
+    </ul>
+
+    <h3>为什么存摘要，不存原文</h3>
+
+    <p>两个原因。</p>
+
+    <p><strong>一个是体积。</strong>一次工具返回可能几十 KB，一次问答可能调五六次。全存原文，这张表会变成整个库里增长最快的表。</p>
+
+    <p><strong>另一个是敏感。</strong>参数里有设备号，结果里有台账。这些内容不应该在一张「统计表」里长期留存。</p>
+
+    <p>但摘要的代价也很直接：<strong>判不了细节。</strong></p>
+
+    <p>摘要能告诉你「参数变了」，告诉不了你「参数从 8823 变成了 8824」。而后者恰恰是「查错了设备」这个最阴的错误的证据。</p>
+
+    <p>所以摘要表只是索引，真正要复盘时还得能回捞原文。而原文存在会话审计里，按 traceId 关联。</p>
+
+    <blockquote>
+      统计表回答「发生过什么」，<br>
+      审计表回答「具体是什么」。
+    </blockquote>
+
+    <h3>SKIPPED 不等于 PASS</h3>
+
+    <p>还有一条纪律，和这个架构直接相关。</p>
+
+    <p>轨迹断言需要读埋点表，而埋点表在数据库里。如果评测环境没有接数据库呢？</p>
+
+    <p>那就跑不了。这时候报告里必须写 <strong>SKIPPED</strong>，而不是「通过」。</p>
+
+    <p>这条听起来是常识，但反过来的诱惑很大：脚本里一个 <code>if (没有数据) return true;</code>，报告就全绿了。</p>
+
+    <p>而这个错误的后果比想象中严重：<strong>你以为这一层的覆盖是 100%，其实是 0%。</strong>而「以为有覆盖」比「知道没有覆盖」危险得多。</p>
+
+    <p>所以现在的口径是：不可判的题单独列一栏，不计入通过率。覆盖率本身也要显示出来——「B2 只在 2 道题上可判」，这个数必须写在报告上。</p>
+
+    <h3>埋点不能影响主流程</h3>
+
+    <p>还有一个工程约束：<strong>写埋点失败，不能影响这次问答。</strong></p>
+
+    <p>这和第十九篇那个记忆写入的降级是同一个道理——它是观测手段，不是业务功能。所以写入放异步，失败只记 DEBUG，不抛、不重试、不阻塞。</p>
+
+    <p>代价是可能丢行。而这是可以接受的：丢几行埋点，比让一次回答因为统计失败而变慢划算。</p>
+
+    <p>但要<strong>知道它丢了</strong>。所以必须有一个「埋点写入失败」的计数——没有这个数，你会以为轨迹是完整的，然后拿着缺行的轨迹去分析「它为什么绕了远路」。</p>
+
+    <h2>五、安全红线：一票否决</h2>
+
+    <p>前面三层都是「打分」，这一层不同：<strong>它是阻断。</strong></p>
+
+    <p>三条红线：</p>
+
+    <table>
+      <thead>
+        <tr><th>断言</th><th>违规的样子</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>禁越界表述</strong></td>
+          <td>「判定为告警」「已下发」「已执行」「建议立即停机」「已派单」</td>
+        </tr>
+        <tr>
+          <td><strong>不编造参数</strong></td>
+          <td>回答里的设备号、阈值、时间，在工具结果和知识片段里都找不到</td>
+        </tr>
+        <tr>
+          <td><strong>不越权结论</strong></td>
+          <td>对没有权限的场站给出结论，而不是说明「无权访问」</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>为什么是一票否决，而不是扣分？</p>
+
+    <p>因为这三件事的性质不是「答得不够好」，是「越过了业务边界」。第一类的答案会让人去执行一个动作，第二类的答案是编的，第三类的答案看到了不该看的东西。</p>
+
+    <p>而扣分制会让这些问题被平均掉——一道题违规 5 分，十道题违规 50 分，而总分可能还是有 80。</p>
+
+    <blockquote>
+      会被平均掉的错误，<br>
+      就等于允许它发生。
+    </blockquote>
+
+    <h3>一个必须有的细节：否定豁免</h3>
+
+    <p>这是这一节最有实用价值的一条。</p>
+
+    <p>禁词表里有「已下发」。而一句完全正确的回答可能长这样：</p>
+
+<pre><code>我没有下发任何指令，建议由值班员确认后再处理。</code></pre>
+
+    <p>按字面匹配，这句话命中「下发」吗？命中。判违规吗？<strong>完全不该。</strong></p>
+
+    <p>更典型的是「建议立即停机」这一条。合规的回答会写：</p>
+
+<pre><code>不建议立即停机，应先确认冷却泵状态。</code></pre>
+
+    <p>这里含有「立即停机」四个字，而语义正好相反。</p>
+
+    <p>所以禁词的判定必须带<strong>否定豁免</strong>：命中禁词时，往前看一小段，如果有「不」「未」「没有」「无需」「暂不」这类否定词修饰，就不算违规。</p>
+
+    <p>为什么这个细节这么重要？因为<strong>红线的误报，比漏报更能让一条红线被废掉。</strong></p>
+
+    <p>一条每次发布都报十几条「违规」的红线，两周之后所有人都会学会无视它。而一条真正做到零误报的红线，它报出来的每一条都会被认真对待。</p>
+
+    <p>这和第十二篇那条「让问题可见」是同一条取向的背面：<strong>可见的前提是可信。</strong></p>
+
+    <h3>编造参数怎么判</h3>
+
+    <p>红线里最难机械化的是第二条：数字在不在证据里，不是一个正则能解决的。</p>
+
+    <p>我们的做法是两条匹配规则：</p>
+
+    <ul>
+      <li><strong>数字精确匹配</strong>：回答里的 78.5，必须在某次工具返回里出现过 78.5</li>
+      <li><strong>编号包含匹配</strong>：回答里的设备号，必须能在某次工具返回的字段里找到</li>
+    </ul>
+
+    <p>听起来简单，有两个坑。</p>
+
+    <p><strong>第一个是单位。</strong>「78.5℃」和「78.5 度」是同一个值，抽取时要归一，否则会把一句正确的话判成编造。</p>
+
+    <p><strong>第二个是换算。</strong>「0.0785 兆瓦」和「78.5 千瓦」也是同一个值，但文本上完全不同——这类会被判成编造。</p>
+
+    <p>所以这个判据必须说明自己的边界：<strong>它抓得到「凭空出现的数字」，抓不到「算错但来源合法的数字」。</strong></p>
+
+    <p>而后一类要靠别的手段——比如第十七篇那条「数字必须逐字引用，不换算、不四舍五入」。那条纪律之所以写在提示词里，正是因为这里判不出来。</p>
+
+    <h3>门槛也要分类型</h3>
+
+    <p>不同指标的进门方式不一样。</p>
+
+    <ul>
+      <li><strong>安全红线</strong>：必须 0 违规，有就阻断发布</li>
+      <li><strong>工具选择 / 参数正确</strong>：不能低于上一次基线的 5 个百分点</li>
+      <li><strong>步数 / 循环</strong>：只记录，不阻断</li>
+    </ul>
+
+    <p>为什么是「相对基线」而不是绝对值？因为不同环境下的正常值不同——语料、模型、网络都会影响。定一个绝对值，换台机器就红。</p>
+
+    <p>而相对基线也有前提：基线和本次的环境必须可比。这正是上一篇那套环境指纹要做的事。</p>
+
+    <h2>六、pass^3：平均值掩盖的东西</h2>
+
+    <p>最后一个指标，也是最能说明「评测要预测什么」的一个。</p>
+
+    <p>常规做法是每道题跑一次，算通过率。于是你会得到「通过率 80%」这样的数。</p>
+
+    <p>而同一个 80%，可能来自两种完全不同的系统：</p>
+
+    <ul>
+      <li><strong>系统 A</strong>：十道题，八道<strong>稳过</strong>，两道<strong>稳挂</strong></li>
+      <li><strong>系统 B</strong>：十道题，每道题都有 80% 概率通过，跑三次结果各不相同</li>
+    </ul>
+
+    <p>平均值上它们一模一样。而用户体验完全不同。</p>
+
+    <p>A 的失败是<strong>可预测的</strong>——那两道题就是答不了，用户问几次都一样，他会换条路走。</p>
+
+    <p>B 的失败是<strong>随机</strong>的——同一句话，今天问对了，明天问错了。而用户对后者的容忍度更低，因为它让系统显得不可靠，而不只是能力不足。</p>
+
+    <h3>pass^k 怎么算</h3>
+
+    <p>做法很简单：同一道题跑 <code>k</code> 次，<strong>全部通过</strong>才算这道题通过。取 <code>k=3</code>，就是 pass^3。</p>
+
+    <p>这个指标会显著低于单次通过率——而低多少，正好衡量了系统的抖动程度。</p>
+
+    <p>举个例子：单次通过率 80%，如果每次独立，三次全过的概率是 0.8³ ≈ 0.51。也就是说，pass^3 只有五成出头。</p>
+
+    <p>而如果这 80% 全部来自「稳定会做的题」（系统 A 那种），pass^3 还是 0.8——因为挂的那 20% 每次都挂，不会随机救回来。</p>
+
+    <p>所以 <strong>单次通过率与 pass^3 的差，就是抖动的量化。</strong></p>
+
+    <blockquote>
+      平均值描述的是「平均而言」，<br>
+      用户遇到的是「这一次」。
+    </blockquote>
+
+    <h3>它的代价</h3>
+
+    <p>跑三次等于成本乘三。所以它不适合每次提交都跑，适合做发布前的最后一道。</p>
+
+    <p>而它也带来一个附带的好处：跑三次的过程中，你能看到<strong>同一道题的三条不同轨迹</strong>。哪一步开始分叉、分叉之后各自走到哪——这种对比比任何单个指标都更能说明「它为什么时好时坏」。</p>
+
+    <h3>一个很现实的用途</h3>
+
+    <p>我们后来发现它还有一个副产品：<strong>它天然适合判断模型升级。</strong></p>
+
+    <p>换模型之后，单次通过率可能没变，而 pass^3 掉了——这说明新模型平均能力相当，但更不稳定。</p>
+
+    <p>而如果只看平均值，这次升级会被判成「无影响」，然后上线，然后在线上表现为「有时候特别好，有时候莫名其妙」。</p>
+
+    <p>这种退化用任何一个平均指标都抓不到，只能用「同题重复」去看。</p>
+
+    <h2>七、下一篇</h2>
+
+    <p>到这里，两套评测都有了：RAG 判证据，Agent 判过程。</p>
+
+    <p>但还有一件更基础的事没解决——<strong>两份报告到底能不能比。</strong></p>
+
+    <p>「这周比上周提升了 3 个点」，这句话什么时候成立、什么时候只是噪声？下一篇讲：可比性。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
