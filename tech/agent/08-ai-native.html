@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>AI 原生还是 AI 外挂：这套系统到底新在哪 - 企业级 Agent 系统</title>
+  <meta name="description" content="两个系统都能听懂问题、都能查数据。区别要关掉 AI 才看得出来——一个少个按钮，一个产品不成立。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>AI 原生还是 AI 外挂——这套系统到底新在哪</h1>
+    <div class="post-meta">企业级 Agent 系统 · 第 8 篇</div>
+
+    <div class="takeaway">
+      <p>「我们做了个 AI 系统」这句话现在几乎不值钱——报表页加个总结按钮也叫，我们这套也叫。</p>
+      <p>但这两件事的差别，比「用了什么模型」大得多。判断标准只有一条：<strong>把 AI 拿掉，剩下的是什么。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、两种东西，演示时看起来一样</h2>
+
+    <p>把两个系统并排放，问同一个问题：「三号风机现在什么情况？」</p>
+
+    <p>两个都能听懂，都能返回油温、告警、最近趋势——甚至排版都差不多。</p>
+
+    <p>所以演示的时候，观众分不出区别。真正能分出区别的那一刻，是把 AI 关掉之后：</p>
+
+    <ul>
+      <li>第一个系统：少一个功能，页面还在，流程照走。</li>
+      <li>第二个系统：<strong>什么都不剩了。</strong>因为它除了回答这个问题，本来也没别的入口。</li>
+    </ul>
+
+    <p>这就是「AI 外挂」和「AI 原生」最朴素的分界。<strong>前者把 AI 当成一个功能，后者把 AI 当成主干。</strong></p>
+
+    <p>打个比方：一个是把计算器放在办公桌上，要算的时候按两下；一个是把方向盘交出去，你说去哪，它自己决定走哪条路、在哪儿拐弯。前者你随时可以合上盖子，工作照做；后者合上盖子，车就不走了。</p>
+
+    <p>演示之所以分不出，是因为演示只需要展示「它能回答」。而这两种形态的差别，要等它遇到一个<strong>没被预先想到的问题</strong>时才会显出来。</p>
+
+    <p>这也是为什么不少项目会在这里骗过自己：演示通过了、验收通过了，上线三个月没人用。问题不在模型，在形态——用户试了两次就发现，它其实还是那个页面。</p>
+
+    <h2>二、判据一：控制流在谁手里</h2>
+
+    <p>这是三条判据里最硬的一条。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="AI 外挂与 AI 原生的控制流对比">
+        <text x="40" y="28" font-size="12" fill="#2c3e50">同样是「能查数据」，控制流的方向完全不同</text>
+
+        <text x="40" y="62" font-size="11" fill="#b06a6a">AI 外挂：业务决定何时调 AI</text>
+
+        <rect x="40" y="76" width="76" height="34" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="78" y="98" text-anchor="middle" font-size="10" fill="#5a6068">用户</text>
+
+        <path d="M120,93 L152,93" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#a1)"/>
+        <text x="136" y="86" text-anchor="middle" font-size="8" fill="#8a9199">点</text>
+
+        <rect x="156" y="76" width="90" height="34" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="201" y="98" text-anchor="middle" font-size="10" fill="#2c3e50">业务页面</text>
+
+        <path d="M250,93 L282,93" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#a1)"/>
+
+        <rect x="286" y="76" width="90" height="34" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="331" y="98" text-anchor="middle" font-size="10" fill="#2c3e50">业务服务</text>
+
+        <path d="M380,93 L412,93" stroke="#c9cfd8" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#a2)"/>
+        <text x="396" y="86" text-anchor="middle" font-size="8" fill="#8a9199">可选</text>
+
+        <rect x="416" y="76" width="80" height="34" rx="5" fill="#f5f6f8" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="456" y="98" text-anchor="middle" font-size="10" fill="#5a6068">AI</text>
+
+        <line x1="40" y1="132" x2="920" y2="132" stroke="#e3e6ec"/>
+
+        <text x="40" y="164" font-size="11" fill="#3f9a63">AI 原生：模型决定何时调业务</text>
+
+        <rect x="40" y="180" width="76" height="34" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="78" y="202" text-anchor="middle" font-size="10" fill="#5a6068">用户</text>
+
+        <path d="M120,197 L152,197" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#a1)"/>
+        <text x="136" y="190" text-anchor="middle" font-size="8" fill="#8a9199">说</text>
+
+        <rect x="156" y="180" width="110" height="34" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="211" y="202" text-anchor="middle" font-size="10" fill="#3f9a63">Agent 循环</text>
+
+        <path d="M270,197 L302,197" stroke="#3f9a63" stroke-width="1.5" marker-end="url(#a3)"/>
+        <text x="286" y="190" text-anchor="middle" font-size="8" fill="#3f9a63">选</text>
+
+        <rect x="306" y="180" width="86" height="34" rx="5" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="349" y="202" text-anchor="middle" font-size="10" fill="#c5851a">工具</text>
+
+        <path d="M396,197 L428,197" stroke="#3f9a63" stroke-width="1.3" marker-end="url(#a3)"/>
+
+        <rect x="432" y="180" width="96" height="34" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="202" text-anchor="middle" font-size="10" fill="#2c3e50">存量系统</text>
+
+        <path d="M306,228 L396,228" stroke="#c5851a" stroke-width="1.1" stroke-dasharray="3 2" marker-end="url(#a4)"/>
+        <text x="351" y="242" text-anchor="middle" font-size="8" fill="#8a9199">结果回灌，再决定下一步</text>
+
+        <text x="600" y="180" font-size="10" fill="#8a9199">左边那条虚线是可选的，</text>
+        <text x="600" y="198" font-size="10" fill="#8a9199">右边那个循环是主流程。</text>
+        <text x="600" y="222" font-size="10" fill="#2c3e50">这就是「谁决定下一步」的区别。</text>
+
+        <text x="40" y="284" font-size="11" fill="#2c3e50">判据：去掉中间那个循环，系统还成立吗？</text>
+
+        <defs>
+          <marker id="a1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="a2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#c9cfd8"/>
+          </marker>
+          <marker id="a3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+          <marker id="a4" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+            <path d="M0,0 L6,3 L0,6 z" fill="#c5851a"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>一个的 AI 是终点，一个的 AI 是起点</figcaption>
+    </figure>
+
+    <h3>AI 外挂长什么样</h3>
+
+    <p>用户在报表页点一个「AI 总结」按钮，后端收到请求，把当前这页数据拼成提示词，调一次模型，把返回的几百字渲染出来。</p>
+
+    <p>问一句：<strong>谁决定调模型？</strong>是那个按钮的点击事件。业务代码写的是一条确定的路径：点 → 取数 → 调模型 → 展示。</p>
+
+    <p>模型在这里能做什么？它只能处理你给它的那段数据。它看不到别的，也调不动别的。</p>
+
+    <h3>AI 原生长什么样</h3>
+
+    <p>用户说一句话，系统把「有哪些工具」和这句话一起交给模型。模型决定：先查设备、再查实时值、必要时查规程。查完一步，看结果，再决定下一步。</p>
+
+    <p>问同样一句：<strong>谁决定下一步？</strong>是模型。</p>
+
+    <p>而业务代码里，<strong>没有任何一处写着「第一步查 A，第二步查 B」</strong>。它只提供了「能查 A」和「能查 B」这两个能力，以及它们各自的说明。</p>
+
+    <p>这就是差别：前者的流程写在代码里，后者的流程在运行时才长出来。</p>
+
+    <p>有人会追问：那我把流程写成配置，让它按配置走，也算运行时决定吧？</p>
+
+    <p>不算。因为配置里的路径是你<strong>事先枚举完</strong>的——你穷举了所有可能，然后让它在里面挑一条。而模型能在你没枚举过的地方做选择，这正是它值钱的地方，也是它危险的地方。</p>
+
+    <h3>我们这套的具体证据</h3>
+
+    <p>ReAct 循环里，模型每一轮看到的都是「问题 + 到目前为止的观察 + 工具清单」。它拿不到「第几步该做什么」这条信息，只有「有什么能用」。</p>
+
+    <p>结果就是：同一个问题，两次运行可能走出不同路径——第一次先查实时值再查规程，第二次反过来。这在 AI 外挂里是不可想象的，因为路径写死了。</p>
+
+    <p>这种不确定性是代价，也是它能处理长尾的原因。<strong>路径固定，就只能处理你想到过的问题。</strong></p>
+
+    <p>那能不能两者兼得——既固定主流程，又在关键分叉处让模型决定？</p>
+
+    <p>能，那就是「工作流 + 局部 Agent」。它确实存在，也确实好用。但要清楚它和 AI 原生的区别：<strong>主干还是你写的，模型只在几个预设的节点上发挥作用。</strong>这没问题，只是别把它叫作原生。</p>
+
+    <p>而且这条路有一个隐性的天花板：那几处分叉点，是你判断「这里需要灵活性」之后放的。而真实的长尾，恰恰出现在你没想到要留口子的地方。</p>
+
+    <h2>三、判据二：业务能力怎么组织</h2>
+
+    <p>控制流一变，业务能力的组织方式也得跟着变——这一条最容易被低估。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>AI 外挂</th><th>AI 原生</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>业务能力的形态</strong></td>
+          <td>还是 service 方法，AI 只是另一个调用者</td>
+          <td>被重组成<strong>工具</strong>：名字、描述、参数结构</td>
+        </tr>
+        <tr>
+          <td><strong>描述写给谁看</strong></td>
+          <td>没人看，Java 方法名+注释就够了</td>
+          <td><strong>写给模型看</strong>，它靠这个决定选不选</td>
+        </tr>
+        <tr>
+          <td><strong>能不能直接用</strong></td>
+          <td>能，接口开箱即用</td>
+          <td>不能，得先抹平一批差异</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第三条值得展开。一个后端接口通常长这样：分页参数叫 <code>page</code> 还是 <code>pageNo</code>、返回体包了三层、错误码是数字、时间字段有格式要求。</p>
+
+    <p><strong>这些接口没法直接当工具用。</strong>不是技术上不行，是模型会用错。它不知道要展开哪一层，也不知道那个参数该传什么。</p>
+
+    <p>所以 AI 原生系统里，业务能力必须被<strong>重新描述一遍</strong>——这一步的工作量，往往比写核心逻辑还大。</p>
+
+    <p>而且描述的粒度也不一样。我们那十二个工具是按「运维人员会怎么问」拆的，不是按「后端有哪些接口」拆的。（第 13 篇会细讲。）</p>
+
+    <h3>一个具体的对比</h3>
+
+    <p>工具描述大概长这样：</p>
+
+<pre><code>名字：alarmQuery
+描述：查询指定场站或设备的告警记录，支持按时间范围、级别过滤。
+      适用于回答「有没有告警」「最近报警了吗」这类问题。
+参数：stationId（必填）、deviceId（可选）、startTime、endTime、level</code></pre>
+
+    <p>而它背后的后端接口，可能叫 <code>/api/v1/alarm/page</code>，参数是 <code>pageNum</code> / <code>pageSize</code> / <code>beginAt</code> / <code>endAt</code> / <code>alarmLevel</code>。</p>
+
+    <p><strong>这两个东西之间的差距，就是适配层的全部工作量。</strong>而且这个工作有个特点：写得太潦草，模型就会选错；写得啰嗦，又会挤占上下文。</p>
+
+    <p>一个推论：AI 原生系统的能力上限，很大程度上由<strong>描述质量</strong>决定，而不是由模型能力决定。同一个模型，描述含糊就乱选，描述清楚就选对。所以我们后来把「写清楚工具描述」当成一项独立的工作来做。</p>
+
+    <p>描述写不好会怎样？三种典型症状：</p>
+
+    <ul>
+      <li><strong>选错工具</strong>——两个工具的边界没划清，模型在两个之间反复横跳</li>
+      <li><strong>该调不调</strong>——描述里没写适用场景，模型觉得不需要查</li>
+      <li><strong>参数瞎填</strong>——只说了「传场站」，没说传名字还是编号</li>
+    </ul>
+
+    <p>这三种都不是「模型不行」，是「说明书不行」。而它们往往一起出现，因为根源是同一个：<strong>写描述的人，脑子里想的是接口，不是问法。</strong></p>
+
+    <h2>四、判据三：把 AI 拿掉会怎样</h2>
+
+    <p>这是最快的一条检验，自己就能做。</p>
+
+    <p>AI 外挂：把按钮删掉，页面照常，业务流程一步不少。用户可能根本没注意到它消失。</p>
+
+    <p>AI 原生：删掉之后剩下什么？一堆能查数据的接口——而那不是一个产品，那是一个 SDK。</p>
+
+    <blockquote>
+      AI 外挂的「最小可交付」，不包含 AI；<br>
+      AI 原生的「最小可交付」，必须包含模型。
+    </blockquote>
+
+    <p>这句话也可以反着用来做需求评审：如果一个需求说「给这个系统加上 AI」，那就问一句——<strong>加完之后，把 AI 拿掉，这东西还能用吗？</strong>能用，那它多半就是个外挂，别按原生的期待去组织团队和投入。</p>
+
+    <p>还有一种情况会让判断变难：AI 只占一小部分，但它是<strong>唯一能让整个流程跑通</strong>的那一小部分。</p>
+
+    <p>比如一个自动生成巡检报告的流程：公式算数据、模板排版、模型只写结论段。拿掉模型，报告还能生成，只是少了结论——那它算外挂。</p>
+
+    <p>判断标准始终是「拿掉之后这件事还成不成立」，而不是「AI 占多少比例」。</p>
+
+    <p>反过来，也有一种情况会让「外挂」被误认成「原生」：系统做了一堆对话入口，但每个入口背后还是一条写死的流程。</p>
+
+    <p>用户问「三号风机怎么样」，它走 A 流程；问「有没有告警」，它走 B 流程。看起来什么都能问，实际上是在做<strong>意图分类</strong>——分对了走流程，分错了就答非所问。</p>
+
+    <p>这种系统的特征是：你只要换个问法，它就不认识了。而真正原生的系统，换十种问法都能走通，因为路径是它自己拼的。</p>
+
+    <h2>五、那条必须老实的边界</h2>
+
+    <p>说到这里，有个问题绕不开：<strong>我们是外挂了一层</strong>——存量系统一行没改，AI 的能力长在它外面。</p>
+
+    <p>那还算 AI 原生吗？</p>
+
+    <p>算。因为「AI 原生」形容的是<strong>这一层的组织方式</strong>，不是整个公司的系统。</p>
+
+    <blockquote>
+      准确的说法是：<br>
+      AI 原生的增量层，长在传统的底座上。
+    </blockquote>
+
+    <p>判据还是那三条，只不过检验范围限定在新做的这一层里：这一层里，控制流在模型手里吗？业务能力被重组成工具了吗？拿掉模型，这一层还成立吗？三个答案都是「是」。</p>
+
+    <p>而且这个「外挂」恰恰是对的。如果为了做到「原生」去重写存量系统，那会变成另一个项目——一个大概率做不成的项目。存量系统里有几万行业务逻辑、几年的运维经验，它们的价值不在于「是不是 AI 写的」。</p>
+
+    <p>再往深一层说：存量系统里沉淀的不只是代码，是<strong>几年的业务规则和运维经验</strong>。那些规则写在代码里、写在配置里，也写在老师傅的脑子里。重写一遍，意味着把这些重新发现一次——而发现它们的成本，远高于把它们接进来。</p>
+
+    <p>还有一个常见的误解：「原生」不等于「什么都要模型做」。原生说的是<strong>控制流</strong>，不是覆盖面。</p>
+
+    <p>系统里完全可以有大量纯规则、纯算法的部分，它们只是被包成了模型能调用的能力。事实上越关键的计算——阈值判定、功率预测——越应该交给确定性算法。<strong>AI 原生的系统里，模型负责编排，不负责计算。</strong></p>
+
+    <p>下一篇讲架构时，你会看到这套接入方式为什么成立——它和这一篇其实是同一件事的两面。</p>
+
+    <h2>六、光谱：四种形态，不是一个二分</h2>
+
+    <p>严格说，这中间还有别的档位：</p>
+
+    <table>
+      <thead>
+        <tr><th>形态</th><th>特征</th><th>去掉 AI 会怎样</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>AI 功能点</strong></td>
+          <td>一处 AI 能力，比如「生成摘要」按钮</td>
+          <td>少一个按钮</td>
+        </tr>
+        <tr>
+          <td><strong>AI 增强</strong></td>
+          <td>模型嵌在流程里做判断，比如告警去重、异常识别</td>
+          <td>效果变差，但流程还在</td>
+        </tr>
+        <tr>
+          <td><strong>AI 原生层</strong></td>
+          <td><strong>模型是主循环，业务被重组成工具</strong></td>
+          <td>这一层不成立</td>
+        </tr>
+        <tr>
+          <td><strong>AI 原生系统</strong></td>
+          <td>整个产品从设计之初就只有对话入口</td>
+          <td>产品不存在</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>我们在第三档。第四档通常意味着「没有历史包袱」，而企业里几乎没有这种东西。</p>
+
+    <p>顺便说一句，第二档最容易被误认成第三档——因为「AI 增强」听起来也很先进。区别在于控制流：增强是把模型塞进一条已经写好的流程里，原生是让模型来写这条流程。</p>
+
+    <p>这四档也不是成熟度阶梯。不是说第四档一定比第三档好——选择哪一档取决于业务。一个内部的工单系统，做到 AI 增强就到顶了，硬上原生反而更别扭：用户本来就想点两下办完，你非让他说一段话。</p>
+
+    <p>从第二档走到第三档，通常需要三个条件同时具备：问题本身是开放的（没有固定路径）、有足够多的数据接口可调、以及有人能把工具描述写好。缺一条，做出来就会退化成一个更难用的搜索引擎。</p>
+
+    <p>还有一个信号值得留意：<strong>用户有没有开始用自然语言替代点击。</strong>如果做完之后，大家还是开着原来的页面、只是偶尔问一句 AI，那说明它没成为主干。反过来，如果开始有人先问一句再动手，那就是真进去了。</p>
+
+    <p>还有一个更实际的判断：看它<strong>出错时的样子</strong>。</p>
+
+    <p>外挂系统出错，通常是「答得不对」——因为它只处理了你给它的那段数据，错也错在那一小段。</p>
+
+    <p>原生系统出错，往往是「走了不该走的路」——它查了不该查的东西，或者卡在某个循环里出不来。后者的排查难度高一个数量级，这也是为什么这类系统必须有轨迹记录和步数限制。</p>
+
+    <h2>七、为什么这个区分值得单独讲</h2>
+
+    <p>因为它一次性决定了四件事。</p>
+
+    <p><strong>① 架构。</strong>控制流在谁手里，决定了「流程」写在哪。写死在代码里，就是一个 service 编排；长在运行时，就必须提供工具、描述、循环控制。</p>
+
+    <p><strong>② 评测。</strong>功能点测的是准确率——这段摘要好不好。原生系统测的是<strong>轨迹</strong>——它选了哪些工具、几步之内解决、有没有绕圈。这两套指标体系完全不同（第 23 篇）。</p>
+
+    <p><strong>③ 组织期望。</strong>如果对外说是「AI 原生」，但实际上只是加了个按钮，那第一次演示就会露馅——用户会问「那它能帮我查一下上周的告警吗」，而系统答不上来。</p>
+
+    <p><strong>④ 团队能力。</strong>AI 原生要求做后端的人会写「工具描述」——一种介于接口文档和提示词之间的东西。这项能力和写 CRUD 不是一回事，而且没有现成的招聘标准。</p>
+
+    <p>最后一条最容易被忽略，也最难补。很多团队卡住的不是模型选型，是没人能写出「让模型选对」的那句话。</p>
+
+    <p>还可以加一条：<strong>⑤ 期望管理。</strong>如果一开始对外说的是「AI 增强」，后面做出原生形态是惊喜；反过来，先说是原生、结果只是个按钮，第一次演示就会失信。而这个差别，从外面看很难分辨，只能靠内部先想清楚。</p>
+
+    <p>这五条里，前两条是技术债，后三条是组织债——而组织债更难还——它没有排期，也没有验收标准。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>形态定了：AI 原生的增量层，长在传统底座上。那下一个问题就很自然——<strong>这一层具体怎么搭？</strong></p>
+
+    <p>下一篇讲整体架构：一次请求穿过四个角色、十个步骤，以及存量业务系统怎么做到「无痛接上」。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
