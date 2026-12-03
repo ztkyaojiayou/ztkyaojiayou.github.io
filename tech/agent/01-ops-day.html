@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>场站运维的一天：这个系统到底在帮谁 - 企业级 Agent 系统</title>
+  <meta name="description" content="在写任何一行代码之前，先弄清楚一件事：值班员的一天卡在哪里。因为所有设计最终都要回到这个答案上。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>场站运维的一天——这个系统到底在帮谁</h1>
+    <div class="post-meta">企业级 Agent 系统 · 第 1 篇</div>
+
+    <div class="takeaway">
+      <p>写这个系列之前我想了很久该从哪儿开始。最后决定不从架构开始，也不从模型开始，从这里开始：<strong>一个人，一个凌晨，一条告警。</strong></p>
+      <p>因为后面二十七篇里的每一个设计，最后都要回到这个答案上——<strong>这个系统到底在帮谁，帮到哪一步为止。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、凌晨两点的一条告警</h2>
+
+    <p>集控中心的值班室里，大屏上滚过一行字：</p>
+
+<pre><code>3 号风机  齿轮箱油温高  78.4℃  持续 6 分钟</code></pre>
+
+    <p>这是一条真实的、需要有人处理的告警。而屏幕前的值班员，要在几分钟之内回答四个问题：</p>
+
+    <ol>
+      <li><strong>是真的吗？</strong>传感器坏了也会报，线路接触不良也会报。</li>
+      <li><strong>有多严重？</strong>是缓慢爬升，还是刚才一下跳到 78℃？</li>
+      <li><strong>要不要现在处理？</strong>还是可以等天亮再说。</li>
+      <li><strong>上次这种情况怎么处理的？</strong></li>
+    </ol>
+
+    <p>这四个问题看起来都很朴素。但它们的答案，分别躺在四个不同的地方。</p>
+
+    <p>他的动作是这样的：先切到大屏的实时页面，找到三号风机那一行，确认这个值还在涨；再打开历史曲线，把时间范围拉到最近 24 小时——这一步要手动选起止时间；然后翻出这台设备适用的告警规则，看清楚 78℃ 这个阈值是怎么定的；如果怀疑是个案，还要在同型号设备里挑几台对比；最后去翻工单，看看上个月是不是也报过。</p>
+
+    <p>这一套动作，熟练的人做下来要二十到四十分钟。而这样的告警，一个班次可能有几十条——绝大多数是误报或者已知情况，但你必须一条条看过去，因为其中总有几条是真的。</p>
+
+    <p><strong>这就是这份工作最耗人的地方：不是判断难，是判断之前要先取证，而取证的时间远大于判断本身。</strong></p>
+
+    <h2>二、这个系统的层级：场站、设备、测点</h2>
+
+    <p>先说清楚这套系统管的是什么。它管的是新能源场站——风电、光伏，或者风光同场。规模大概是这样：</p>
+
+    <table>
+      <thead>
+        <tr><th>层级</th><th>量级</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>场站</strong></td><td>60–120 个</td><td>一个风电场或光伏电站</td></tr>
+        <tr><td><strong>设备</strong></td><td>约 1.2 万台</td><td>风机、逆变器、箱变、无功补偿装置……</td></tr>
+        <tr><td><strong>测点</strong></td><td>约 170 万个</td><td>单台设备约 142 个</td></tr>
+      </tbody>
+    </table>
+
+    <h3>测点是什么</h3>
+
+    <p>「测点」这个词圈外人听着抽象，其实就是<strong>一个被持续采集的物理量</strong>：轴承温度、齿轮箱油温、发电机转速、机舱风速、变桨角度、有功功率、开关位置……</p>
+
+    <p>一台风机有一百四十多个这样的量，每秒或每分钟采一次，全部进时序库。1.2 万台设备乘下来，就是 170 万个测点——这是一个典型的工业时序数据规模，也是为什么这个行业早就有成熟的采集链路（边缘网关、消息队列、时序库），却依然缺一层「能对话」的东西。</p>
+
+    <p>因为数据采回来了，不等于有人能用上它。</p>
+
+    <p>采集链路解决的是「有没有数据」，值班员需要的是「这些数据说明什么」——中间隔着一次翻译，而这次翻译过去一直由人来完成。</p>
+
+    <h3>为什么这个层级重要</h3>
+
+    <p>因为它决定了所有问答的起点：<strong>定位</strong>。</p>
+
+    <p>运维人员说的是「三号风机」和「齿轮箱油温」，而系统认的是设备编号和一个测点编码。中间这段翻译，是人话到机器话的转换。</p>
+
+    <p>这段翻译看起来是小事，实际上决定了一件事：<strong>如果交给模型去猜，它就会猜。</strong>猜错了型号、猜错了场站、猜到了另一个同名的设备——而它给出的答案，格式正确、语气笃定，只是针对的不是这台设备。</p>
+
+    <p>所以后面我们会看到，这套系统里有专门的工具就干这一件事：把站名翻成场站编号，把设备名翻成设备编号。这不是多余的——<strong>这是幻觉的第一道防线</strong>（第 12 篇会展开）。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="场站—设备—测点的层级，以及一条告警背后的六个取证方向">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">一个告警背后，是三层的定位和六个取证方向</text>
+
+        <rect x="40" y="44" width="190" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="135" y="71" text-anchor="middle" font-size="11" fill="#2c3e50">场站 · 60–120 个</text>
+
+        <path d="M236,66 L266,66" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#t1)"/>
+
+        <rect x="272" y="44" width="210" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="377" y="71" text-anchor="middle" font-size="11" fill="#2c3e50">设备 · 约 1.2 万台</text>
+
+        <path d="M488,66 L518,66" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#t1)"/>
+
+        <rect x="524" y="44" width="240" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="644" y="63" text-anchor="middle" font-size="11" fill="#2c3e50">测点 · 约 170 万个</text>
+        <text x="644" y="80" text-anchor="middle" font-size="10" fill="#8a9199">单台设备约 142 个</text>
+
+        <text x="784" y="71" font-size="10" fill="#8a9199">「三号风机齿轮箱油温」</text>
+        <text x="784" y="86" font-size="10" fill="#8a9199">要一路定位到这里</text>
+
+        <rect x="340" y="112" width="280" height="38" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="480" y="136" text-anchor="middle" font-size="11" fill="#b06a6a">齿轮箱油温高 · 78.4℃ · 持续 6 分钟</text>
+
+        <path d="M480,152 L480,176" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#t1)"/>
+
+        <text x="40" y="196" font-size="11" fill="#5a6068">值班员要回答四个问题，而每个答案都在别的地方：</text>
+
+        <rect x="40" y="208" width="138" height="62" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="109" y="231" text-anchor="middle" font-size="11" fill="#3f9a63">是真的吗</text>
+        <text x="109" y="252" text-anchor="middle" font-size="10" fill="#8a9199">实时值 + 通信状态</text>
+
+        <rect x="186" y="208" width="138" height="62" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="255" y="231" text-anchor="middle" font-size="11" fill="#3f9a63">有多严重</text>
+        <text x="255" y="252" text-anchor="middle" font-size="10" fill="#8a9199">最近 24 小时曲线</text>
+
+        <rect x="332" y="208" width="138" height="62" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="401" y="231" text-anchor="middle" font-size="11" fill="#3f9a63">为什么报</text>
+        <text x="401" y="252" text-anchor="middle" font-size="10" fill="#8a9199">规则阈值与抑制条件</text>
+
+        <rect x="478" y="208" width="138" height="62" rx="5" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="547" y="231" text-anchor="middle" font-size="11" fill="#c5851a">是个例吗</text>
+        <text x="547" y="252" text-anchor="middle" font-size="10" fill="#8a9199">同型号设备横向对比</text>
+
+        <rect x="624" y="208" width="138" height="62" rx="5" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="693" y="231" text-anchor="middle" font-size="11" fill="#c5851a">漏报了吗</text>
+        <text x="693" y="252" text-anchor="middle" font-size="10" fill="#8a9199">告警屏蔽清单</text>
+
+        <rect x="770" y="208" width="138" height="62" rx="5" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="839" y="231" text-anchor="middle" font-size="11" fill="#c5851a">上次怎么办</text>
+        <text x="839" y="252" text-anchor="middle" font-size="10" fill="#8a9199">历史缺陷工单</text>
+
+        <text x="40" y="302" font-size="11" fill="#8a9199">六个方向，分别落在实时库、时序库、规则表、物模型、告警库和工单系统里。</text>
+        <text x="40" y="322" font-size="11" fill="#2c3e50">它们之间没有接口互通，值班员自己是那个「中间件」。</text>
+
+        <defs>
+          <marker id="t1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>一条告警的四个问题，答案分散在六个方向和四套系统里</figcaption>
+    </figure>
+
+    <h2>三、告警不是 AI 判的</h2>
+
+    <p>这一点必须先说清楚，因为它决定了整个系统的位置。</p>
+
+    <p>告警由<strong>规则引擎</strong>产生，规则大概长这个样子：某个测点的值，连续超过某个阈值多长时间，且在某个条件下不被抑制，就记一条告警。</p>
+
+    <p>也就是说：<strong>「告警」本身已经是一个结论了。</strong>它是被规则算出来的，不是被谁猜出来的。</p>
+
+    <p>规则本身并不复杂，常见的就那么几类：</p>
+
+    <ul>
+      <li><strong>阈值型</strong>：温度超过 75℃</li>
+      <li><strong>持续型</strong>：超过 75℃ 并且连续 5 分钟</li>
+      <li><strong>变化率型</strong>：10 分钟内上升超过 8℃</li>
+      <li><strong>组合型</strong>：油温高，同时冷却风扇未启动</li>
+    </ul>
+
+    <p>而规则一定会误报，也一定会漏报。误报的来源很具体：传感器抖动、通信瞬断导致的值跳变、设备正在检修时的正常越限。漏报的来源更微妙：<strong>有人把这条告警屏蔽了</strong>——检修期间为了防止刷屏，运维会临时屏蔽一批告警，而屏蔽到期往往没人记得恢复。</p>
+
+    <p>这就是为什么「查屏蔽清单」会成为取证链上的一环：运维人员看到「一切正常」时，第一反应不应该是「设备没问题」，而应该是「<strong>是不是没人告诉我</strong>」。</p>
+
+    <p>那么 AI 的位置在哪？</p>
+
+    <p>不在「再判一次」。因为如果 AI 也判一次，系统里就出现了两个权威——而现场处置依赖唯一真相。两处权威迟早会对不上，对不上的时候，没人知道该信谁。</p>
+
+    <p>AI 的位置在<strong>「判定之后」</strong>：这条告警意味着什么、可能因为什么、上次类似情况怎么处理的、现在应该先看哪儿。</p>
+
+    <p>一句话：<strong>规则引擎回答「发生了没有」，AI 回答「然后呢」。</strong></p>
+
+    <h2>四、一天里真正在做的事</h2>
+
+    <p>值班员的一天，大致是四类工作。它们的性质差别很大，而这个差别后面会反复用到：</p>
+
+    <table>
+      <thead>
+        <tr><th>工作</th><th>怎么触发</th><th>与告警的关系</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>值班</strong></td><td>全天</td><td>盯屏、处理告警、记录</td></tr>
+        <tr><td><strong>消缺</strong></td><td><strong>由告警触发</strong></td><td>告警 → 缺陷单 → 派人 → 处理 → 验收</td></tr>
+        <tr><td><strong>巡检</strong></td><td>按计划</td><td><strong>与告警无关</strong>，计划驱动</td></tr>
+        <tr><td><strong>报表</strong></td><td>定时</td><td>日报、交班记录、检修报告</td></tr>
+      </tbody>
+    </table>
+
+    <h3>消缺这条链，每一步都留痕</h3>
+
+    <p>「告警触发缺陷单」听起来是一句话，实际是一条有明确分工的链：</p>
+
+    <ol>
+      <li><strong>值班员确认</strong>——这条告警属实、需要处理，才开单</li>
+      <li><strong>开缺陷单</strong>——写清现象、设备、初步判断</li>
+      <li><strong>派单</strong>——按区域、技能、在岗情况分给具体的检修人员</li>
+      <li><strong>现场处理</strong>——先做安全措施，再动手</li>
+      <li><strong>验收闭环</strong>——确认缺陷消失，才关单</li>
+    </ol>
+
+    <p>每一步都有记录，而这些记录串起来，就是这套系统里最有价值的一份数据：<strong>「上次同样现象，是怎么处理的，最后修好了没有」</strong>。</p>
+
+    <p>这份数据平时没人翻——它藏在工单系统里，按编号检索，而不是按现象检索。但恰恰是它，能把一个经验不足的新人，拉到老师傅的水平线附近。</p>
+
+    <h3>报表这一行，比看上去重</h3>
+
+    <p>日报、交班记录、检修报告、安全交底——这些看着是例行公事，实际上是把一天里零散的判断，整理成<strong>能交接、能追溯</strong>的文字。</p>
+
+    <p>交接班的人不看你的聊天记录，他看交班本；出了事追责的人不看当时的想法，他看报告。所以「写下来」不是形式主义，它是这份工作的一部分产物。</p>
+
+    <p>而写这些文字的时间，往往比处理问题本身还长。</p>
+
+    <h3>第二行和第三行的区别，比看起来重要</h3>
+
+    <p>「消缺」是由告警触发的：一条告警确认属实，开一张缺陷单，派人去修，修完验收闭环。</p>
+
+    <p>「巡检」不是。巡检是按周期排的计划，这个月该查哪些设备、查哪几项，早就定好了，和今天有没有这条告警没关系。</p>
+
+    <p>这个区分看起来是业务常识，但它直接决定了后面工具的边界：当我们查到「上次这种情况怎么处理的」，应该去查<strong>缺陷单</strong>，而不是巡检记录——因为只有缺陷单和这条告警在同一条因果链上。</p>
+
+    <p>这个判断写进代码里，就是一个工具的边界（第 12 篇会展开）。</p>
+
+    <h2>五、他到底卡在哪</h2>
+
+    <p>把前面三节合起来看，会得出一个反直觉的结论：<strong>值班员缺的不是能力，是时间。</strong></p>
+
+    <p>三个「不缺」，三个「缺」：</p>
+
+    <ul>
+      <li><strong>不缺信息，缺的是聚合。</strong>数据在实时库、时序库、告警库、工单系统里，各有一套查询方式。</li>
+      <li><strong>不缺知识，缺的是定位。</strong>规程有几百页，他知道答案在里面，但翻不到那一条。</li>
+      <li><strong>不缺判断，缺的是取证。</strong>他有十年经验，一眼能看出大概，但他得先把证据摆齐才敢下结论。</li>
+    </ul>
+
+    <p>把「半小时」拆开看，会更清楚问题在哪：</p>
+
+    <table>
+      <thead>
+        <tr><th>这一步</th><th>大概耗时</th><th>时间花在哪</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>查实时值</td><td>2 分钟</td><td>切系统、找设备</td></tr>
+        <tr><td>看历史曲线</td><td>5 分钟</td><td><strong>手动选时间范围</strong>，选错了还要重来</td></tr>
+        <tr><td>查告警规则</td><td>3 分钟</td><td>规则表结构复杂，不好读</td></tr>
+        <tr><td>同型号对比</td><td>10 分钟</td><td>要挑出「可比」的几台</td></tr>
+        <tr><td>翻历史工单</td><td>5 分钟</td><td>只能按设备编号找，不能按现象找</td></tr>
+        <tr><td>写报告</td><td>10 分钟</td><td>把上面找到的东西组织成文字</td></tr>
+      </tbody>
+    </table>
+
+    <p>注意这张表里几乎没有一行是「思考」。<strong>全是搬运。</strong></p>
+
+    <p>而这恰恰是机器最擅长、人最容易累的部分。</p>
+
+    <p>第三条最容易被低估。很多人做这类系统时会想：既然他有经验，那让 AI 直接给结论不就行了？</p>
+
+    <p>不行。因为在电力系统里，<strong>「我觉得是冷却系统的问题」和「我能证明是冷却系统的问题」，是两件事</strong>。前者是经验，后者才是能写进报告、能签字、能追责的东西。</p>
+
+    <p>所以这套系统要解决的不是「他不知道怎么办」，而是：<strong>他知道怎么办，但每次都要先花半小时把证据凑齐。</strong></p>
+
+    <h2>六、所以这个系统在帮谁</h2>
+
+    <p>顺着上一节，答案就具体了。它能做三件事，一件比一件敢做：</p>
+
+    <table>
+      <thead>
+        <tr><th>做什么</th><th>例子</th><th>为什么敢交出去</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>解释</strong></td>
+          <td>这条告警是这么触发的</td>
+          <td>确定性高，能对着规则和曲线核对</td>
+        </tr>
+        <tr>
+          <td><strong>建议</strong></td>
+          <td>可能是冷却问题，建议先查油位</td>
+          <td>是假设不是结论，标注清楚即可</td>
+        </tr>
+        <tr>
+          <td><strong>草稿</strong></td>
+          <td>一份故障分析报告</td>
+          <td>带草稿标识，没有一键转正的通道</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>「草稿」这一步值得多说两句，因为它最容易被误解成「让 AI 把前面说的复述一遍」。</p>
+
+    <p>实际的草稿是一份有固定结构的文档：现象描述、取证记录（引用了哪段时间的曲线、哪条规则）、初步判断、处置建议、附件清单。这些东西如果让人从零写，就是那十分钟；如果让系统按已有证据组织，人只需要核对和修改。</p>
+
+    <p>关键在于它的<strong>形态</strong>：标题必须带「AI 生成草稿」，没有一键转正，保存要人确认。<strong>它不是成品，是一份待审的稿子</strong>——这个定位决定了后面所有的权限设计。</p>
+
+    <h3>这三件事是同一族吗</h3>
+
+    <p>看起来不像——解释是复述，建议是推断，草稿是写作。它们的确定性递减，组织度却递增。</p>
+
+    <p>但它们共享同一个性质：<strong>都是给人看的中间物，都不改变任何系统状态。</strong></p>
+
+    <p>而表格外的第四件事不是这样：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>改变系统状态</th><th>能不能交给 AI</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>解释 / 建议 / 草稿</strong></td><td>否，只影响人的判断</td><td>可以</td></tr>
+        <tr><td><strong>判定告警</strong></td><td><strong>是</strong>：进告警库、触发工单、参与统计和考核</td><td><strong>不能</strong></td></tr>
+      </tbody>
+    </table>
+
+    <blockquote>
+      判定改变状态，解释和建议只影响判断。<br>
+      前者不能交给 AI，后者必须交给 AI。
+    </blockquote>
+
+    <p>这一条是整套系统最重要的分界线。第 4 篇会把它展开成「写权限的五个等级」——因为一旦 AI 真的能写业务系统，问题就复杂多了。</p>
+
+    <h3>还有一个细节，很能说明态度</h3>
+
+    <p>告警分析用的是<strong>五段式</strong>：现象、取证、假设、验证、建议。</p>
+
+    <p>这个结构本身就是「不让 AI 下结论」的体现：它把「结论」拆成「假设加验证」，逼模型把推理过程摆出来，而不是甩一个答案。少一段都不行——少了取证是空谈，少了验证是猜测。</p>
+
+    <p>值班员看完这五段，未必同意它的建议，但他能看懂它是怎么想到那里的。<strong>这就够了。</strong></p>
+
+    <h2>七、这一篇的落点</h2>
+
+    <p>所以这个系统在帮的，是一个具体的人：他有经验、有判断、有责任心，但被困在四个系统之间，用一个下午的时间做本该十分钟完成的事。</p>
+
+    <p>它帮的不是「替他决定」，是：</p>
+
+    <blockquote>
+      把「翻四个系统、半小时」<br>
+      变成「一次提问、三十秒」。<br>
+      而结论仍然由他下，责任仍然在他。
+    </blockquote>
+
+    <p>这句话决定了后面所有设计的方向：<strong>它永远在「解释」这一侧，不在「判定」那一侧。</strong></p>
+
+    <p>也决定了它的天花板：它不会让一个没经验的人变成有经验的人，它只是让一个有经验的人快一点、稳一点、不那么容易漏。</p>
+
+    <h3>这个定位还决定了它失败时的样子</h3>
+
+    <p>一个「替人判断」的系统失败，会给出一个错误的结论——而错误的结论比没有结论危险得多，因为它会被当真。</p>
+
+    <p>一个「只做取证」的系统失败，给出的是一个不完整的证据链：少了某一份数据，或者某一步查失败了。这种失败看得见、补得上，而且人还在环里。</p>
+
+    <p><strong>把 AI 放在「解释」这一侧，真正换来的是：它出错的时候，还有人能发现。</strong></p>
+
+    <p>所以这一篇通篇不讨论模型。模型的选型、工具的边界、评测的方法，都要从这个人出发——而不是反过来，先选一个模型，再去找它能干什么。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>说到这里，一个自然的反驳是：既然只是取证和解释，那给值班员一个搜索框，再加一个知识库问答，不就够了？</p>
+
+    <p>下一篇就回答这个：<strong>五种现成的手段，为什么每一种都只能解决一半</strong>——以及什么情况下，它们其实已经够了，不需要 Agent。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
