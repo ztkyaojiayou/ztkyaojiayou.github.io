@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>流式：事件契约比内容更重要 - 企业级 Agent 系统</title>
+  <meta name="description" content="流式不是「把回答分块发出去」，是一条有状态、有顺序、有终态的协议。而协议设计的错误，在正常路径上一个都看不出来。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </nav>
+
+  <article class="post-body">
+
+    <h1>流式——事件契约比内容更重要</h1>
+    <div class="post-meta">企业级 Agent 系统 · 第 20 篇</div>
+
+    <div class="takeaway">
+      <p>「流式」在很多人的理解里是「把回答切成小块，一块一块发出去」。技术上确实如此。</p>
+      <p>但一个真实系统里，这条流上流动的<strong>不只是回答</strong>。它是一条有状态、有顺序、有终态的协议。</p>
+      <p>而协议设计的错误，在正常路径上<strong>一个都看不出来</strong>。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、一帧文本，其实是六种东西</h2>
+
+    <p>先看最天真的设计：每次从模型拿到一点文本，就往前端发一帧。</p>
+
+    <p>前端收到一段文字，追加到屏幕上。简单、直观，看起来没什么问题。</p>
+
+    <p>问题在于，这条流上流动的东西，其实不止一种。同一个「一帧文本」的位置，可能是这六种之一：</p>
+
+    <table>
+      <thead>
+        <tr><th>它其实是</th><th>用户该看到的</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>模型说的正文</td><td>正文</td></tr>
+        <tr><td>模型的推理过程</td><td>灰字，或者干脆不显示</td></tr>
+        <tr><td>「正在查询告警…」</td><td>一个进度提示，<strong>不是答案</strong></td></tr>
+        <tr><td>工具返回的表格</td><td><strong>一个表格组件</strong>，不是一段文字</td></tr>
+        <tr><td>「知识库暂不可用」</td><td>一个警告样式</td></tr>
+        <tr><td>服务端补的来源</td><td>附在末尾，但<strong>不是模型说的</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>如果它们全都长成「一段文字」，前端只有一种处理方式：全都当正文渲染。</p>
+
+    <p>于是「正在查询告警…」会被用户当成回答读；表格会变成一串用逗号隔开的字段；推理过程会和结论混在一起，看不出哪句是结论。而降级提示会被当成普通语气，服务端补的来源会被当成模型自己写的。</p>
+
+    <blockquote>
+      所以流式要设计的不是「怎么切」，<br>
+      是<strong>每一帧怎么自证身份</strong>。
+    </blockquote>
+
+    <p>这句话是这一篇的全部出发点。而一旦接受它，剩下的就都是推论。</p>
+
+    <p>举个具体的。不加区分的时候，一个带工具调用的回答，用户在屏幕上看到的是这样一坨东西：</p>
+
+<pre><code>正在分析…2026-12-01,3号风机,一级,齿轮箱油温高,2026-12-01,7号风机,二级,…
+根据这二十条告警可以看出…[一段推理]…建议先检查冷却系统。</code></pre>
+
+    <p>表格字段被逗号连成一行，进度提示混在正文里，推理和结论连在一起。<strong>用户要自己从这段文字里找出哪一句是答案。</strong></p>
+
+    <h2>二、七种帧，一种形状</h2>
+
+    <p>我们的契约一共七种帧。它们共享同一个外层形状：一个 JSON 对象，第一个字段是 <code>type</code>。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="一条流式响应上依次出现的事件帧">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">一条流的形状：首帧、进度、增量、可选标记、终态</text>
+
+        <text x="90" y="74" text-anchor="middle" font-size="9" fill="#b06a6a">必须最先</text>
+
+        <rect x="40" y="86" width="100" height="40" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="90" y="111" text-anchor="middle" font-size="10" fill="#b06a6a">meta</text>
+
+        <path d="M144,106 L148,106" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#q1)"/>
+
+        <rect x="152" y="86" width="100" height="40" rx="5" fill="#f5f6f8" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="202" y="111" text-anchor="middle" font-size="10" fill="#5a6068">status</text>
+
+        <path d="M256,106 L260,106" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#q1)"/>
+
+        <rect x="264" y="86" width="80" height="40" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="304" y="111" text-anchor="middle" font-size="10" fill="#3f9a63">delta</text>
+
+        <path d="M348,106 L352,106" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#q1)"/>
+
+        <rect x="356" y="86" width="80" height="40" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="396" y="111" text-anchor="middle" font-size="10" fill="#3f9a63">delta</text>
+
+        <path d="M440,106 L444,106" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#q1)"/>
+
+        <rect x="448" y="86" width="80" height="40" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="488" y="111" text-anchor="middle" font-size="10" fill="#3f9a63">delta</text>
+
+        <path d="M532,106 L536,106" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#q1)"/>
+
+        <rect x="540" y="86" width="92" height="40" rx="5" fill="#fffaf2" stroke="#e0b877" stroke-dasharray="4 3"/>
+        <text x="586" y="111" text-anchor="middle" font-size="10" fill="#c5851a">segment</text>
+
+        <path d="M636,106 L642,106" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#q1)"/>
+
+        <rect x="642" y="86" width="92" height="40" rx="5" fill="#fffaf2" stroke="#e0b877" stroke-dasharray="4 3"/>
+        <text x="688" y="111" text-anchor="middle" font-size="10" fill="#c5851a">widget</text>
+
+        <path d="M738,106 L744,106" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#q1)"/>
+
+        <rect x="744" y="86" width="80" height="40" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="784" y="111" text-anchor="middle" font-size="10" fill="#3f9a63">delta</text>
+
+        <path d="M828,106 L836,106" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#q1)"/>
+
+        <rect x="836" y="86" width="84" height="40" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="878" y="111" text-anchor="middle" font-size="10" fill="#3f9a63">done</text>
+
+        <path d="M784,130 L784,172" stroke="#d98b8b" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#q2)"/>
+        <text x="794" y="154" font-size="9" fill="#b06a6a">失败时</text>
+
+        <rect x="744" y="176" width="130" height="40" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="809" y="201" text-anchor="middle" font-size="10" fill="#b06a6a">error</text>
+
+        <text x="90" y="154" text-anchor="middle" font-size="9" fill="#8a9199">降级标记 / 会话号</text>
+        <text x="202" y="154" text-anchor="middle" font-size="9" fill="#8a9199">固定话术</text>
+        <text x="586" y="154" text-anchor="middle" font-size="9" fill="#8a9199">可选</text>
+        <text x="688" y="154" text-anchor="middle" font-size="9" fill="#8a9199">可选</text>
+        <text x="878" y="154" text-anchor="middle" font-size="9" fill="#8a9199">终止</text>
+
+        <text x="40" y="250" font-size="11" fill="#2c3e50">虚线框的是可选帧：旧前端遇到不认识的 type，跳过即可，不影响已有渲染。</text>
+        <text x="40" y="272" font-size="11" fill="#8a9199">而 done 与 error 只能出现一个——它们是这条流的两种结局，不是两件事。</text>
+
+        <defs>
+          <marker id="q1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="q2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#d98b8b"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>七种帧，七种身份——而它们在同一条流上混着走</figcaption>
+    </figure>
+
+    <table>
+      <thead>
+        <tr><th>帧</th><th>装什么</th><th>前端怎么用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>meta</code></td><td>是否降级、原因、traceId、会话号</td><td>决定整条流的 UI 基调</td></tr>
+        <tr><td><code>status</code></td><td>一句固定话术</td><td>显示「在干活」，不进正文</td></tr>
+        <tr><td><code>delta</code></td><td>一段增量文本</td><td>追加到正文</td></tr>
+        <tr><td><code>segment</code></td><td>一个类别标记（如「推理」）</td><td>把<strong>已收到的</strong>那段改样式</td></tr>
+        <tr><td><code>widget</code></td><td>工具返回的原始数据</td><td>渲染成表格等组件</td></tr>
+        <tr><td><code>done</code></td><td>字符数、耗时、可选的引用与会话细节</td><td>收尾：停止 loading、渲染引用</td></tr>
+        <tr><td><code>error</code></td><td>归类后的原因 + 一句人话</td><td>收尾：显示失败，不显示「已完成」</td></tr>
+      </tbody>
+    </table>
+
+    <h3>为什么只有一个类管这件事</h3>
+
+    <p>这些帧的形状，在两个应用里是同一份代码。</p>
+
+    <p>而在抽出共享模块之前，它们不是。两个应用各自拼自己那份——然后它们开始漂了：其中一份少了三种帧，而前端是照着另一份写的。</p>
+
+    <p>「记得两边同步改」这句话，治不住这种漂移。因为它依赖人的记性，而记性在赶进度的时候最先失效。</p>
+
+    <p>改成结构上只有一份之后，问题不是「修得快了」，是<strong>变得不可能发生</strong>。这个区别很大——前一种需要纪律，后一种不需要。</p>
+
+    <blockquote>
+      凡是「两处必须保持一致」的约定，最终都会不一致。<br>
+      差别只是早晚。
+    </blockquote>
+
+    <h3>segment 为什么是「事后补的」</h3>
+
+    <p><code>segment</code> 这个帧有一个奇怪的地方：<strong>它不带文本。</strong></p>
+
+    <p>它做的事是：把「自上一次标记以来的那些增量」标注成一个类别——比如「推理段」。也就是说，标记是<strong>事后</strong>补上去的，而不是事前宣告的。</p>
+
+    <p>这不是偷懒，是一个时机问题。</p>
+
+    <p>模型吐出来的那一段，到底是「推理过程」还是「最终回答」，只有在<strong>后面跟不跟工具调用</strong>这件事发生之后，才能机械地判定。说的时候不知道，回头看才知道。</p>
+
+    <p>所以只能先按正文发出去，等工具调用出现时，再补一条标记说「刚才那段其实是推理」。</p>
+
+    <p>前端因此必须保留已收到的增量，才能在被标记的时候回头改样式。这不优雅，但它把判断放在了<strong>唯一有信息的那一刻</strong>——而不是让上游去猜。</p>
+
+    <h3>为什么 type 在 JSON 里，不在 SSE 的 event 字段里</h3>
+
+    <p>SSE 协议本身有一个 <code>event:</code> 字段，看起来正是为这件事准备的。</p>
+
+    <p>但我们没用它。原因是实现层面的一个选择：这个端点返回的是<strong>字符串流</strong>，每一项就直接写成一个 <code>data:</code> 帧。这种写法下，没有地方放 <code>event:</code>——要用它就得换成框架的另一个类型，多包一层。</p>
+
+    <p>而把类型放到 JSON 的 <code>type</code> 字段里，反而更方便：</p>
+
+    <ul>
+      <li>客户端分派只要一行：解析 JSON，看 <code>type</code></li>
+      <li>不受 SSE 帧格式的限制，想带几个字段就带几个（字符数、耗时、追踪号）</li>
+    </ul>
+
+    <p>这是一个典型的取舍：用了协议的一个子集，换来实现的简单。代价是——<strong>后面所有「怎么加新帧、怎么保证兼容」的问题，都得自己解决。</strong>而 SSE 原本是不管这些的。</p>
+
+    <h3>增量契约：为什么能一路加帧类型</h3>
+
+    <p>这套契约最早只有四种帧。<code>segment</code>、<code>widget</code>、<code>status</code> 都是后来加的。</p>
+
+    <p>能加，靠的是同一条约定：<strong>客户端遇到不认识的 type，跳过它，不要报错。</strong></p>
+
+    <p>这条约定看着像常识，实际很反直觉。默认的写法往往是 <code>switch (type)</code> 加一个 <code>default: throw</code>——「未知类型说明协议不对，应该炸」。</p>
+
+    <p>但那会让协议变成<strong>只能整体升级</strong>的东西：后端加一种帧，所有旧前端同时失效。而前端是部署在浏览器缓存里的，你没法保证所有人同时刷新。</p>
+
+    <p>所以这条流上的默认行为必须是宽容的：<strong>不认识的，就当没看见。</strong></p>
+
+    <h2>三、三条硬纪律</h2>
+
+    <p>契约的形状定了，还有三件事必须钉死。三条的共同点是：<strong>违反了都不会立刻报错，只会让前端表现得很奇怪。</strong></p>
+
+    <h3>① meta 必须严格先于 delta</h3>
+
+    <p>首帧告诉前端：这次有没有降级、会话号是什么。</p>
+
+    <p>如果它出现在任意位置，前端就没法在建流的那一刻决定 UI——只能先按「正常」渲染一段，等 meta 到了再改主意。<strong>而用户会看到界面闪一下。</strong></p>
+
+    <p>更糟的情况是它压根没来：前端不知道这条流是不是降级的，于是把一段「模型未接通」的提示，渲染成了正常答案。</p>
+
+    <h3>② done 与 error 互斥</h3>
+
+    <p>这一条最容易做错，因为自然写法是「最后统一发一个结束帧」。</p>
+
+    <p>而一条流只可能有一种结局：</p>
+
+    <ul>
+      <li><strong>正常说完</strong> → <code>done</code>，前端关掉 loading、渲染引用</li>
+      <li><strong>中途失败</strong> → <code>error</code>，前端显示失败</li>
+    </ul>
+
+    <p>如果两个都发，前端只能二选一猜。而猜错的方向通常是「以 done 为准」——于是用户在界面上看到的是一个<strong>带着错误的成功回答</strong>：下面写着「已完成」，中间却断在半句。</p>
+
+    <p>我们的做法是在错误分支里把一个标记置位，尾帧处理时检查它：<strong>失败过就不发 done。</strong></p>
+
+    <h3>③ 序列化失败要炸</h3>
+
+    <p>这一条和第六篇、第十七篇是同一个母题，但落点很具体。</p>
+
+    <p>帧是 JSON。如果用手拼字符串：</p>
+
+<pre><code>"{\"text\":\"" + text + "\"}"</code></pre>
+
+    <p>那么模型吐出的一对引号，就能产出一帧<strong>非法 JSON</strong>。</p>
+
+    <p>而客户端的表现是什么？解析失败，通常是「这段不显示」。不报错、不告警、界面上只是少了一段文字——<strong>而用户会以为模型就是这么答的。</strong></p>
+
+    <p>所以有两条规则：</p>
+
+    <ul>
+      <li><strong>用序列化库，不手拼</strong>——引号、反斜杠、换行、控制字符，全部交给它</li>
+      <li><strong>序列化失败直接抛异常</strong>——这是程序错，不是上游错，不能悄悄发一个空帧</li>
+    </ul>
+
+    <p>第二条的判断标准值得记住：<strong>这个错误是我们的代码写错了，还是上游返回的内容有问题？</strong>前者应该炸，后者应该降级。</p>
+
+    <p>顺带一个细节：帧里的字段用<strong>有序</strong> Map 组装。</p>
+
+    <p>这不是风格问题。有序意味着同一份输入永远产出<strong>逐字相同</strong>的 JSON——测试可以断言整串、抓包对比可以肉眼对齐、diff 里不会出现「同一个意思的不同排列」。</p>
+
+    <p>换成无序的，这些全部失效。而失效的方式是「测试偶尔红」，属于最难查的那一类。</p>
+
+    <h2>四、把「等」变成「在动」</h2>
+
+    <p>讲完契约，讲一个体验上的问题，而它的解法刚好是一次契约扩展。</p>
+
+    <p>实测数据：一个带工具调用的回答，<strong>首 token 要到 13.7 到 29.2 秒</strong>。</p>
+
+    <p>而这期间——一帧都没有。</p>
+
+    <p>用户的感受是：点了发送，屏幕空白，转圈转了二十秒。他会做什么？大多数人在五秒之后就会怀疑是不是没点成功。</p>
+
+    <p>而接下来的动作不是「等」，是<strong>再点一次</strong>。于是两条流同时在跑，两条都在花模型调用——而第一条其实一切正常。</p>
+
+    <p>关键在于：<strong>后端的实际耗时一点没变。</strong>这二十秒是真在跑——模型在推理、工具在查数、结果在回灌。变的只是「用户看不看得见事情在发生」。</p>
+
+    <p>所以加了一种帧：<code>status</code>。</p>
+
+    <p>它只做一件事：在流开头推一句「正在分析…」。</p>
+
+    <p>三个设计细节：</p>
+
+    <ul>
+      <li><strong>话术是固定的</strong>，不来自模型——进度提示不该额外花一次生成</li>
+      <li><strong>它是一种独立类型</strong>，不是 delta——否则这句话会被当成回答的一部分拼进正文</li>
+      <li><strong>它只在流开头出现</strong>，之后不再发——一个来回变的进度提示会干扰阅读</li>
+    </ul>
+
+    <p>这一条不太像「工程」，但它说明了一件事：<strong>契约的扩展方向，是由真实观测数据决定的，不是由想象出来的功能决定的。</strong></p>
+
+    <blockquote>
+      延迟没有变小，<br>
+      但「等」变成了「在动」。
+    </blockquote>
+
+    <h2>五、乱序：202-10-629</h2>
+
+    <p>接下来是一个真实的生产 bug，也是这一篇里最值得讲的一个。</p>
+
+    <p>某天开始，流式输出的日期串变成了这样：</p>
+
+<pre><code>202-10-629</code></pre>
+
+    <p>注意这不是错字。它是<strong>三个片段拼错了位置</strong>：年份的后半截、月份、日期，来自不同的流段。</p>
+
+    <p>而它只在部分回答里出现，不是每次都有。</p>
+
+    <h3>根因</h3>
+
+    <p>我们当时用的是框架的便捷流式口——传进去一个 Agent 和问题，直接拿到一个文本流。</p>
+
+    <p>问题出在它内部的收口方式上：把各个节点的输出<strong>合并</strong>成一条流时，用的是并发合并（无序）。</p>
+
+    <p>对于一个「一次性吐完」的回答，这没有任何影响——只有一段，合并没有顺序可言。</p>
+
+    <p>而<strong>一旦有工具调用</strong>，输出就被切成了多段：推理一段、工具结果一段、继续推理一段、最终回答一段。这些段被并发地合并进同一条流，于是段与段之间交错，段内的顺序倒是对的。</p>
+
+    <p>这就是为什么日期会被拼坏：模型在输出「2026-10-29」的过程中就被切成了几段，而这几段没有严格按顺序到达。</p>
+
+    <p>而它最坑的地方在归因。<strong>你看到的是文字有问题，于是第一反应是「模型不稳定」「是不是换了模型」。</strong></p>
+
+    <p>排查方向就此偏了。真正的线索是现象的形状——<strong>错的不是内容，是拼接</strong>。单看任何一个片段都是对的，只有拼起来才不对。</p>
+
+    <p>这个特征一出现，就该去看流，而不是看模型。</p>
+
+    <h3>修法</h3>
+
+    <p>换成框架公开的<strong>有序</strong>流式口——它按节点完成的顺序串行输出，而不是并发合并。</p>
+
+    <p>改动很小，因为事件契约完全没变：换的是上游的生产方式，不是下游的消费方式。<strong>这正是当初把契约单独抽出来的收益。</strong></p>
+
+    <h3>值得记住的三点</h3>
+
+    <p><strong>① 并发合并的默认语义，几乎都是无序的。</strong>「合并两路结果」在大多数框架里意味着「谁先到谁先进」，而不是「按逻辑顺序」。写的时候不觉得，读的时候才发现。</p>
+
+    <p><strong>② 文本流对顺序极度敏感。</strong>一个数组乱序，最多是展示顺序不对；一段文字乱序，就是语法被破坏了。而破坏之后，它看起来像「模型说错了话」——你会去查模型，而不是查流。</p>
+
+    <p><strong>③ 它的复现条件很窄。</strong>单段回答永远正常；只有「多段 + 并发」才出问题。这类 bug 最容易在演示时消失、在上线后出现。</p>
+
+    <h2>六、widget：让表格不经过模型</h2>
+
+    <p>还有一种帧，值得单独讲，因为它的动机很硬。</p>
+
+    <p>工具返回的是一张表：二十条告警，每条有时间、设备、级别、内容。</p>
+
+    <p>如果不做特殊处理，这张表会变成模型转述的一段文字——「第一条是……第二条是……」或者一个用逗号隔开的列表。</p>
+
+    <p>而这里有一个不能让步的原则：</p>
+
+    <blockquote>
+      模型不生产、也不改写业务原始数据。
+    </blockquote>
+
+    <p>理由很简单：<strong>改写就是幻觉的入口。</strong>模型把「10:23:41」读成「10:23」，把「2.58 MW」读成「2.6 MW」——每一次都是一个很小的错，而每一次都让人分不清是数据本身有问题，还是转述出了问题。</p>
+
+    <p>所以有 <code>widget</code> 帧：工具的原始数据<strong>原样</strong>打包下发，前端按类型渲染成组件。模型只负责写说明文字——「这二十条里有十七条是同一个设备」。</p>
+
+    <p>三个约束：</p>
+
+    <ul>
+      <li><strong>只在「有数据」时发。</strong>空结果和失败不重复表达——空态由文本说明，失败由 error 帧承担</li>
+      <li><strong>只发原始数据。</strong>那条给模型看的话术（比如「该设备在 12 月 1 日没有告警」）不下发，渲染层不该看到模型话术</li>
+      <li><strong>它是增量协议的一部分。</strong>旧前端不认识，跳过——表格不显示，但文字还在</li>
+    </ul>
+
+    <p>第二条容易被忽略。工具返回里有两个东西：数据、和给模型看的一句说明。前者是业务事实，后者是模型话术。混着发给前端，界面上就会同时出现一个表格和一段「该设备今天没有告警」——自相矛盾。</p>
+
+    <h3>这个方案不是免费的</h3>
+
+    <p>代价有两个。</p>
+
+    <p><strong>一，前端要为每种类型实现一个组件。</strong>这不是配置能解决的事，是真正的工作量。每加一种数据形态，前端就要多一个渲染器。</p>
+
+    <p><strong>二，展示的责任从前端的一部分移到了前端更多部分。</strong>以前表格长什么样由后端决定；现在后端只给数据，样式、分页、排序全在组件里。改一次要动前端，发一次要等前端上线。</p>
+
+    <p>我们接受这个代价，因为换来的东西更硬：</p>
+
+    <blockquote>
+      数字从工具到屏幕，<br>
+      中间不经过任何一次生成。
+    </blockquote>
+
+    <h2>七、断线、终态与半截回答</h2>
+
+    <p>最后一件事，也是最容易被忽略的：<strong>客户端随时可能跑掉。</strong></p>
+
+    <p>用户关了页面、切换了标签、网络断了。这条流在这边看起来只是「不再被读取」，而在服务端——</p>
+
+    <p>如果什么都不做，上游还在跑。模型还在生成，工具还在调，钱还在烧。只是没人看了。</p>
+
+    <blockquote>
+      「不再读」不是取消。<br>
+      不取消的等待，和没超时没区别。
+    </blockquote>
+
+    <p>这句话和第十一篇那道刹车是同一个道理。所以断线处理里必须真的取消上游，同时记一个埋点——<strong>有多少请求被中途放弃，是一个很有用的数</strong>：它高，说明用户等不了，那问题可能在延迟；它突然变高，可能说明前端出事了。</p>
+
+    <p>而用户那边看到的是什么？</p>
+
+    <p>一段<strong>没有结尾的回答</strong>。</p>
+
+    <p>因为 <code>done</code> 永远没来。而前端如果只是「收到什么显示什么」，这半句话看起来和完整回答没有区别——只是短了一点。</p>
+
+    <p>这是一个契约层面的责任：<strong>终止帧的存在，不只是为了告诉前端「可以停了」，也是为了让「没收到终止帧」这件事本身有意义。</strong></p>
+
+    <p>如果没有 done/error 这一对终态，前端就永远无法区分「说完了」和「断了」。而它区分不出来，用户就更区分不出来。</p>
+
+    <h3>还有一个纪律：装配也要延迟到订阅之后</h3>
+
+    <p>流式链路里有个容易踩的坑：在<strong>构建</strong>流的时候就把活干了，而不是在<strong>订阅</strong>的时候。</p>
+
+    <p>比如「先组装 Agent，再把它的流返回」。组装本身要读配置、注册工具、准备模型客户端——如果放在构建阶段，那一个从头到尾没被订阅的流，也会把这些资源消耗掉。</p>
+
+    <p>所以我们的纪律是：头部那两帧可以直接返回（它们只是常量），而<strong>装配、检索、模型调用，全部延迟到订阅之后。</strong></p>
+
+    <p>这条纪律在测试里最能体现：一个被创建但从未订阅的流，应该<strong>一个请求都没发出去</strong>。这是一个可以用断言验证的性质，而不是一句口头约定。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>到这里，第二部分「一次提问走完」就真正闭环了——从入口到工具、循环、检索、生成、治理、上下文，最后到它怎么送到用户眼前。</p>
+
+    <p>但还有一件事没讲：<strong>这些环节里，几乎每一处都在说「降级」。</strong></p>
+
+    <p>下一篇把它们收在一起：永不 5xx 的代价是什么。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
