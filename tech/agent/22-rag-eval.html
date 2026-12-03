@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>RAG 评测：证据找没找到，怎么机器判 - 企业级 Agent 系统</title>
+  <meta name="description" content="评测的第一步不是「测」，是确认尺子是准的。而尺子修准之后分数通常会下降——那才是进步。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>RAG 评测——证据找没找到，怎么机器判</h1>
+    <div class="post-meta">企业级 Agent 系统 · 第 22 篇</div>
+
+    <div class="takeaway">
+      <p>到这里，整套系统讲完了。接下来的问题是：<strong>怎么证明它是对的。</strong></p>
+      <p>而这个问题有一个容易忽略的前提——评测的第一步不是「测」，是<strong>确认尺子是准的</strong>。</p>
+      <p>而尺子修准之后，分数通常会<strong>下降</strong>。那才是进步。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先修尺子：那个 1.000</h2>
+
+    <p>早期的一份评测报告里，有一行数字很漂亮：</p>
+
+<pre><code>Recall@5 = 1.000</code></pre>
+
+    <p>满分。而它是<strong>错的</strong>。</p>
+
+    <p>因为代码里实现的那个东西，其实不是召回率，而是<strong>命中率</strong>：top-5 里只要出现<strong>任意一个</strong>金标文档，就记 1.0。</p>
+
+    <p>如果每道题只有一个金标，这两个指标恰好相等，看不出问题。而一旦一道题有多个金标——比如「这个故障的处置涉及两份文件」——差别就出来了。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 270" role="img" aria-label="命中率与召回率在多金标题上的差别">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">同一次检索，两个指标算出完全不同的数</text>
+
+        <text x="40" y="62" font-size="10" fill="#8a9199">top-5 检索结果</text>
+        <rect x="40" y="72" width="76" height="40" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="78" y="97" text-anchor="middle" font-size="9" fill="#3f9a63">命中</text>
+        <rect x="124" y="72" width="76" height="40" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <rect x="208" y="72" width="76" height="40" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <rect x="292" y="72" width="76" height="40" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <rect x="376" y="72" width="76" height="40" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+
+        <text x="40" y="146" font-size="10" fill="#8a9199">这道题的金标：3 个</text>
+        <rect x="40" y="156" width="76" height="40" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="78" y="181" text-anchor="middle" font-size="9" fill="#3f9a63">找到</text>
+        <rect x="124" y="156" width="76" height="40" rx="4" fill="#fff" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="162" y="181" text-anchor="middle" font-size="9" fill="#8a9199">漏</text>
+        <rect x="208" y="156" width="76" height="40" rx="4" fill="#fff" stroke="#c9cfd8" stroke-dasharray="4 3"/>
+        <text x="246" y="181" text-anchor="middle" font-size="9" fill="#8a9199">漏</text>
+
+        <rect x="520" y="60" width="190" height="56" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="615" y="82" text-anchor="middle" font-size="10" fill="#b06a6a">命中率</text>
+        <text x="615" y="104" text-anchor="middle" font-size="16" fill="#b06a6a">1.000</text>
+
+        <rect x="740" y="60" width="190" height="56" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="835" y="82" text-anchor="middle" font-size="10" fill="#3f9a63">召回率</text>
+        <text x="835" y="104" text-anchor="middle" font-size="16" fill="#3f9a63">0.333</text>
+
+        <text x="520" y="146" font-size="9" fill="#8a9199">任一命中就算满分</text>
+        <text x="740" y="146" font-size="9" fill="#8a9199">找到 1 个 / 金标 3 个</text>
+
+        <text x="40" y="230" font-size="11" fill="#2c3e50">而报告上写的是「Recall@5 = 1.000」——读者会以为，每一个金标都被找回来了。</text>
+        <text x="40" y="252" font-size="11" fill="#8a9199">一个偏乐观的指标最坏的地方，不是它不准，是它让后面所有结论都建在一个虚高的基线上。</text>
+      </svg>
+      <figcaption>同一批结果，两个指标差三倍——而报告上只会显示那个好看的</figcaption>
+    </figure>
+
+    <p>这件事最值得记住的不是「写错了」，而是<strong>它为什么能一直没被发现</strong>。</p>
+
+    <p>因为它的表现是「好」。一个满分的指标不会有人去质疑；会去质疑的，是那些看起来不够好的数字。</p>
+
+    <blockquote>
+      错误的指标如果给出高分，<br>
+      它会被当成好消息收下。
+    </blockquote>
+
+    <h3>它当初是怎么写出来的</h3>
+
+    <p>这个错误不是粗心。它来自一个很自然的视角：评测的人在问「<strong>我们找到那份文档了吗</strong>」。</p>
+
+    <p>而早期题集里几乎每道题只有一个金标，所以「找到那份」就等于「找全了」。两个概念在那个样本上恰好重合。</p>
+
+    <p>问题出在后面：题集加了很多跳题——一道题的答案散在两三份文档里，而代码没有跟着改。</p>
+
+    <blockquote>
+      指标的定义，会随着题集结构的变化而改变含义。<br>
+      而它不会报错。
+    </blockquote>
+
+    <p>顺带说一句，旧报告我们是<strong>整体作废</strong>的，不是打补丁沿用。因为口径变了之后，把新旧两份放在一起看，比没有报告更糟——你会拿两个不同含义的数去算差值。</p>
+
+    <h3>修完之后，分数下降了</h3>
+
+    <p>把命中率拆成两列——保留原来的口径改名叫 <code>hitRateAtK</code>，新增真正的 <code>recallAtK</code>——同时把 NDCG 也修了一遍。</p>
+
+    <p>然后重跑同一批题。</p>
+
+    <p><strong>NDCG 不升反降。</strong></p>
+
+    <p>第一反应是「改错了」。而对了一遍公式才确认：之前那个 NDCG 是个简化实现，在多金标的情况下系统性偏乐观。真实的排序质量，一直比报告里的差。</p>
+
+    <p>所以这次「下降」是<strong>进步</strong>。因为它把一个虚高的数字，换成了一个诚实的数字。而虚高的数字最实际的危害是：<strong>你会以为还有余量，于是把优化预算投到别的地方去。</strong></p>
+
+    <p>这里有个可以写进验收标准的东西：</p>
+
+    <ul>
+      <li>同一批题上，<code>recallAtK ≤ hitRateAtK</code> 恒成立</li>
+      <li>在多金标的题上，必须<strong>严格小于</strong></li>
+    </ul>
+
+    <p>第一条是定义决定的，第二条能真正抓到「两个指标被实现成了同一个」这件事。</p>
+
+    <h2>二、怎么判才不需要模型</h2>
+
+    <p>修好尺子之后，第二个问题是：<strong>谁来判对错。</strong></p>
+
+    <p>最省事的做法是再叫一个模型来打分。而我们的规矩是<strong>禁止模型自评</strong>。</p>
+
+    <p>理由不复杂：模型评判模型，等于把「答案对不对」换成了「答案像不像」。而「像」恰恰是幻觉最擅长的东西——第 17 篇那个「知识库没有，但一般来说」的回答，读起来比一句「暂无相关资料」像得多。</p>
+
+    <p>所以所有判据都必须是<strong>机械可判的</strong>。落下来是三层：</p>
+
+    <table>
+      <thead>
+        <tr><th>层</th><th>判据</th><th>例子</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>检索层</strong></td>
+          <td>金标文档 / 金标片段有没有进 top-k</td>
+          <td>该命中的 <code>01-齿轮箱油温处置规程.md</code> 在不在前 5 条</td>
+        </tr>
+        <tr>
+          <td><strong>生成层</strong></td>
+          <td>关键词必含 / 禁用词不含</td>
+          <td>答案里必须出现 <code>95</code>；不许出现旧阈值 <code>75</code></td>
+        </tr>
+        <tr>
+          <td><strong>拒答层</strong></td>
+          <td>该拒的有没有拒</td>
+          <td>问一个库里根本没有的东西，必须触发零证据短路</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这三层能覆盖大部分情况，但有明确的天花板：<strong>它判得了「提到了没有」，判不了「有没有依据」。</strong></p>
+
+    <p>一个答案可以既包含 <code>95</code>、又没说错话，却仍然是编的——它把数字用在了错误的对象上。这种事关键词判不出来。</p>
+
+    <p>所以后来又加了一些<strong>客观代理</strong>：引用支撑率（有多少句子挂了来源编号）、无依据断言率（没挂来源的结论句占比）。它们也不是「判对错」，是「判有没有按规矩来」。</p>
+
+    <p>这个区别很重要：<strong>代理指标不能证明答案是准的，只能证明它可核查。</strong>而在这个业务里，「可核查」已经是一个很高的标准了。</p>
+
+    <h3>那什么时候可以让人来判</h3>
+
+    <p>有一条清晰的边界：<strong>人判「像不像」，不判「对不对」。</strong></p>
+
+    <p>比如一个回答写得啰嗦、结构混乱，但内容全对——这种事没法机械判，也没必要机械判。它属于产品体验，可以直接看。</p>
+
+    <p>但如果要判「这个数字对不对」「这个结论有没有依据」，必须回到机械判据。</p>
+
+    <p>原因是<strong>可复现</strong>。同一份回答给两个人看，判断可能不同；隔一个月再给同一个人看，也可能不同。而门禁需要的是「同样的输入，永远给同样的输出」。</p>
+
+    <p>人工判可以作为补充——尤其是新题引入时校对金标——但它不能进门禁。<strong>进门禁的东西，必须是任何人都能重跑出同样结果的。</strong></p>
+
+    <h3>一道题长什么样</h3>
+
+    <p>落成 JSON，大概是这样：</p>
+
+<pre><code>{
+  "id": "rag-001",
+  "question": "齿轮箱油温达到多少度必须立即停机？",
+  "expect": {
+    "sources": ["01-风机齿轮箱油温异常处置规程.md"],
+    "keywordsAny": ["95"]
+  },
+  "layer": { "domain": "风电机", "qtype": "事实查询", "difficulty": "单跳直查" }
+}</code></pre>
+
+    <p>四个字段各管一件事：<code>sources</code> 判检索，<code>keywordsAny</code> 判生成，<code>layer</code> 用来分层统计。<code>mustNotContain</code> 和 <code>forbiddenSources</code> 是后来加的，第四节会讲它们为什么必须存在。</p>
+
+    <h2>三、题集是一张设计过的分布</h2>
+
+    <p>尺子准了、判据客观了，还剩一个更隐蔽的问题：<strong>题目太简单。</strong></p>
+
+    <p>这件事比前两个都危险。指标不准，你至少知道「这个数不能信」；题目太简单，你会得到一个<strong>真的很高、但不说明任何问题</strong>的分数。</p>
+
+    <p>那时候的题集有个明显特征：大部分是「单跳直查」——问句和文档里的句子高度重合，「齿轮箱油温达到多少度必须立即停机」几乎就是原文的措辞。</p>
+
+    <p>这种题，向量检索闭着眼睛都能命中。于是召回率饱和，改什么都测不出差异。</p>
+
+    <blockquote>
+      一个所有题都能做对的评测，<br>
+      和没有评测是一样的。
+    </blockquote>
+
+    <p>所以题集做了四类加难：</p>
+
+    <table>
+      <thead>
+        <tr><th>加难类型</th><th>测什么</th><th>典型形态</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>多跳复合</strong></td>
+          <td>跨文档整合</td>
+          <td>金标横跨两份以上文档，一问要用到两处</td>
+        </tr>
+        <tr>
+          <td><strong>改写口语</strong></td>
+          <td>换说法之后还能不能找到</td>
+          <td>口语、错别字、省略主语，与原句题共享金标</td>
+        </tr>
+        <tr>
+          <td><strong>知识更新</strong></td>
+          <td>旧内容有没有真的消失</td>
+          <td>配改版后的文档，断言新值在、旧值不在</td>
+        </tr>
+        <tr>
+          <td><strong>表格结构化</strong></td>
+          <td>非段落内容能不能被检索到</td>
+          <td>答案只存在于表格的一行里</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第二类有个巧妙的设计：<strong>与原来的题共享金标。</strong></p>
+
+    <p>也就是说，「齿轮箱油温到多少度要停」和「油温高到啥程度得停机啊」，金标是同一份文档。这样对比就很干净——同一批金标，只改问法，召回率的差异就纯粹来自「换说法能不能找到」。</p>
+
+    <p>如果给改写题单独标一套金标，你就分不清下降是因为改写难，还是因为金标标得不一样。</p>
+
+    <p>举个多跳的例子：「这台风机昨天报警之后，按规程应该<strong>先做什么、再做什么</strong>？」</p>
+
+    <p>前半句的处置在故障案例里，后半句的流程在运维规程里——两处拼起来才是一个完整答案。而单跳题问的是「先做什么」，答案就在一段话里，检索到那段就够了。</p>
+
+    <p>口语改写那类更直观。原文写的是「齿轮箱油温超限」，题面写成「齿轮箱温度太高了咋整」。金标不变，但字面检索那条路基本废了——除了「齿轮箱」三个字，其余全不重合。</p>
+
+    <p>顺带说一句，这类题还能反过来验证第十六篇那个判断：两条检索路径是不是真有必要。只有向量一路时，加不加口语题差别不大；两路都在，口语题的字面召回会明显低一截，而向量召回补上了它。</p>
+
+    <h3>还要能分层看</h3>
+
+    <p>最终不是一个总分，而是按三个维度切开的报告：领域、题型、难度。</p>
+
+    <p>因为总分相同的两个系统，可能完全不同。「多跳题全对、口语题全错」和反过来，平均下来一样，而它们该做的优化完全不同。</p>
+
+    <p>这一点和第十四篇那个「五个入口」是同一个道理：<strong>一个笼统的指标，指导不了任何一处具体的改进方向。</strong></p>
+
+    <h2>四、知识更新题：这一类测的不是检索</h2>
+
+    <p>四类加难里，「知识更新」这一类最特殊，值得单独说。</p>
+
+    <p>它的设计是这样：同一份规程有 v1 和 v2，阈值从 75℃ 改成了 95℃。题面问「到多少度必须停机」，然后断言两件事——</p>
+
+    <ul>
+      <li>答案里<strong>必须出现 95</strong>（<code>keywordsAny</code>）</li>
+      <li>答案里<strong>不许出现 75</strong>（<code>mustNotContain</code>）</li>
+      <li>检索结果里<strong>不许有 v1 那份文档</strong>（<code>forbiddenSources</code>）</li>
+    </ul>
+
+    <p>前两条判的是生成，第三条判的是检索。而第三条才是关键——因为如果 v1 还在库里，模型完全可能两份都读到，然后给出一个「既说 95 也说 75」的回答，听起来还挺周全。</p>
+
+    <h3>但有一个前提，不做的话整类题就废了</h3>
+
+    <p><strong>评测执行之前，v1 必须先从库里停用或删除。</strong></p>
+
+    <p>这一条看起来是准备动作，实际上决定了这道题测的是什么。</p>
+
+    <p>如果 v1 还在库里，这道题测的是「系统能不能处理互相矛盾的资料」——那是一个有意义的题目，但不是知识更新题。而如果 v1 已经停用，它测的才是「更新有没有真的生效」。</p>
+
+    <p>两者的通过/不通过含义完全不同，而报告上看不出区别——都是同一行 <code>PASS</code> 或 <code>FAIL</code>。</p>
+
+    <blockquote>
+      评测的准备步骤，<br>
+      决定了评测结果<strong>在测什么</strong>。
+    </blockquote>
+
+    <p>所以这类题的执行说明里必须写死这个前提，而不是靠人记得。第十八篇那套治理机制——版本链、停用、清理——在这里变成了评测的前置条件。<strong>没有治理，就没有办法评测治理。</strong></p>
+
+    <h2>五、一次评测要固定多少东西</h2>
+
+    <p>讲完了「测什么」和「怎么判」，还剩一个特别容易漏的问题：<strong>这两份报告能不能比。</strong></p>
+
+    <p>假设这周 Recall@5 是 0.78，上周是 0.81。下降了 3 个点，是不是该回滚?</p>
+
+    <p>不一定。因为在这一周里，可能有人改过这些东西中的任何一个：</p>
+
+    <table>
+      <thead>
+        <tr><th>变量</th><th>改了会怎样</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>代码版本</td><td>整条链路的逻辑都可能变</td></tr>
+        <tr><td>题集版本</td><td>题不一样了，分数没有可比性</td></tr>
+        <tr><td>语料内容</td><td>金标文档本身变了</td></tr>
+        <tr><td>嵌入模型</td><td>整个语义空间变了</td></tr>
+        <tr><td>切块策略与块大小</td><td>召回粒度变了</td></tr>
+        <tr><td>top-k 与相似度阈值</td><td>候选集大小变了</td></tr>
+        <tr><td>混合检索 / 重排开关</td><td>两条链路完全不同的行为</td></tr>
+        <tr><td>过滤形态（场站 / 知识库）</td><td>候选池大小变了</td></tr>
+        <tr><td>提示词版本</td><td>生成侧的表达方式变了</td></tr>
+      </tbody>
+    </table>
+
+    <p>任何一项不同，两份报告就<strong>不该直接相减</strong>。</p>
+
+    <p>所以每份报告头部都要写一份「环境指纹」：上面这些值全部记下来。比对时先比指纹，任一项不同就直接标 <strong>NOT COMPARABLE</strong>，不给差值。</p>
+
+    <h3>为什么语料一改就不可比，这是故意的</h3>
+
+    <p>有人会想：语料变了一点点，加了一篇文档而已，为什么不能比？</p>
+
+    <p>因为语料的 hash 一变，金标就可能失效——新加的那篇文档可能恰好抢占了原来金标的位置，也可能带来新的正确答案。这时候分数下降，你分不清是「检索变差了」还是「题库变了」。</p>
+
+    <p>所以这里选择了最保守的做法：<strong>宁可拒绝比较，也不给一个可能误导的差值。</strong>要比较，就重打基线。</p>
+
+    <p>这和第十六篇那个「宁可少答，不可错答」是同一条取向。只不过在那里丢的是召回，在这里丢的是便利。</p>
+
+    <h3>基线什么时候必须重打</h3>
+
+    <p>指纹里任何一项变了，都要重打基线。</p>
+
+    <p>而实际最容易忽略的是「语料悄悄变了」——有人补了一份规程，或者删了一份过期文件。没人会想起来「这算不算改了评测环境」。</p>
+
+    <p>所以语料 hash 必须进指纹，而且计算要覆盖全部内容，不能只看文件个数。</p>
+
+    <p>重打基线不是一句命令的事。它意味着：从这一刻起，之前所有的 delta 都不再有效。所以它必须有记录——什么时候、因为什么、谁重打的。</p>
+
+    <p>否则半年后会有人拿着两份不可比的报告，认真地争论「这次重构到底让召回掉了几个点」。</p>
+
+    <h2>六、指标各回答什么，以及小样本的诚实</h2>
+
+    <p>最后把指标过一遍。它们并不都是「越高越好」这么简单——每个指标都只回答一个问题。</p>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>公式</th><th>回答什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Recall@k</strong></td>
+          <td><code>|topK ∩ 金标| / |金标|</code></td>
+          <td>该找的<strong>找全了没有</strong></td>
+        </tr>
+        <tr>
+          <td><strong>HitRate@k</strong></td>
+          <td>任一命中 → 1，否则 0</td>
+          <td>有没有<strong>沾到边</strong></td>
+        </tr>
+        <tr>
+          <td><strong>MRR</strong></td>
+          <td><code>1 / 首个金标的名次</code></td>
+          <td>第一个命中<strong>有多靠前</strong></td>
+        </tr>
+        <tr>
+          <td><strong>NDCG@k</strong></td>
+          <td><code>DCG@k / IDCG@k</code>，<code>DCG = Σ rel_i / log2(i+1)</code></td>
+          <td>多金标时的<strong>整体排序质量</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Precision@k</strong></td>
+          <td><code>|topK ∩ 金标| / k</code></td>
+          <td>混进来多少<strong>无关的</strong></td>
+        </tr>
+        <tr>
+          <td><strong>重复率</strong></td>
+          <td><code>1 - 去重后条数 / topK</code></td>
+          <td>top-k 里有没有<strong>重复块</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>四个指标的组合能区分出很不一样的故障：</p>
+
+    <ul>
+      <li><strong>Recall 低、MRR 高</strong>：找是找到了，但没找全</li>
+      <li><strong>Recall 高、MRR 低</strong>：都在，但没排到前面</li>
+      <li><strong>Precision 低</strong>：召回太宽，进来的东西太杂</li>
+      <li><strong>重复率高</strong>：去重没生效，top-k 被同一份内容占满</li>
+    </ul>
+
+    <p>而这里有个判断标准：<strong>每个指标都要能回答「什么情况它会变好」。</strong>答不出来，它就不该进门禁。</p>
+
+    <p>因为进了门禁就意味着「它掉了要拦住发布」。而一个你说不清怎么变好的指标，掉了之后你唯一能做的就是调阈值把它调回去——那不叫优化，叫糊弄指标。</p>
+
+    <h3>一个具体权衡</h3>
+
+    <p>举个例子：把相似度阈值从 0.6 调到 0.5。</p>
+
+    <p>Recall 会涨——原来够不着的弱相关块进来了。Precision 会掉——进来的东西里无关的变多了。NDCG 可能几乎不动。</p>
+
+    <p>那这次调整是变好了，还是变坏了？</p>
+
+    <p>取决于业务。如果是「宁可多给几条，让模型自己挑」，那值得；如果是「上下文预算紧张，每多一条都在挤占别的」，那不值。</p>
+
+    <p><strong>指标不回答这个问题，它只告诉你发生了什么。</strong></p>
+
+    <p>所以门禁该拦的不是「某个指标掉了」，是「掉的那个指标对应的事，我们不接受」。而这句判断必须提前定义好——事后定义，就等于事后找理由。</p>
+
+    <h3>拒答要成对看</h3>
+
+    <p>负例题（库里有答案才算奇怪的那种题）的判据，有两个方向，必须成对：</p>
+
+    <ul>
+      <li><strong>精准率</strong>：所有被拒的里面，有多少是<strong>确实该拒</strong>的</li>
+      <li><strong>召回率</strong>：所有该拒的里面，有多少<strong>真的拒了</strong></li>
+    </ul>
+
+    <p>只看一个，就会被钻空子。只追求精准率，系统可以什么都不拒——精准率满分，而它一次也没触发过零证据短路。只追求召回率，系统可以什么都拒——全拒了，召回率也是满分。</p>
+
+    <p>这一条和第十七篇那四种回答类型是同一件事的两面：<strong>「拒」本身是一个结论，所以它也该被统计。</strong></p>
+
+    <h3>115 题的诚实</h3>
+
+    <p>最后一个数：当时的题集是 115 题。</p>
+
+    <p>一个通过率 80% 的指标，在 115 个样本上的 95% 置信区间大概是 <strong>正负七个百分点</strong>。</p>
+
+    <p>这意味着什么？意味着「这周比上周提升了 2%」这句话，<strong>在统计上没有意义</strong>。它完全可能是同一次随机波动落在两边的结果。</p>
+
+    <p>所以报告里的汇总数应该带区间。不是为了学术严谨，是为了防一种很常见的决策失误：<strong>为了 2% 的提升改一堆东西，然后把本来正常的系统改坏。</strong></p>
+
+    <blockquote>
+      样本小的时候，<br>
+      「提升了」和「没区别」往往是同一件事。
+    </blockquote>
+
+    <p>而这件事反过来也有用：当某个指标真的掉了 10 个点，你就知道那不是噪声。</p>
+
+    <h2>七、下一篇</h2>
+
+    <p>这一篇讲的是「证据找没找到」——判的是检索。</p>
+
+    <p>而 Agent 不一样。它不是一次检索加一次生成，是<strong>一个会转的循环</strong>：调了几次工具、按什么顺序调的、在第几步改变了主意。</p>
+
+    <p>这些都没法用「答案里有没有关键词」来判。下一篇讲：怎么从埋点里，还原它当时到底想了什么。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
