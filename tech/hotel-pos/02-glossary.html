@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>一张术语表：开台、落单、沽清、挂账到底在说什么 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="这些词不是行话，每一个都是一条业务约束的名字。按字面理解，画出来的状态机一定是错的。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </nav>
+
+  <article class="post-body">
+
+    <h1>一张术语表——开台、落单、沽清、挂账到底在说什么</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 2 篇</div>
+
+    <div class="takeaway">
+      <p>没做过餐饮的人第一次看到「开台」「落单」「沽清」，大概率会按字面猜——而每一个都会猜错。</p>
+      <p>更难的是：这些错不会当场暴露，它们会变成半年后一个查不出原因的状态机 bug。</p>
+      <p>所以这一篇先当工具用。核心是这一句：<strong>这些词不是行话，每一个都是一条业务约束的名字。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、一个词，两种意思</h2>
+
+    <p>先从一个最容易踩的歧义开始。</p>
+
+    <p>在这个系统里，「客户」指的是<strong>酒店</strong>——也就是租户，一家酒店一套数据。它<strong>不是</strong>指来吃饭的人。</p>
+
+    <p>这不是术语洁癖，而是一个必须一开始就分清的分野：一个是「数据属于谁」，一个是「谁在吃饭」。两者的生命周期、归属、隔离方式全都不一样。</p>
+
+    <h3>而「吃饭的人」这个实体，根本不存在</h3>
+
+    <p>更让人意外的是后半句：整个系统里<strong>没有顾客表，也没有会员表</strong>。</p>
+
+    <p>十六张业务表，和「人」沾边的只有三处，而这三处都不是客户主数据：</p>
+
+    <table>
+      <thead>
+        <tr><th>字段</th><th>它是什么</th><th>它不是什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>guest_num</code></td>
+          <td>这一桌<strong>几个人</strong>，用于茶位费、服务费和翻台率</td>
+          <td>不包含任何身份信息</td>
+        </tr>
+        <tr>
+          <td><code>table_no</code> + <code>open_time</code></td>
+          <td>用「哪张桌、哪一拨」<strong>代理</strong>「谁」</td>
+          <td>换一拨客人必须先结账再开新单</td>
+        </tr>
+        <tr>
+          <td><code>room_no</code> / <code>guest_name</code></td>
+          <td>挂账时从酒店系统抄过来的<strong>快照</strong></td>
+          <td>不是 POS 的客户档案</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这个缺失是设计出来的，三条理由都挺硬：</p>
+
+    <p><strong>① 这是给收银员用的工具，顾客不接触系统。</strong>没有任何一个环节需要证明「吃的人是谁」，账单本身就能承载结账事实。</p>
+
+    <p><strong>② 客户主数据不该由 POS 拥有。</strong>会员、积分、跨店消费历史属于集团层面；住客档案和房账属于酒店管理系统。POS 再存一份，就有两份真相，还要背个人信息合规的责任。</p>
+
+    <p><strong>③ 它和「一店一库」的隔离方式天生冲突。</strong>食客是跨酒店、集团级的身份，而数据是按店物理隔离的——要么建一个全局客户库打破隔离，要么接受各店之间互不相通。</p>
+
+    <p>所以这个系统做不到：跨店按人聚合消费、会员识别、积分储值。</p>
+
+    <blockquote>
+      这里的「余额」，始终指<strong>这一张账单的尾款</strong>，<br>
+      不是某个顾客账户的余额。
+    </blockquote>
+
+    <p>用这个歧义开头，是因为它定下了本篇的基调：<strong>这里的词和日常理解不一样，而按字面理解会出事。</strong></p>
+
+    <h2>二、空间：五层，每层回答一个问题</h2>
+
+    <p>餐饮的空间模型是嵌套的，五层，从大到小：</p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="从酒店到明细的五层空间模型">
+        <text x="40" y="30" font-size="12" fill="#2c3e50">五层嵌套，每一层负责回答一个问题</text>
+
+        <rect x="40" y="108" width="150" height="64" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="115" y="134" text-anchor="middle" font-size="11" fill="#2c3e50">酒店</text>
+        <text x="115" y="154" text-anchor="middle" font-size="9" fill="#8a9199">一个租户 = 一套数据</text>
+
+        <path d="M194,140 L216,140" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#s1)"/>
+        <text x="205" y="130" text-anchor="middle" font-size="8" fill="#8a9199">1:N</text>
+
+        <rect x="220" y="108" width="150" height="64" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="295" y="134" text-anchor="middle" font-size="11" fill="#2c3e50">销售点</text>
+        <text x="295" y="154" text-anchor="middle" font-size="9" fill="#8a9199">一个档口或餐厅</text>
+
+        <path d="M374,140 L396,140" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#s1)"/>
+        <text x="385" y="130" text-anchor="middle" font-size="8" fill="#8a9199">1:N</text>
+
+        <rect x="400" y="108" width="150" height="64" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="475" y="134" text-anchor="middle" font-size="11" fill="#5a6068">桌台</text>
+        <text x="475" y="154" text-anchor="middle" font-size="9" fill="#8a9199">客人坐在哪</text>
+
+        <path d="M554,140 L576,140" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#s1)"/>
+        <text x="565" y="130" text-anchor="middle" font-size="8" fill="#8a9199">1:N</text>
+
+        <rect x="580" y="108" width="150" height="64" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="655" y="134" text-anchor="middle" font-size="11" fill="#3f9a63">账单</text>
+        <text x="655" y="154" text-anchor="middle" font-size="9" fill="#8a9199">这一拨消费</text>
+
+        <path d="M734,140 L756,140" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#s1)"/>
+        <text x="745" y="130" text-anchor="middle" font-size="8" fill="#8a9199">1:N</text>
+
+        <rect x="760" y="108" width="150" height="64" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="835" y="134" text-anchor="middle" font-size="11" fill="#3f9a63">明细</text>
+        <text x="835" y="154" text-anchor="middle" font-size="9" fill="#8a9199">点了什么</text>
+
+        <text x="115" y="204" text-anchor="middle" font-size="9" fill="#8a9199">数据放哪个库</text>
+        <text x="295" y="204" text-anchor="middle" font-size="9" fill="#8a9199">哪个档口在营业</text>
+        <text x="475" y="204" text-anchor="middle" font-size="9" fill="#8a9199">当下有没有人坐</text>
+        <text x="655" y="204" text-anchor="middle" font-size="9" fill="#8a9199">这一次的账</text>
+        <text x="835" y="204" text-anchor="middle" font-size="9" fill="#8a9199">每一道菜一行</text>
+
+        <text x="40" y="250" font-size="11" fill="#2c3e50">换一拨客人 = 新开一张账单；换一张桌 = 换一个桌号。两者都不会动上面的层级。</text>
+        <text x="40" y="272" font-size="10" fill="#8a9199">而「谁在吃」这件事，就落在「账单」这一层被代理掉了。</text>
+
+        <defs>
+          <marker id="s1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>五层里没有「人」这一层——它在账单这一层被代理了</figcaption>
+    </figure>
+
+    <p>有两点值得多说一句。</p>
+
+    <p><strong>为什么叫「销售点」而不是「餐厅」？</strong>因为一个销售点可能只是一个档口——比如自助餐厅里的面档、烧烤档，各自独立出单、独立结账。用「餐厅」会限制住这个模型。</p>
+
+    <p><strong><code>guest_num</code> 是计费参数，不是统计口径。</strong>它决定茶位费怎么收、服务费按几个人算。而「翻台率」虽然也用它，那是事后算出来的指标，不是它存在的理由。</p>
+
+    <p>五层里，<strong>真正承载业务的那一层是「账单」</strong>。</p>
+
+    <p>上面三层描述的是「在哪」——哪家店、哪个档口、哪张桌。它们相对静态，改动很少。下面一层是账单的内容，它跟着账单走。</p>
+
+    <p>所以后面几乎所有并发问题，都会收敛到「同一张账单不能同时被两个人改」这一个点上。而桌台冲突只有一种——两个收银员同时给同一张空桌开台。</p>
+
+    <p>这个观察很重要：<strong>冲突的源头集中在账单层，不在空间层</strong>。它直接决定了后面那套并发方案该往哪里使劲。</p>
+
+    <h2>三、时间：只给两句话</h2>
+
+    <p><strong>营业日不等于自然日。</strong>凌晨两点的一顿夜宵，算的是前一天的营业日。</p>
+
+    <p>这个字段为什么值得单独一篇讲（第 5 篇），是因为它一旦口径错了，日结、报表、对账会同时错，而且错得很安静。这里只先记住这个词，后面遇到 <code>biz_date</code> 时知道它不是「今天」。</p>
+
+    <h2>四、一次用餐的时间线</h2>
+
+    <p>把词按一次用餐的顺序摆开，是理解这套术语最省力的方式。而这条线上有一条分界，比其它所有节点都重要。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 280" role="img" aria-label="一次用餐的动作时间线，落单是分界线">
+        <text x="40" y="30" font-size="12" fill="#2c3e50">同一条时间线，被「落单」切成两半</text>
+
+        <text x="200" y="62" text-anchor="middle" font-size="10" fill="#3f9a63">这一段：随便改</text>
+        <text x="640" y="62" text-anchor="middle" font-size="10" fill="#c5851a">这一段：已冻结，要改先退菜</text>
+
+        <line x1="50" y1="128" x2="910" y2="128" stroke="#c9cfd8" stroke-width="1.4"/>
+
+        <line x1="405" y1="76" x2="405" y2="196" stroke="#b06a6a" stroke-width="1.6" stroke-dasharray="5 4"/>
+
+        <circle cx="70" cy="128" r="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.6"/>
+        <text x="70" y="158" text-anchor="middle" font-size="9" fill="#5a6068">开台</text>
+
+        <circle cx="165" cy="128" r="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.6"/>
+        <text x="165" y="158" text-anchor="middle" font-size="9" fill="#5a6068">点菜·加菜</text>
+
+        <circle cx="260" cy="128" r="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.6"/>
+        <text x="260" y="158" text-anchor="middle" font-size="9" fill="#5a6068">做法·份量</text>
+
+        <circle cx="355" cy="128" r="7" fill="#fdf3f3" stroke="#d98b8b" stroke-width="2"/>
+        <text x="355" y="158" text-anchor="middle" font-size="9" fill="#b06a6a">落单</text>
+
+        <circle cx="470" cy="128" r="6" fill="#fffaf2" stroke="#e0b877" stroke-width="1.6"/>
+        <text x="470" y="158" text-anchor="middle" font-size="9" fill="#5a6068">沽清</text>
+
+        <circle cx="565" cy="128" r="6" fill="#fffaf2" stroke="#e0b877" stroke-width="1.6"/>
+        <text x="565" y="158" text-anchor="middle" font-size="9" fill="#5a6068">折扣·服务费</text>
+
+        <circle cx="660" cy="128" r="6" fill="#fffaf2" stroke="#e0b877" stroke-width="1.6"/>
+        <text x="660" y="158" text-anchor="middle" font-size="9" fill="#5a6068">挂账</text>
+
+        <circle cx="755" cy="128" r="6" fill="#fffaf2" stroke="#e0b877" stroke-width="1.6"/>
+        <text x="755" y="158" text-anchor="middle" font-size="9" fill="#5a6068">结账</text>
+
+        <circle cx="850" cy="128" r="6" fill="#f5f6f8" stroke="#c9cfd8" stroke-width="1.6"/>
+        <text x="850" y="158" text-anchor="middle" font-size="9" fill="#5a6068">清台</text>
+
+        <text x="40" y="226" font-size="11" fill="#2c3e50">「换台」不在这条线上——它可以在任何时刻发生，账跟着单走。</text>
+        <text x="40" y="248" font-size="10" fill="#8a9199">而「沽清」严格说也不是一个动作，是某一刻之后这个菜不再接受点单。</text>
+
+        <defs>
+          <marker id="s2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>落单不是一个动作，是「冻结」这条约束的名字</figcaption>
+    </figure>
+
+    <p>下面按顺序过一遍，每个词给三样东西：<strong>是什么、它其实是哪条约束的名字、用错了会怎样</strong>。</p>
+
+    <h3>开台</h3>
+
+    <p>客人坐下，建一张账单。同一张桌，同一时刻只能有一张未结账单——这条约束后面会用一个数据库索引来守（第 14 篇）。</p>
+
+    <h3>点菜 / 加菜</h3>
+
+    <p>往账单里加明细行。加菜和点菜是同一个动作，只是发生在不同时刻。</p>
+
+    <p>每一行记下当时的<strong>单价快照</strong>——菜价后来改了、菜单下架了，这张单都按当时的价算。</p>
+
+    <p>这看起来像是个实现细节，其实是个业务决定：<strong>账单是历史，菜单是现状</strong>。如果账单去引用菜单的当前价，那么改一次价，所有正在进行的账都会变——包括那些已经点完、只是还没结账的。</p>
+
+    <p>同样的道理贯穿整个系统：金额、做法、菜名，凡是会随配置变化的东西，进了账单就冻结成快照。</p>
+
+    <h3>做法 / 份量</h3>
+
+    <p>「微辣」「不要香菜」「大份」。这些不是备注文本，是<strong>会影响出品的参数</strong>，要跟着明细走进厨房单。</p>
+
+    <h3>改价 / 赠送</h3>
+
+    <p><strong>赠送</strong>有个容易漏的细节：金额计 0，但<strong>单价要保留</strong>。</p>
+
+    <p>为什么？两个原因。一是要能统计「送了多少」——金额全是 0 就统计不出来；二是取消赠送时按原单价恢复，不用再查一次菜单价。</p>
+
+    <p>它和折扣的区别也很清楚：赠送是<strong>整行免费</strong>，折扣是按比例减免整单。</p>
+
+    <h3>落单</h3>
+
+    <p>把已点的菜正式发给厨房。这是整条时间线上唯一的分界，下一节单独讲。</p>
+
+    <h3>沽清</h3>
+
+    <p>某道菜当天不能卖了。注意是<strong>当天</strong>——第二天自动恢复，不是把菜从菜单里删掉。下一节也单独讲。</p>
+
+    <h3>折扣 / 服务费 / 抹零</h3>
+
+    <p>三者方向不同：折扣<strong>减</strong>，服务费<strong>加</strong>，抹零是把零头去掉。它们的共同点是——<strong>都不是直接改总额，而是各自记一行调整</strong>。这一点决定了金额怎么算（第 18 篇）。</p>
+
+    <h3>挂账</h3>
+
+    <p>不当场收钱，把消费记到别处。常见两类：<strong>客房挂账</strong>记到客人的房间账上，退房时一起结；<strong>团队挂账</strong>记到公司或团队的应收账户。</p>
+
+    <p>这是全系列唯一一处要跨系统的地方——POS 和酒店管理系统之间没有事务（第 21 篇）。</p>
+
+    <h3>换台</h3>
+
+    <p>客人从 A01 换到 B02，账单跟着走。约束只有一条：<strong>目标桌必须空闲</strong>。</p>
+
+    <h3>结账 / 清台</h3>
+
+    <p>结账把账单置为已结、桌台释放。清台把桌子恢复成可再用——<strong>前提是没有未结账单</strong>，先结账或作废。</p>
+
+    <h2>五、三个最容易理解错的词</h2>
+
+    <p>这一节是这一篇最有用的部分。三个词，按字面理解都会错，而且错得很隐蔽。</p>
+
+    <h3>① 落单 ≠ 下单</h3>
+
+    <p>字面看像「提交订单」。而它真正做的事是：<strong>通知厨房开始做</strong>。</p>
+
+    <p>这个区别带来一条硬约束：</p>
+
+    <table>
+      <thead>
+        <tr><th>时机</th><th>能不能改</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>落单<strong>前</strong></td><td>可以随便改、随便删</td></tr>
+        <tr><td>落单<strong>后</strong></td><td><strong>冻结</strong>，要改必须先退菜</td></tr>
+      </tbody>
+    </table>
+
+    <p>为什么？因为菜已经在做了。此时如果允许直接改数量，厨房做出来的和账单上记的就对不上——而这个错要到出菜的时候才暴露，也就是最不该出错的时刻。</p>
+
+    <p>所以「落单」这个词，本质是<strong>「冻结」这条约束的名字</strong>。在数据里它只是一个字段从 0 变成 1。</p>
+
+    <blockquote>
+      如果把它理解成「下单」，你会觉得落单后还能改；<br>
+      而正确的理解是，落单是一条不可回退的分界。
+    </blockquote>
+
+    <h3>② 沽清 ≠ 卖完了</h3>
+
+    <p>字面看像「没货了、库存归零」。而它真正的含义是：<strong>今天不再承诺这道菜</strong>——而且第二天会自动恢复。</p>
+
+    <p>这个「自动恢复」是关键。如果按「库存归零」去建模，你会设计一个需要人工补货的流程；而按「当天不承诺」，它就是一个跟营业日绑定的状态，跨天自然失效。</p>
+
+    <p>沽清有三种来源，它们的语义各不相同：</p>
+
+    <table>
+      <thead>
+        <tr><th>来源</th><th>怎么产生</th><th>特点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>限量</strong></td><td>今天只备了 10 份，每点一份自动扣减</td><td>系统自动，不需要人操作</td></tr>
+        <tr><td><strong>手工沽清</strong></td><td>厨房说没了，前台点一下直接停售</td><td>一次性动作</td></tr>
+        <tr><td><strong>临时估清</strong></td><td>当天临时停售</td><td>随时可以恢复</td></tr>
+      </tbody>
+    </table>
+
+    <p>还有一个行业细节值得写进来：如果限的是<strong>原材料总量</strong>而不是成品份数，就不能按份数直控——得把大份、中份换算成标准份量再比对。</p>
+
+    <p>而这一层这个系统没做，只按「销售点 + 营业日 + 菜品」的份数扣。这是一个明确的边界：当菜单出现「一条鱼可以做成三种规格」时，它需要人工介入。</p>
+
+    <h3>③ 锁台 ≠ 锁桌</h3>
+
+    <p>这是三个里最容易做错的，因为它连名字都指向了错误的对象。</p>
+
+    <p>「锁台」的场景是：服务员在某台终端上声明「这张单我在处理」，其它终端不能改。听起来像把桌子锁住。</p>
+
+    <p>而实际上<strong>锁的载体是账单</strong>，不是桌子。</p>
+
+    <p>为什么？因为<strong>所有写操作都发生在账单上</strong>——加菜、改价、折扣、结账，没有一个是直接写桌子的。守住账单，就守住了全部写路径。</p>
+
+    <p>而如果按字面去锁桌子，会立刻遇到一个问题：<strong>换台怎么办</strong>。客人从 A01 换到 B02，如果锁挂在桌子上，锁就留在了 A01，而账单已经跑到 B02——锁保护错了对象。</p>
+
+    <p>锁挂在账单上，换台时它自然跟着单走。这个设计决策，用一个词的名字就能记住。</p>
+
+    <h2>六、逆向词比正向词多</h2>
+
+    <p>把前面那些叫做正向词——它们描述「能做什么」。还有一组词，描述的是「什么情况下不能做」。</p>
+
+    <p>而这组词比正向的还多。</p>
+
+    <table>
+      <thead>
+        <tr><th>词</th><th>含义</th><th>准入条件</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>退菜</strong></td>
+          <td>把已落单的菜撤掉</td>
+          <td>要区分「还没做」和「已经做了」——后者通常要人确认</td>
+        </tr>
+        <tr>
+          <td><strong>作废</strong></td>
+          <td>整单取消</td>
+          <td><strong>只有未支付的账单</strong></td>
+        </tr>
+        <tr>
+          <td><strong>反结账</strong></td>
+          <td>把已结账单改回未结</td>
+          <td>当日且营业日未关；无退款记录；原桌未被占</td>
+        </tr>
+        <tr>
+          <td><strong>冲正</strong></td>
+          <td>撤销一笔已落账的交易</td>
+          <td>不删不改，另记一条等额负数行</td>
+        </tr>
+        <tr>
+          <td><strong>退款</strong></td>
+          <td>把钱退回去</td>
+          <td>只针对已结账账单</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>三个词值得单独看一眼。</p>
+
+    <p><strong>作废为什么必须是未支付？</strong>因为作废对已经收进来的钱<strong>没有回收路径</strong>。现金退款处理的是「已结账账单退钱」，它不负责把一张账单恢复成未结状态。两件事看起来都像「撤销」，但钱的位置完全不同。</p>
+
+    <p><strong>反结账为什么只在当日？</strong>因为它只改单、不动钱。跨了营业日，账已经结转，再改单就对不上日结了——那时候只能走退款或冲正。</p>
+
+    <p>而它还有一个细节：结账时写的那条抹零调整行<strong>不删除，只标记失效</strong>。因为「当时抹了 0.4」是一个发生过的事实，删掉就查不到了。</p>
+
+    <p><strong>冲正为什么叫「红冲」？</strong>因为财务上一笔错账不是擦掉重写，而是记一笔等额负数把它抵消。原记录永远在，只是被冲平了。这在系统里就是一个特殊类型的调整行。</p>
+
+    <blockquote>
+      正向词描述「能做什么」，<br>
+      逆向词描述「<strong>什么情况下不能做</strong>」。
+    </blockquote>
+
+    <p>这也是为什么逆向词更难写。正向路径是「一路绿灯」，逆向路径是「一堆红灯」，而每盏灯都得说清楚为什么是红的。</p>
+
+    <h3>为什么逆向词比正向词多</h3>
+
+    <p>因为<strong>正向动作是业务定义的，逆向动作是风险定义的</strong>。</p>
+
+    <p>业务方会告诉你「客人点了一道菜」「客人要换桌」，但很少有人会主动告诉你「客人反悔了怎么办」——那要靠对钱的理解推出来。</p>
+
+    <p>所以每加一个正向动作，都该顺手问三个问题：</p>
+
+    <ul>
+      <li>这一步之后，<strong>钱还在不在</strong>？还在，就允许撤；不在了，就只能走另一条路</li>
+      <li>这一步<strong>能不能退回去</strong>？能退的，判据放宽；不能退的，前置校验要做厚</li>
+      <li>退不回去的时候，<strong>最少要留下什么记录</strong>？冲正之所以叫「红冲」，就是为了留痕</li>
+    </ul>
+
+    <p>三个问题的答案，就是那组逆向词。所以逆向词看着零散，其实是被同一条线串起来的：<strong>钱在哪一步动了</strong>。</p>
+
+    <h2>七、金额：四个词与一条铁律</h2>
+
+    <h3>四个词</h3>
+
+    <table>
+      <thead>
+        <tr><th>词</th><th>含义</th><th>方向</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>应收</strong></td><td>这张单应该收多少</td><td>—</td></tr>
+        <tr><td><strong>实收</strong></td><td>已经收了多少（可以分多笔）</td><td>—</td></tr>
+        <tr><td><strong>挂账</strong></td><td>记到别处、不当场收的那部分</td><td>—</td></tr>
+        <tr><td><strong>抹零</strong></td><td>把零头去掉</td><td>减</td></tr>
+      </tbody>
+    </table>
+
+    <p>而折扣和服务费虽然是「调整」，但它们改变的是<strong>应收</strong>——折扣减应收，服务费加应收。</p>
+
+    <h3>一条铁律</h3>
+
+    <blockquote>
+      抹零必须<strong>等于</strong>余额。
+    </blockquote>
+
+    <p>不是「小于余额」，不是「差不多」。</p>
+
+    <p>因为结账的判据是「余额归零」。如果抹零可以随便填，那么「少收一点先结着」就变成合法操作——而这笔差额没有任何地方会记录，等于凭空消失。</p>
+
+    <p>所以这里的抹零不是一个「大概去掉角分」的便利功能，而是<strong>结账的最后一步对账动作</strong>：它必须精确地把余额消掉。</p>
+
+    <h3>为什么调整要记成行，而不是直接改总额</h3>
+
+    <p>假设一单菜价合计 100，打了九折，加收 10% 服务费，最后抹零结账。</p>
+
+    <p>两种做法都能算出同一个数。但事后有人问「这单为什么是 98.6」，回答的难易完全不一样。</p>
+
+    <p>如果当初直接把总额改成 98.6，你现在只能回答「就是 98.6」。而要复原它是怎么来的，得去翻日志、翻菜单历史、翻当时的折扣配置——还可能翻不出来。</p>
+
+    <p>如果调整是独立的行，答案是一条明细：菜 100，折扣 −10，服务费 +9，抹零 −0.4。</p>
+
+    <p>这就是「<strong>调整行是事实，账单字段是缓存</strong>」的意思——第 18 篇会专门讲这句话。在这里先记住它的来源：<strong>每一笔减免和加收，都得能单独被指认。</strong></p>
+
+    <h2>八、状态怎么读</h2>
+
+    <p>最后说一句方法论：<strong>不要背状态取值，要看流转。</strong></p>
+
+    <p>这套系统里的状态字段不少——账单、明细、支付、渠道订单、对账差异各有各的状态。把它们的取值列成表，看起来很像一份完整的术语表，但没什么用。</p>
+
+    <p>有用的是两件事：</p>
+
+    <ul>
+      <li><strong>从一个状态能到哪些状态</strong>——不能到的那些，就是被约束挡住的路</li>
+      <li><strong>哪一次转移是不可逆的</strong>——不可逆的那一步，要加最多的保护</li>
+    </ul>
+
+    <p>比如账单只有「未结」和「已结」两个状态，看起来简单到不需要状态机。但正因为只有两个，每一次转移才都格外重要：未结 → 已结要扣款，已结 → 未结要动营业日。</p>
+
+    <p>再比如明细的状态。它有两个独立的标记：一个是「正常 / 已撤销」，一个是「未落单 / 已落单」。这两个不是同一条轴——一条菜可以「已落单但正常」，也可以「未落单但已撤销」。</p>
+
+    <p>把它们当成一个状态字段，就会出现「已落单的已撤销」这种东西——而这个状态在业务上到底意味着什么，谁也说不清。</p>
+
+    <blockquote>
+      状态字段的价值，在于它的每一组取值都能对应一个<br>
+      「<strong>接下来能做什么</strong>」的明确答案。
+    </blockquote>
+
+    <p>答不出来的组合，说明状态拆得不对。</p>
+
+    <p>完整的状态机放在第 4 篇——那里会把「一条线（落单）」和「三个不可逆动作」单独拎出来讲。</p>
+
+    <h2>九、下一篇</h2>
+
+    <p>词讲完了，接下来该回答一个更基础的问题：<strong>这套系统到底有多大。</strong></p>
+
+    <p>因为后面每一个设计决策——连接池怎么分、表要不要分区、并发靠什么扛——都取决于这个量级。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
