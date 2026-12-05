@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>整体架构：一次请求穿过六个模块，和 PMS 系统 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="这套系统的隔离不在业务代码里，而在连接上；它和 PMS 的协作不在数据库里，而在接口上。两条边界决定了整个形状。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </nav>
+
+  <article class="post-body">
+
+    <h1>整体架构——一次请求穿过六个模块，和 PMS 系统</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 7 篇</div>
+
+    <div class="takeaway">
+      <p>这套系统有两条边界，决定了它的整个形状。</p>
+      <p>第一条：<strong>隔离不在业务代码里，在连接上</strong>——业务表里没有酒店这一列，所以「查错店」在 SQL 层面不可能发生。</p>
+      <p>第二条：<strong>和 PMS 的协作不在数据库里，在接口上</strong>——因为对方是黑盒，碰不得。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、一次请求的十步</h2>
+
+    <p>从一个带酒店编码的 HTTP 请求，到一条真正落在某家店数据库里的 SQL，中间有十步。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="一次请求依次穿过接入层、租户层、数据层">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">三层，十个步骤——两个最容易出事的边界标红</text>
+
+        <rect x="40" y="44" width="880" height="72" rx="6" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="56" y="66" font-size="9" fill="#8a9199">① 接入</text>
+
+        <rect x="130" y="60" width="180" height="42" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="220" y="86" text-anchor="middle" font-size="9" fill="#5a6068">请求 + 酒店编码</text>
+
+        <path d="M314,81 L346,81" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#w1)"/>
+
+        <rect x="350" y="60" width="170" height="42" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="435" y="86" text-anchor="middle" font-size="9" fill="#5a6068">拦截器取头</text>
+
+        <path d="M524,81 L556,81" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#w1)"/>
+
+        <rect x="560" y="60" width="190" height="42" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="655" y="86" text-anchor="middle" font-size="9" fill="#5a6068">写进线程上下文</text>
+
+        <rect x="40" y="132" width="880" height="72" rx="6" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="56" y="154" font-size="9" fill="#8a9199">② 租户</text>
+
+        <rect x="130" y="148" width="180" height="42" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="220" y="168" text-anchor="middle" font-size="9" fill="#2c3e50">归一化 + 查控制库</text>
+        <text x="220" y="182" text-anchor="middle" font-size="8" fill="#8a9199">进程内缓存 60 秒</text>
+
+        <path d="M314,169 L346,169" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#w1)"/>
+
+        <rect x="350" y="148" width="170" height="42" rx="5" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.6"/>
+        <text x="435" y="168" text-anchor="middle" font-size="9" fill="#b06a6a">查不到 → 拒绝</text>
+        <text x="435" y="182" text-anchor="middle" font-size="8" fill="#b06a6a">绝不回落默认库</text>
+
+        <path d="M524,169 L556,169" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#w1)"/>
+
+        <rect x="560" y="148" width="190" height="42" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="655" y="174" text-anchor="middle" font-size="9" fill="#2c3e50">得到目标 schema</text>
+
+        <rect x="40" y="220" width="880" height="84" rx="6" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="56" y="242" font-size="9" fill="#8a9199">③ 数据</text>
+
+        <rect x="130" y="236" width="160" height="42" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="210" y="262" text-anchor="middle" font-size="9" fill="#3f9a63">实例注册表选池</text>
+
+        <path d="M294,257 L326,257" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#w1)"/>
+
+        <rect x="330" y="236" width="140" height="42" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="400" y="262" text-anchor="middle" font-size="9" fill="#3f9a63">借连接</text>
+
+        <path d="M474,257 L506,257" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#w1)"/>
+
+        <rect x="510" y="236" width="150" height="42" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="585" y="262" text-anchor="middle" font-size="9" fill="#3f9a63">切到该店 schema</text>
+
+        <path d="M664,257 L696,257" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#w1)"/>
+
+        <rect x="700" y="236" width="190" height="42" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="795" y="262" text-anchor="middle" font-size="9" fill="#5a6068">执行 SQL（表里没有店号）</text>
+
+        <text x="790" y="86" font-size="9" fill="#8a9199">没带 → 拒绝</text>
+        <text x="790" y="174" font-size="9" fill="#8a9199">停用 → 拒绝</text>
+        <text x="790" y="290" font-size="9" fill="#b06a6a">用完必须清上下文</text>
+
+        <text x="40" y="328" font-size="11" fill="#2c3e50">红色那一步和最后一步，是这套系统最容易出事的两处边界。</text>
+
+        <defs>
+          <marker id="w1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>请求一路向下，最后落在一条已经切好库的连接上</figcaption>
+    </figure>
+
+    <p>为什么是十步，而不是更少？</p>
+
+    <p>因为每一步回答的是不同的问题：</p>
+
+    <ul>
+      <li><strong>接入层</strong>：这个请求是谁的</li>
+      <li><strong>租户层</strong>：这家店在哪</li>
+      <li><strong>数据层</strong>：用哪条连接</li>
+    </ul>
+
+    <p>而把它们混在一起，就会出现「业务代码里到处在做路由」的局面——每一个方法开头都要查一次租户、拼一次条件。那是最难维护的一种代码，因为它把「这个业务在做什么」和「数据从哪来」搅在了一起。</p>
+
+    <p>逐条说一遍。</p>
+
+    <p><strong>①②③ 取头。</strong>请求带一个酒店编码进来，拦截器把它写进当前线程的上下文。之后业务代码问「当前是哪家店」，读的就是这个。</p>
+
+    <p><strong>④⑤ 解析。</strong>编码先归一化（大小写、空格、别名），再去控制库查「这家店在哪个 schema、在哪个实例上」。查到的结果进程内缓存一段时间，避免每个请求都打一次控制库。</p>
+
+    <p>而<strong>查不到、或者这家店已停用，就直接拒绝</strong>——这一条是硬边界。因为如果「查不到就回落到默认库」，那么一个拼错的店号会把数据写到别人的店里，而且不会报错。</p>
+
+    <blockquote>
+      回落到默认值，是最容易写、也最贵的一种「容错」。
+    </blockquote>
+
+    <p><strong>⑥⑦⑧ 选池、借连接、切库。</strong>按实例号找到对应的连接池，借一条连接出来，然后在这条连接上把当前库切到目标 schema。</p>
+
+    <p>切库是<strong>每次借出都做</strong>，不是只在连接创建时做一次。因为连接是复用的——上一条查询可能是别家店的，不重新切就会串。</p>
+
+    <p><strong>⑨ 执行 SQL。</strong>注意这一步：业务表里没有「酒店」这一列。所以哪怕代码写错了、少加了一个条件，也查不到别家店的数据——因为它连的根本不是那个库。</p>
+
+    <p><strong>⑩ 归还并清理。</strong>连接还回池子，线程上下文在 <code>finally</code> 里清掉。</p>
+
+    <p>最后这一步看着不起眼，但它是最容易漏的。线程是复用的——这个请求不清，下一个请求就会读到上一个的租户，然后「莫名其妙地写到了别的店」。</p>
+
+    <h2>二、六个模块：管什么，和它的核心设计</h2>
+
+    <p>这套系统是模块化单体：六个模块打成一个包，但依赖方向被强制约束。</p>
+
+    <table>
+      <thead>
+        <tr><th>模块</th><th>管什么</th><th>核心设计</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>common</code></td>
+          <td>结果包装、错误码、分页、ID 生成、锁的抽象</td>
+          <td><strong>零依赖的底座</strong>——谁都能用，但它不依赖任何人，否则就是循环</td>
+        </tr>
+        <tr>
+          <td><code>tenant</code></td>
+          <td>租户元数据、schema 路由、实例注册表、数据迁移</td>
+          <td><strong>把隔离放在连接上</strong>，而不是放进每条 SQL</td>
+        </tr>
+        <tr>
+          <td><code>config</code></td>
+          <td>销售点、桌台、菜单、价格、沽清</td>
+          <td>读多写少，缓存按租户隔离；<strong>配置变了要能被感知</strong></td>
+        </tr>
+        <tr>
+          <td><code>billing</code></td>
+          <td>开台、点菜、落单、调整、结账、换台、作废</td>
+          <td><strong>账单是原子</strong>——所有写收敛到它，冲突的战场只有一个</td>
+        </tr>
+        <tr>
+          <td><code>payment</code></td>
+          <td>现金、挂账、渠道、退款、对账、补偿</td>
+          <td><strong>三层幂等</strong>：本地请求号 → 外部参考号 → 数据库唯一键</td>
+        </tr>
+        <tr>
+          <td><code>boot</code></td>
+          <td>启动、迁移入口、定时任务、监控</td>
+          <td><strong>唯一可执行</strong>，也是唯一装配定时任务的地方</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>其中三个的设计值得展开，因为它们是这套系统的骨架。</p>
+
+    <h3>tenant：隔离为什么放在连接上</h3>
+
+    <p>如果隔离放进 SQL，每条查询都要带「当前是哪家店」这个条件。而这意味着：</p>
+
+    <ul>
+      <li>每一张业务表都要加一列酒店编码</li>
+      <li>每一条查询都要记得带上它——包括那些临时写的、统计用的、排查用的</li>
+      <li>而「记得」是不可靠的：只要有一条忘了，就是一次跨店的数据泄露</li>
+    </ul>
+
+    <p>放到连接上之后，这件事变成结构性的：连错了库，你根本看不到别人的数据。它不依赖任何人「记得」。</p>
+
+    <p>代价是：连接不能随便复用，每次借出都要切；实例列表变了要能热更新；切库本身有开销。这些代价都在后面的第 11、12 篇。</p>
+
+    <h3>billing：账单为什么是原子</h3>
+
+    <p>所有写操作——加菜、改价、折扣、支付、结账、作废、换台——都收敛到账单这一个点上。</p>
+
+    <p>这样做的直接好处是：<strong>并发冲突的战场只有一个</strong>。同一张账单不能被两个人同时改，守住它就守住了一切。</p>
+
+    <p>如果反过来，允许「订单」和「账单」两个概念并存，那么冲突就分散到两个地方，而它们之间还要同步——一致性就从「一个约束」变成了「两套规则之间的一致」。</p>
+
+    <p>第 4 篇讲状态时提过这一点，这里补上它的架构含义：<strong>原子的边界，决定了并发方案能做到多简单。</strong></p>
+
+    <h3>payment：为什么幂等要三层</h3>
+
+    <p>支付是这个系统里唯一会让钱真正动起来的地方，也是重复最可能造成损失的地方。</p>
+
+    <p>三层幂等，挡的是三种不同来源的重复：</p>
+
+    <table>
+      <thead>
+        <tr><th>层</th><th>挡什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>本地请求号</strong></td><td>同一个请求被前端重试（网络抖动、用户连点）</td></tr>
+        <tr><td><strong>外部参考号</strong></td><td>跨系统调用超时后的重放——对方用同一个号去重</td></tr>
+        <tr><td><strong>数据库唯一键</strong></td><td>并发下两个请求同时通过前两层检查</td></tr>
+      </tbody>
+    </table>
+
+    <p>前两层是「逻辑上不重复」，第三层是「物理上不重复」。缺了第三层，前两层在并发下都会被穿透。</p>
+
+    <h3>config：读多写少，但缓存要能失效</h3>
+
+    <p>配置的特点很明确：读远多于写。查一次菜单要读，下一单要读，而改一次菜单一天可能只有几次。</p>
+
+    <p>所以它值得缓存。而缓存带来一个必须回答的问题：<strong>改了配置，什么时候生效？</strong></p>
+
+    <p>做法是按「租户 + 类型」分 key，改的时候删掉对应的 key。而在多实例下，删 key 只影响一个实例——其它实例的内存里还是旧值。</p>
+
+    <p>所以要么等它自然过期（期间行为不一致），要么引入一个失效广播的机制。第 6 篇把「本地缓存」列为规模性不做，原因就在这里：<strong>缓存的复杂度不在存，在失效。</strong></p>
+
+    <h3>boot：唯一装配定时任务的地方</h3>
+
+    <p>它是唯一被打包成可执行的那个模块，也是唯一装配定时任务的地方。</p>
+
+    <p>为什么定时任务只能在这里？因为<strong>定时任务没有请求上下文</strong>——它不会带着酒店编码进来。</p>
+
+    <p>所以每个任务都必须自己管理租户：遍历所有店、逐个设置上下文、跑完在 <code>finally</code> 里清理。漏了就是串店，而串店这种错，往往要等到数据对不上才被发现。</p>
+
+    <p>这也是一条架构上的收获：<strong>把「需要上下文的代码」和「不需要上下文的代码」分开，比在同一个模块里用 if 判断要可靠。</strong></p>
+
+    <h2>三、单向依赖：越界编译不过</h2>
+
+    <p>六个模块的依赖是一条直线：</p>
+
+    <pre><code>boot → payment → billing → config → tenant → common</code></pre>
+
+    <p>为什么是这条链？因为它对应着「谁需要谁」：</p>
+
+    <ul>
+      <li><code>payment</code> 要读账单，所以依赖 <code>billing</code></li>
+      <li><code>billing</code> 要读菜单和桌台，所以依赖 <code>config</code></li>
+      <li><code>config</code> 要知道当前是哪家店，所以依赖 <code>tenant</code></li>
+      <li>所有人都在用 <code>common</code> 里的结果包装和错误码</li>
+    </ul>
+
+    <p>而反向的调用是禁止的——比如 <code>billing</code> 不能直接依赖 <code>payment</code>。</p>
+
+    <p>因为一旦允许，就会出现循环：支付要读账单，账单要查支付。而循环依赖一旦形成，这两个模块就再也分不开了。</p>
+
+    <h3>这条链不是靠纪律维持的</h3>
+
+    <p>项目里有一套构建期的架构检查，十几条规则，其中就包括这条依赖方向。越界的话，<strong>构建直接失败</strong>。</p>
+
+    <p>为什么不用文档约定？因为文档会被忘掉，而编译不会。</p>
+
+    <blockquote>
+      一个只在文档里写着的分层，<br>
+      等于没有分层。
+    </blockquote>
+
+    <p>这套规则还挡了另一类问题：跨模块直接调用别人的数据访问层。比如 <code>payment</code> 直接写一条 SQL 去改账单表——这在编译期就会被拦下来，因为它只能通过 <code>billing</code> 暴露的接口。</p>
+
+    <p>这一条比「依赖方向」更值钱。因为它保证了<strong>每个模块的数据只有它的主人能改</strong>，而跨模块的修改只能走对方提供的入口。</p>
+
+    <p>举个具体的：如果允许支付模块直接写账单表，会发生什么？</p>
+
+    <p>某天账单模块改了一个字段名，支付那条 SQL 没跟着改——<strong>编译通过，运行时报错</strong>。而且这个错要到那条路径真的被走到时才会出现，可能是上线三个月后。</p>
+
+    <p>而如果走对方暴露的接口，字段改名时接口签名会变，支付那边<strong>直接编译失败</strong>。</p>
+
+    <blockquote>
+      编译期拦截的价值，<br>
+      是把运行时的错误提前到写代码的时候。
+    </blockquote>
+
+    <h2>四、两个可部署单元，和一条硬边界</h2>
+
+    <p>这套系统有两个进程：POS 主服务，和酒店管理系统（PMS）。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>POS 主服务</th><th>PMS</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>谁写的</strong></td><td>自研，可自由演进</td><td><strong>多为第三方厂商的单体，代码不可改</strong></td></tr>
+        <tr><td><strong>数据模型</strong></td><td>围绕「桌台 + 账单」，交易为核心</td><td>围绕「房号 + 账目」，账务为核心</td></tr>
+        <tr><td><strong>角色</strong></td><td><strong>消费的来源方</strong></td><td><strong>账务的权威源和结算方</strong></td></tr>
+        <tr><td><strong>事务</strong></td><td>独立</td><td>独立，<strong>两者不共享事务</strong></td></tr>
+        <tr><td><strong>部署</strong></td><td>一套服务多家店</td><td>通常每店一套</td></tr>
+      </tbody>
+    </table>
+
+    <p>最关键的是第一行：<strong>PMS 是黑盒</strong>。</p>
+
+    <p>POS 不能去读它的表，也不能往它的表里写——因为那是厂商的系统，版本一升级、表结构一变，你就崩了。所以两者之间只有一条路：<strong>标准接口</strong>。</p>
+
+    <p>这条约束看起来是限制，其实是保护。它逼着你把「我们依赖对方什么」写成显式的契约，而不是偷偷读一张表——后者在半年后一定会变成一场事故。</p>
+
+    <h3>PMS 那边长什么样</h3>
+
+    <p>生产环境里的 PMS 是第三方厂商的系统，代码不可改。所以这套系统里自带了一个<strong>同契约的模拟服务</strong>：同样的接口、同样的幂等语义、同样七张表，用来在没有真实 PMS 的环境里跑通整条链路。</p>
+
+    <p>它的核心是七张表：房间、入住记录、房账、房账明细、营业日、应收账户、应收明细。</p>
+
+    <p>其中「房账」是中心——住宿、餐饮、洗衣、赔偿，所有消费都汇到它上面，退房时一次结清。</p>
+
+    <p>有两个设计和我们同源，值得对照：</p>
+
+    <ul>
+      <li><strong>余额不单独存一列</strong>，而是用明细求和算出来——派生值不落库</li>
+      <li><strong>过账幂等</strong>：用「酒店 + 参考号」做唯一键，重放返回原结果</li>
+    </ul>
+
+    <p>而这些都是<strong>我们观察到并模仿的行为</strong>，不是我们能改的东西。真实环境里，对方的实现可能完全不同——只要接口契约一致，我们就不该关心。</p>
+
+    <h3>顺带说清一个常见混淆</h3>
+
+    <p>「酒店管理系统」和「会员系统」经常被当成一回事，其实完全不同：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>PMS</th><th>会员 / CRM</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>管什么</strong></td><td>这一次住店的钱和房</td><td>这个人长期是谁、值多少钱</td></tr>
+        <tr><td><strong>时间尺度</strong></td><td>一次入住，退房即结清</td><td>终身、跨店、跨品牌</td></tr>
+        <tr><td><strong>权威数据</strong></td><td>房号、在住状态、房账余额</td><td>会员等级、积分、优惠券</td></tr>
+        <tr><td><strong>部署</strong></td><td>每店一套</td><td>集团级中心</td></tr>
+      </tbody>
+    </table>
+
+    <p>这套系统<strong>两个都不拥有</strong>。它对 PMS 只做调用，对会员只存一个折扣的自由文本——第 2 篇说的「没有顾客主数据」，到这里就有了完整解释。</p>
+
+    <h3>为什么一个每店一套，一个一套服务多店</h3>
+
+    <p>这个对比很有意思：PMS 通常每家酒店一套，而 POS 是一套服务多家店。</p>
+
+    <p>原因不在技术，在<strong>变更频率</strong>。</p>
+
+    <p>PMS 是酒店的基础设施——房态、房账、夜审，跟着酒店的运营节奏走，很少大改。厂商按店部署，改一家不影响别家，出问题也只影响一家。</p>
+
+    <p>而 POS 是要持续演进的产品，一次发版要覆盖所有店。所以它必须是一套多租户——否则每次发版要动几百个部署，那是不可能承受的。</p>
+
+    <p>这也解释了为什么 POS 这一侧要花那么多力气在「隔离」上：<strong>因为它天然是共享的，而共享就意味着「一个错误会影响所有人」。</strong></p>
+
+    <h2>五、三条交互通道</h2>
+
+    <p>POS 和 PMS 之间的数据流动，归起来只有三条通道。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="POS 与 PMS 之间的三条交互通道">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">两条通道是 POS 问、一条是 POS 报</text>
+
+        <rect x="90" y="90" width="220" height="130" rx="8" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.6"/>
+        <text x="200" y="130" text-anchor="middle" font-size="12" fill="#3f9a63">POS</text>
+        <text x="200" y="152" text-anchor="middle" font-size="9" fill="#8a9199">消费的来源方</text>
+        <text x="200" y="172" text-anchor="middle" font-size="9" fill="#8a9199">账单、桌台、支付</text>
+        <text x="200" y="192" text-anchor="middle" font-size="9" fill="#8a9199">自己的库</text>
+
+        <rect x="650" y="90" width="220" height="130" rx="8" fill="#f2f4ff" stroke="#667eea" stroke-width="1.6"/>
+        <text x="760" y="130" text-anchor="middle" font-size="12" fill="#2c3e50">PMS</text>
+        <text x="760" y="152" text-anchor="middle" font-size="9" fill="#8a9199">账务的权威源</text>
+        <text x="760" y="172" text-anchor="middle" font-size="9" fill="#8a9199">房号、在住、房账</text>
+        <text x="760" y="192" text-anchor="middle" font-size="9" fill="#8a9199">黑盒，只能走接口</text>
+
+        <path d="M314,120 L646,120" stroke="#3f9a63" stroke-width="1.6" marker-end="url(#x1)"/>
+        <text x="480" y="112" text-anchor="middle" font-size="9" fill="#3f9a63">① 消费并入（POS → PMS）</text>
+
+        <path d="M646,160 L314,160" stroke="#667eea" stroke-width="1.6" marker-end="url(#x2)"/>
+        <text x="480" y="152" text-anchor="middle" font-size="9" fill="#2c3e50">② 资格查询（PMS → POS，只读）</text>
+
+        <path d="M646,200 L314,200" stroke="#667eea" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#x2)"/>
+        <text x="480" y="192" text-anchor="middle" font-size="9" fill="#2c3e50">③ 状态与营业日（PMS → POS）</text>
+
+        <text x="40" y="256" font-size="11" fill="#2c3e50">「谁说了算」在每条通道上都不一样：并入是 POS 发起、PMS 定夺；查询是 PMS 说了算。</text>
+        <text x="40" y="278" font-size="10" fill="#8a9199">而它们之间没有事务——一致性靠幂等号、补偿和对账，那是第 21 篇的事。</text>
+
+        <defs>
+          <marker id="x1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+          <marker id="x2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#667eea"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>三条通道，三种「谁说了算」</figcaption>
+    </figure>
+
+    <h3>① 消费并入：POS 发起，PMS 定夺</h3>
+
+    <p>客人说「挂房账」。POS 把这一笔餐饮消费推给 PMS，并进客人的房账。</p>
+
+    <p>注意这里的方向：<strong>POS 是发起方，但 PMS 是决定方</strong>。PMS 会校验——这个房间在住吗、允许挂账吗、余额够不够。校验不过就拒绝，POS 这一笔就挂不上。</p>
+
+    <p>而推过去的那笔账带一个幂等号（就是 POS 这边的请求号），PMS 用它对重。这样即使网络超时重试，也只会入账一次。</p>
+
+    <p>失败怎么办？不是回滚——因为钱可能已经在对方那边记上了。而是靠补偿重试和每日对账兜底。这是第 21 篇的主题。</p>
+
+    <h3>一次挂账的完整往返</h3>
+
+    <p>把这条通道摊开，一次挂账大概是这样七步：</p>
+
+    <ol>
+      <li>收银员选「挂房账」，输入房号 1208</li>
+      <li>POS 调 PMS 查房 → 返回「在住、房账开放、可挂账」</li>
+      <li>POS 在本地落一条挂账支付记录，状态是「待确认」</li>
+      <li>POS 调 PMS 过账，带上本地请求号作为参考号</li>
+      <li>PMS 校验、入账，返回成功</li>
+      <li>POS 把支付记录改成「成功」</li>
+      <li>若第 4 步超时 → <strong>不是直接重发</strong>，而是拿参考号去问「这笔到底记上没有」</li>
+    </ol>
+
+    <p>第七步是这段流程里最关键的设计。</p>
+
+    <p>因为超时不等于失败——对方可能已经记上了，只是响应没回来。这时候如果直接重发，就会变成两笔。</p>
+
+    <p>所以协议里必须有一个「按参考号查结果」的接口。有了它，超时就从「一个未知」变成了「一个待确认」。</p>
+
+    <blockquote>
+      跨系统调用里，超时是第三种状态——<br>
+      既不是成功，也不是失败。
+    </blockquote>
+
+    <h3>② 资格查询：PMS 说了算，POS 只读</h3>
+
+    <p>挂账之前要先问：这个房间在住吗？</p>
+
+    <p>这一问必须<strong>实时问</strong>，不能本地缓存。因为客人可能刚退房，也可能刚换房——缓存一份「在住名单」在 POS 这边，意味着这份名单迟早会和真实情况不一致。</p>
+
+    <p>同类的还有早餐额度：某个房型含几份早餐、今天已经核销了几份，这些也在 PMS 那边。POS 只是调用方，额度由对方扣减。</p>
+
+    <blockquote>
+      权威在谁那里，就要每次去问它。<br>
+      缓存一份权威数据，等于制造第二份真相。
+    </blockquote>
+
+    <h3>③ 状态与营业日：PMS 是状态源</h3>
+
+    <p>还有一条容易被忽略的通道：POS 需要知道「今天的营业日是哪天」。</p>
+
+    <p>这件事的权威也不在 POS 自己手上——因为营业日由酒店的夜审推进，而夜审是 PMS 的职责。</p>
+
+    <p>所以 POS 去问，同时保留一份本地副本（第 5 篇讲过原因：对方不可用时还得能开单）。而这份副本必须标记成「可能过期」，不能当成权威用。</p>
+
+    <p>这条通道还有一个约束：<strong>营业日只能前进，不能回退</strong>。</p>
+
+    <p>所以写入时会校验：早于已关的营业日就拒绝（那天的账封了），晚于当前营业日也拒绝（未来还没发生）。</p>
+
+    <p>而这两条校验的意义不只是防御——它们把「营业日」定义成了一个单调递增的序列。有了这个性质，按天分区、按天归档才成立。</p>
+
+    <blockquote>
+      一个能回退的时间轴，<br>
+      没法用来做任何按时间的切分。
+    </blockquote>
+
+    <h3>两个系统的时间尺度不一样</h3>
+
+    <p>这一点经常被忽略，但它决定了很多细节。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>时间尺度</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>PMS</strong></td><td>一次入住——从预订到退房，几天</td></tr>
+        <tr><td><strong>POS</strong></td><td>一顿饭——从开台到清台，一小时</td></tr>
+      </tbody>
+    </table>
+
+    <p>而 POS 的账要并进 PMS 的房账——于是「一小时」的账，挂到了「几天」的账上。</p>
+
+    <p>这带来一个具体的后果：挂账的那一刻，房账是开放的；但客人明天就退房，退房时房账一封，这笔账就再也改不了了。</p>
+
+    <p>所以 POS 这边必须能回答一个问题：<strong>有哪些挂账还没结算？</strong></p>
+
+    <p>答不出来，客人走了，钱就漏了。而这个问题在 POS 自己的库里答不全——因为「结没结」的最终答案是 PMS 那边的房账状态。</p>
+
+    <p>所以它必须是一次跨系统的查询，而且在退房这个时点上必须可靠。第 21 篇会把这条单独拿出来讲。</p>
+
+    <h2>六、数据在哪</h2>
+
+    <p>最后把数据的位置摆清楚。一共三类库：</p>
+
+    <table>
+      <thead>
+        <tr><th>库</th><th>放什么</th><th>谁写</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>控制库</strong></td>
+          <td>租户 → schema 的映射、数据库实例清单、渠道商户密钥</td>
+          <td>只有管理侧</td>
+        </tr>
+        <tr>
+          <td><strong>每租户一套 schema</strong></td>
+          <td>16 张业务表：账单、明细、支付、配置、对账</td>
+          <td>POS 应用</td>
+        </tr>
+        <tr>
+          <td><strong>PMS 的库</strong></td>
+          <td>房号、入住、房账、营业日、应收账户</td>
+          <td><strong>PMS 自己</strong>，POS 碰不到</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这张表解释了两条边界的来源：</p>
+
+    <ul>
+      <li>为什么业务表里没有酒店列——因为它整个库就是一家店的</li>
+      <li>为什么和 PMS 只能走接口——因为那个库不归你</li>
+    </ul>
+
+    <p>而控制库单独存在，是因为「这家店在哪」这个问题，必须在知道「连哪个库」之前就有答案。它是唯一一个跨租户的库，也是唯一一个在路由之前就要读的库。</p>
+
+    <p>这带来一个鸡生蛋的问题：<strong>要路由，先得连上控制库；而控制库本身也是一条连接。</strong></p>
+
+    <p>所以它不能走那套「按租户选池」的机制，得有一条独立的、固定的连接。而这条连接一旦不可用，整个系统就无法判断任何一家店该去哪——所以它是这套架构里最不能挂的东西。</p>
+
+    <p>实际部署里，这也是为什么控制库和业务库要分开考虑：前者的可用性要求比后者更高一个等级。</p>
+
+    <h2>七、下一篇</h2>
+
+    <p>架构摆完了，接下来该讲「为什么是这样」。</p>
+
+    <p>下一篇是七个「为什么不选另一个」：为什么不用分库分表中间件、不用注解选库、不用动态路由数据源、不上微服务、不引消息队列、不加本地缓存。每个都配一条翻案条件。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
