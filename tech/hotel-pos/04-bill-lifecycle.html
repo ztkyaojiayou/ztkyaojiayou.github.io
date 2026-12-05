@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>一张账单的一生：状态、分界与三个不可逆动作 - SaaS 酒店点餐系统</title>
+  <meta name="description" string="true">状态不是一个字段，是几组正交的标记。把它们压成一个「大状态」，会造出一堆说不清含义的组合。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>一张账单的一生——状态、分界与三个不可逆动作</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 4 篇</div>
+
+    <div class="takeaway">
+      <p>账单只有三个状态，看起来简单到不需要状态机。</p>
+      <p>但同一张账单上还挂着另外两个独立的事实——明细有没有落单、有没有被退掉。三组标记各自演化，合起来才是一张账单的真实状态。</p>
+      <p>而把它们压成一个「大状态」字段，会立刻造出一堆<strong>说不清含义</strong>的组合。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、三个状态，和一个装不下它的字段</h2>
+
+    <p>账单的状态只有三个：</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>含义</th><th>怎么来的</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>OPEN</code></td><td>未结，可以改</td><td>开台时创建</td></tr>
+        <tr><td><code>SETTLED</code></td><td>已结，余额归零</td><td>结账</td></tr>
+        <tr><td><code>VOIDED</code></td><td>已作废，整单取消</td><td>作废</td></tr>
+      </tbody>
+    </table>
+
+    <p>三个值，看起来一个枚举就装完了。</p>
+
+    <p>但同一张账单上，其实同时挂着四组互相独立的事实：</p>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>取值</th><th>谁在改它</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>账单状态</strong></td><td>OPEN / SETTLED / VOIDED</td><td>结账、作废、反结账</td></tr>
+        <tr><td><strong>明细落单标记</strong></td><td>0 未落单 / 1 已落单</td><td>落单</td></tr>
+        <tr><td><strong>明细有效标记</strong></td><td>NORMAL / VOID</td><td>退菜、随单作废</td></tr>
+        <tr><td><strong>支付记录</strong></td><td>0 到 N 条</td><td>每收一笔加一条</td></tr>
+      </tbody>
+    </table>
+
+    <p>四组，各自演化，互不覆盖。</p>
+
+    <p>举个具体的：一张 <code>OPEN</code> 的账单里，可能有三行已落单的菜、两行还没落单的菜、一行已经退掉的菜，还有一笔先付的定金。</p>
+
+    <p>如果只有一个「账单状态」字段，这四种事实该怎么用一个值表达？</p>
+
+    <blockquote>
+      当一句话说不清的时候，<br>
+      说明这个字段装不下了。
+    </blockquote>
+
+    <h3>顺带说一句：这里没有「订单」</h3>
+
+    <p>这套系统里只有「账单」，没有「订单」。这不是命名偏好。</p>
+
+    <p><strong>订单意味着「一个待履行的承诺」</strong>——它有自己的生命周期：待支付、已支付、已发货、已完成。状态随履约推进。</p>
+
+    <p><strong>账单意味着「一个已经发生的事实的记录」</strong>——它不承诺任何事，只记录发生过什么。状态只随「钱」和「能不能改」变化。</p>
+
+    <p>这个区别直接决定了状态机的形状。如果引入订单，就会多出一条「履约」的轴，而那条轴和「账」的轴并不同步——于是又要面对「订单已发货但账单未结」这类跨轴问题。</p>
+
+    <p>落到数据上，这四组事实分别在三张表里：账单表存状态与金额，明细表存每一行的两个标记，支付表存每一笔收款。</p>
+
+    <p>所以「一张账单的完整状态」，在数据库里从来不是某一个字段，而是三张表拼出来的。<strong>任何试图把它塞回一个字段的设计，都会在第一次遇到组合情况时失效。</strong></p>
+
+    <h2>二、三道门</h2>
+
+    <p>把账单的一生摊开看，它被三道门切开。而这三道门关掉的，是<strong>三种完全不同的东西</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>门</th><th>动作</th><th>关上什么</th><th>关错了会怎样</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>门一</strong></td>
+          <td>落单</td>
+          <td>明细不能再<strong>直接改</strong></td>
+          <td>厨房做的和账上记的对不上</td>
+        </tr>
+        <tr>
+          <td><strong>门二</strong></td>
+          <td>支付</td>
+          <td>整单不能再<strong>作废</strong></td>
+          <td>钱收了，单子却没了</td>
+        </tr>
+        <tr>
+          <td><strong>门三</strong></td>
+          <td>结账</td>
+          <td>单子不能再<strong>改</strong></td>
+          <td>日结已经结转，改了就对不上</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>门一：落单关的是「修改」</h3>
+
+    <p>落单之前，这一行菜是「想点的」；落单之后，它是「已经让厨房做的」。</p>
+
+    <p>这个区别在系统里就是一个字段从 0 变成 1。但它带来的后果是：<strong>这一行不能再改量、改价、改做法</strong>。</p>
+
+    <p>因为厨房已经按原来的参数开始做了。改了，做出来的东西和账上记的就对不上——而这个错要到出菜的时候才暴露，也就是最不该出错的时刻。</p>
+
+    <p>举个最常见的：客人先点了两份，落单之后说「只要一份」。</p>
+
+    <p>如果允许直接改成 1，那么厨房仍然做了 2 份——第二份要么浪费，要么让客人付钱，而账上只记了 1 份。两个结果都不对。</p>
+
+    <p>所以正确路径是：退掉第 2 行，重新点 1 行。这样账上留下的是「点过 2 份、退了 1 份」，和厨房实际做的对得上。</p>
+
+    <h3>门二：支付关的是「取消」</h3>
+
+    <p>作废这个动作，只有在<strong>一分钱都没收</strong>的时候才允许。</p>
+
+    <p>为什么？因为作废对已经收进来的钱<strong>没有回收路径</strong>。</p>
+
+    <p>现金退款处理的是「已结账账单退钱」，它不负责把一张账单恢复成未结状态。两件事看起来都像「撤销」，但钱的位置完全不同——一个钱还在系统里，一个钱已经出去了。</p>
+
+    <h3>门三：结账关的是「改单」</h3>
+
+    <p>结账之后，这张单的金额已经进了当天的日结。再改，日结就对不上了。</p>
+
+    <p>所以它只有一条退路：<strong>反结账</strong>。而反结账有条件——当日、且营业日还没关。跨了营业日，就只能走退款或冲正，因为账已经结转了。</p>
+
+    <h3>三道门的共同点</h3>
+
+    <p>三道门看着不一样，但它们背后是同一条纪律：</p>
+
+    <blockquote>
+      每关上一道门，<br>
+      都必须同时开一个<strong>形状不同的</strong>逃生通道。
+    </blockquote>
+
+    <p>而所有通道有一个共同点——<strong>原记录一条都不删</strong>。</p>
+
+    <p>退菜是把行标成「已退」，不是删掉；冲正是再记一条负数，不是擦掉原来的。因为「这道菜上过、又被退了」和「这条记录从来不存在」是两件事，而只有前者能被解释。</p>
+
+    <h3>三道门之外，还有一个收尾动作</h3>
+
+    <p>账单结束之后，桌台还要清一次——这是「清台」，它不改账单，改的是桌台状态。</p>
+
+    <p>而它有一个前提：<strong>这张桌上没有未结账单</strong>。所以它其实是在检查第一道门后面的世界有没有收拾干净。</p>
+
+    <p>如果忘了这个前提，就会出现「桌子显示空闲，但开不了台」这种看起来很诡异的现象——因为底下还挂着一张没结的单。第 23 篇会讲这个老系统里真实发生过的事故。</p>
+
+    <h2>三、每道门后面的通道</h2>
+
+    <h3>退菜：行保留，只是标记</h3>
+
+    <p>落单之后想改菜，唯一的路径是退菜，然后重新点。</p>
+
+    <p>而退菜在数据上做的是<strong>把这一行的状态改成「已撤销」</strong>——行本身留着。</p>
+
+    <p>为什么不删掉？因为要能回答「这桌到底点了什么、后来为什么少了」。如果删了，只剩一个金额差，谁也说不清。</p>
+
+    <p>还有一个细节：退掉的行<strong>不计入消费额</strong>，但它仍然占着一个行号。所以一张账单的行号可能是 1、2、3、5——第 4 行被退了。这个「断号」本身就是证据。</p>
+
+    <h3>退菜的边界：菜已经做出来了怎么办</h3>
+
+    <p>系统不管这个。</p>
+
+    <p>它只负责记录「这一行被退了」。而「菜做出来了要不要收钱」是人的判断——可能全退，可能收一半，可能照收但重新做一份。</p>
+
+    <p>所以退菜这个动作在系统里只做一件事：把行标成无效。至于钱怎么算，是另一条调整行的事。</p>
+
+    <p>这个分工很重要：<strong>状态描述事实，金额描述结果</strong>。混在一起，就没法表达「菜退了但钱照收」这种在真实餐厅里天天发生的情况。</p>
+
+    <h3>作废：四个字的前提</h3>
+
+    <p>「只有未支付才能作废」——这七个字里，「未支付」是精确的：<strong>已付金额必须为零</strong>。</p>
+
+    <p>注意不是「没有支付记录」，是「金额为零」。因为可能存在这样的情况：收了一笔又撤销了，支付记录还在，但金额已经归零。这时候作废是安全的。</p>
+
+    <p>而反过来，只要还有一分钱在系统里，作废就必须被拒绝。</p>
+
+    <h3>反结账：四个条件，各挡一类问题</h3>
+
+    <p>反结账是把已结的账单改回未结。它有四个前置条件：</p>
+
+    <table>
+      <thead>
+        <tr><th>条件</th><th>挡的是什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>必须是<strong>当日</strong></td><td>跨日的单子，日结已经结转</td></tr>
+        <tr><td>营业日<strong>未关</strong></td><td>日结跑过之后，账已经封了</td></tr>
+        <tr><td><strong>无退款记录</strong></td><td>已经退过钱的单，再改状态会让金额对不上</td></tr>
+        <tr><td><strong>原桌未被占</strong></td><td>桌子已经给下一拨客人了</td></tr>
+      </tbody>
+    </table>
+
+    <p>第四个条件容易被忽略，但它很现实：反结账会把账单恢复成未结，而「一桌一未结单」是一条硬约束（第 14 篇）。如果那张桌已经开了新单，恢复就会撞上这条约束。</p>
+
+    <h3>冲正：不删不改，记一条反向的</h3>
+
+    <p>对于已经落账、又不能反结账的交易，唯一的办法是冲正。</p>
+
+    <p>它的做法和前面几个都不一样：<strong>不是修改原记录，而是再记一条等额负数，指向原单</strong>。</p>
+
+    <p>财务上这叫「红冲」。它的好处是——原记录永远在，两笔一正一负互相抵消，账面回到原状，而「曾经发生过什么」也完整保留。</p>
+
+    <p>它和退款的差别值得说清楚：<strong>退款是把钱退出去，冲正是把账改回来</strong>。</p>
+
+    <p>一笔已经到账的支付，如果钱确实要退给客人，走退款；如果钱其实没动（比如记错了账、重复记了一笔），走冲正。</p>
+
+    <p>两者的共同点是都要留两条记录——原记录和反向记录。而区别在于，退款那条反向记录背后有真实的资金流动，冲正那条没有。</p>
+
+    <h2>四、为什么状态必须正交</h2>
+
+    <p>假设我们不信邪，硬要把所有事实压成一个字段：</p>
+
+    <pre><code>status = OPEN | LOCKED | PAID | SETTLED | VOIDED</code></pre>
+
+    <p>看起来更简洁了。而麻烦马上就来。</p>
+
+    <h3>第一个问题：同时成立的事实</h3>
+
+    <p>「已落单」和「已支付」可以同时成立——客人点了菜，先付了定金。而一个字段只能取一个值。</p>
+
+    <p>于是只能人为规定一个优先级：PAID 覆盖 LOCKED。可这样一来，「这张单的菜落单了没有」这个问题，就没法从状态字段里读出来了。</p>
+
+    <h3>第二个问题：无法回答的问题</h3>
+
+    <p>「PAID 状态下的明细还能不能退菜？」</p>
+
+    <p>这个问题在正交模型里很清楚：明细的落单标记和有效标记各自独立，退菜只看落单标记和账单是否可改。</p>
+
+    <p>而在合并模型里，答案是模糊的——因为 PAID 这个值同时承载了「付过钱」和「锁定了」两件事，你没法只取消其中一件。</p>
+
+    <h3>第三个问题：每加一个功能，都要重答一遍</h3>
+
+    <p>这才是最贵的代价。</p>
+
+    <p>正交的标记，加一个新功能时只需要判断相关的那个标记。而合并的状态，每加一个功能都要重新审视「这个状态下允许做什么」——而状态数是会膨胀的，每加一个就是一轮组合爆炸。</p>
+
+    <blockquote>
+      一个字段能装下的，必须是<strong>两两互斥</strong>的事实。<br>
+      不互斥的，就该拆成两个字段。
+    </blockquote>
+
+    <p>这条判据可以用在任何地方：不是只有账单。任何一个「状态字段」变复杂的时候，先问一句——这几个取值真的互斥吗？</p>
+
+    <h3>但正交不是免费的</h3>
+
+    <p>标记拆开之后，判断就散开了。</p>
+
+    <p>要回答「这张单还能不能改」，得同时看三样：账单状态是不是未结、有没有明细已经落单、有没有支付记录。而这三样在不同的表里。</p>
+
+    <p>所以系统里需要一个<strong>统一的入口</strong>来做这个判断，而不是让每个业务方法自己拼。</p>
+
+    <p>这也是为什么「能不能改」这件事，最后会收敛到一个方法上，而不是散在十几处 if 里——散开的判断，一定会有一处漏掉，而漏掉的那一处就是 bug。</p>
+
+    <h2>五、守卫写在哪</h2>
+
+    <p>状态机的价值不在于画得好看，在于<strong>非法迁移进不来</strong>。而这道守卫写在哪里，决定了它可靠不可靠。</p>
+
+    <p>常见三种写法，代价各不相同。</p>
+
+    <h3>① 应用层判断</h3>
+
+    <p>先查一次状态，再判断，再更新。</p>
+
+    <pre><code>if (bill.getStatus() == OPEN) {
+    bill.setStatus(SETTLED);
+    update(bill);
+}</code></pre>
+
+    <p>问题是「查」和「更新」之间有一个窗口。两个请求同时进来，都会读到 <code>OPEN</code>，都会通过判断，然后都去更新——最后结果是两次结账。</p>
+
+    <h3>② 数据库约束</h3>
+
+    <p>把条件写进唯一索引或者检查约束。这招很硬，但表达力有限——它擅长表达「唯一」「非空」「范围」，不擅长表达「从这个状态只能到那个状态」。</p>
+
+    <h3>③ 条件更新</h3>
+
+    <p>把判断塞进更新的条件里：</p>
+
+    <pre><code>UPDATE pos_bill
+   SET status = 'SETTLED'
+ WHERE id = ? AND status = 'OPEN'</code></pre>
+
+    <p>影响行数是 1，就说明这次迁移成功了；是 0，就说明有人抢先了。</p>
+
+    <p>「判断」和「执行」被压成了一条语句，中间没有窗口。</p>
+
+    <blockquote>
+      把判断放进 WHERE，<br>
+      就不需要「先查再改」。
+    </blockquote>
+
+    <p>这是这套系统的默认做法。而它的代价是——你必须能读懂「0 行意味着什么」。0 行不是失败，是一个必须被解释的语义：可能是状态不对，可能是记录不存在，也可能是被别人改过。</p>
+
+    <p>第 15 篇整篇都在讲这件事。</p>
+
+    <h3>守卫不只有一处</h3>
+
+    <p>还有一个容易忽略的点：<strong>同一道门，往往要在两三个地方同时守。</strong></p>
+
+    <p>比如「结账」这道门。它至少有三处要挡：</p>
+
+    <ul>
+      <li>结账接口本身——状态必须是未结</li>
+      <li>支付接口——已结的账单不能再收款</li>
+      <li>加菜接口——已结的账单不能再点菜</li>
+    </ul>
+
+    <p>三处漏一处，就会出现「已结账的单还能加菜」这种状态。</p>
+
+    <p>所以更稳的做法不是「每处都写一遍判断」，而是<strong>让数据库替你把最后一道关</strong>：加菜时带上「账单必须是未结」的条件，收钱时带上「累计不能超过应收」的条件。</p>
+
+    <p>应用层的判断是给人看的，数据库的条件是给并发看的。两者都要有，但只有后者不会漏。</p>
+
+    <p>由此可以得出一条很实用的判断标准：<strong>如果一条守卫条件能用一句 SQL 的 WHERE 表达，就把它放进去；表达不了的，再退回应用层加锁。</strong></p>
+
+    <p>因为前者对并发天然安全，后者需要额外的机制。而这条判断顺便还回答了一个问题——哪些地方真的需要分布式锁。</p>
+
+    <p>答案通常是：<strong>跨多行读改写的地方</strong>。而单纯的状态迁移，几乎都能用一句条件更新解决。</p>
+
+    <h2>六、一张图看清所有转移</h2>
+
+    <p>把上面所有东西画在一张图上：</p>
+
+    <figure>
+      <svg viewBox="0 0 960 380" role="img" aria-label="账单的三个状态、明细的两个标记，以及三道门与逃生通道">
+        <text x="30" y="26" font-size="12" fill="#2c3e50">账单状态只有三个，明细的标记是另一条轴</text>
+
+        <text x="40" y="66" font-size="10" fill="#8a9199">明细：两个独立的标记</text>
+
+        <rect x="40" y="80" width="150" height="48" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="115" y="110" text-anchor="middle" font-size="9" fill="#5a6068">未落单 saved=0</text>
+
+        <path d="M194,104 L226,104" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#v1)"/>
+        <text x="210" y="96" text-anchor="middle" font-size="8" fill="#b06a6a">落单</text>
+
+        <rect x="230" y="80" width="150" height="48" rx="5" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="305" y="110" text-anchor="middle" font-size="9" fill="#c5851a">已落单 saved=1</text>
+
+        <rect x="40" y="190" width="150" height="48" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="115" y="220" text-anchor="middle" font-size="9" fill="#5a6068">NORMAL 有效</text>
+
+        <path d="M194,214 L226,214" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#v1)"/>
+        <text x="210" y="206" text-anchor="middle" font-size="8" fill="#b06a6a">退菜</text>
+
+        <rect x="230" y="190" width="150" height="48" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="305" y="214" text-anchor="middle" font-size="9" fill="#b06a6a">VOID（行保留）</text>
+        <text x="305" y="230" text-anchor="middle" font-size="8" fill="#8a9199">不计入消费额</text>
+
+        <rect x="660" y="30" width="170" height="56" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="745" y="54" text-anchor="middle" font-size="11" fill="#3f9a63">SETTLED</text>
+        <text x="745" y="72" text-anchor="middle" font-size="9" fill="#8a9199">已结</text>
+
+        <rect x="430" y="130" width="150" height="56" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="505" y="154" text-anchor="middle" font-size="11" fill="#2c3e50">OPEN</text>
+        <text x="505" y="172" text-anchor="middle" font-size="9" fill="#8a9199">未结</text>
+
+        <rect x="660" y="240" width="170" height="56" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="745" y="264" text-anchor="middle" font-size="11" fill="#b06a6a">VOIDED</text>
+        <text x="745" y="282" text-anchor="middle" font-size="9" fill="#8a9199">已作废</text>
+
+        <path d="M582,150 L654,84" stroke="#3f9a63" stroke-width="1.6" marker-end="url(#v2)" marker-start="url(#v3)"/>
+        <text x="596" y="108" font-size="9" fill="#3f9a63">结账 →</text>
+        <text x="560" y="176" font-size="9" fill="#8a9199">← 反结账（限当日）</text>
+
+        <path d="M580,176 L654,246" stroke="#d98b8b" stroke-width="1.4" marker-end="url(#v4)"/>
+        <text x="600" y="222" font-size="9" fill="#b06a6a">作废（已付 = 0）</text>
+
+        <text x="40" y="300" font-size="11" fill="#2c3e50">三道门：落单关掉「改明细」，支付关掉「整单作废」，结账关掉「改单」。</text>
+        <text x="40" y="322" font-size="10" fill="#8a9199">每条通道的共同点：原记录一条都不删。</text>
+        <text x="40" y="352" font-size="10" fill="#8a9199">这张图是后面十几篇的底图——并发、幂等、金额、逆向操作，都会回到它上面来。</text>
+
+        <defs>
+          <marker id="v1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="v2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+          <marker id="v3" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto">
+            <path d="M7,0 L0,3.5 L7,7 z" fill="#3f9a63"/>
+          </marker>
+          <marker id="v4" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#d98b8b"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>三个状态、两个标记、三道门、三条通道——一张账单的全部一生</figcaption>
+    </figure>
+
+    <p>图上有两件事值得再看一眼。</p>
+
+    <p><strong>第一，<code>OPEN</code> 是可以回去的。</strong>它不是单向的——结账之后还能反结账。但「回去」有条件，而且条件越来越严。</p>
+
+    <p><strong>第二，<code>VOIDED</code> 是真正的终点。</strong>作废之后没有回头路，只能重开一张新单。而重开的新单和原来那张没有任何关联——它们是两张独立的账单。</p>
+
+    <p>为什么作废不能像反结账那样回去？</p>
+
+    <p>因为作废的语义是「这张单不存在」——它的金额不算进任何统计，它占的桌台已经释放，它扣的沽清数量已经还回去了。</p>
+
+    <p>如果再把它恢复，这些副作用都要重放一遍。而中间可能已经过去很久，桌台给了别人、菜价改了、库存也变了。</p>
+
+    <p>所以正确做法是<strong>重开一张新单</strong>。虽然麻烦，但它保证了一件事：每张单的副作用只发生一次。</p>
+
+    <h2>七、下一篇</h2>
+
+    <p>状态讲清楚了，接下来是「什么情况下不能进这个状态」。</p>
+
+    <p>下一篇讲营业日：为什么凌晨两点的单子算前一天，为什么这个口径错了，日结、报表、对账会同时出错，而且错得很安静。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
