@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>条件更新：「0 行」意味着什么 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="条件更新把判断和执行压成一条语句，窗口消失了——而它把「影响 0 行时你根本不知道是哪一种失败」这个问题推到你面前。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>条件更新——「0 行」意味着什么</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 15 篇</div>
+
+    <div class="takeaway">
+      <p>条件更新把「判断」和「执行」压成一条语句，窗口消失了。</p>
+      <p>而它顺手把一个新的问题推到你面前：<strong>影响 0 行时，你根本不知道是哪一种失败。</strong></p>
+      <p>而把这个返回值当成布尔值用，是这一层最常见的错误。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先查再改，窗口在哪</h2>
+
+    <p>最自然的写法是这样的：</p>
+
+    <pre><code>Bill bill = query(id);              // ① 读到 status = OPEN
+if (bill.getStatus() == OPEN) {     // ② 判断
+    update(id, SETTLED);            // ③ 写
+}</code></pre>
+
+    <p>而 ①②③ 之间，别人可能已经把状态改了。</p>
+
+    <p>而①读到的那个值，到③的时候已经过期——它描述的是「某一瞬间的事实」，而你用它做了一个「当下的决定」。</p>
+
+    <h3>窗口有多宽不重要</h3>
+
+    <p>有人会说：从①到③也就几毫秒，撞上的概率很低。</p>
+
+    <p>而这里有个判断上的误区：<strong>概率低不等于不会发生，而发生了也不会报错。</strong></p>
+
+    <p>一个一天几十万次写入的系统，几毫秒的窗口意味着每天都有几十次机会撞上。而撞上之后，结果是「两张单都结了账」或者「钱被加了两次」——一个不会报警、只会让账目慢慢变歪的错误。</p>
+
+    <p>所以问题不是「窗口有多宽」，是<strong>「这个窗口存不存在」</strong>——而只要它存在，就会在某个你不知道的下午被撞上一次。</p>
+
+    <h3>一个真实的场景</h3>
+
+    <p>收银员 A 点了「结账」，页面转圈。他以为没点上，又点了一次。</p>
+
+    <p>两个请求几乎同时到达。都读到「未结」，都判断通过，都去更新。</p>
+
+    <p>而如果结账之后还有一步「扣库存」「发通知」「记账」——那么这些都会做两遍。</p>
+
+    <p>这个场景里，两次点击之间可能只隔 300 毫秒，而 ①②③ 只花了几毫秒——但两个请求交错执行，窗口照样被撞上。</p>
+
+    <h3>那用事务包起来行不行</h3>
+
+    <p>有人会说：把 ①②③ 放进一个事务里，不就有隔离了吗？</p>
+
+    <p>不行，因为默认的隔离级别下，两个事务读同一行是不互斥的——它们都能读到 OPEN。</p>
+
+    <p>要让它们互斥，得用「读的时候加锁」（比如 <code>SELECT ... FOR UPDATE</code>），或者把隔离级别提到「可串行化」。</p>
+
+    <p>而这两条都是更重的方案：前者要显式加锁、要管锁的顺序（否则会死锁），后者会让并发度大幅下降。</p>
+
+    <p>相比之下，把判断写进 WHERE 不需要任何额外的东西——它就是一条普通的 UPDATE。</p>
+
+    <blockquote>
+      能用一条语句表达的互斥，<br>
+      不要用事务加锁去实现。
+    </blockquote>
+
+    <h2>二、把判断放进 WHERE</h2>
+
+    <p>改成一条语句之后，窗口就没了：</p>
+
+    <pre><code>UPDATE pos_bill
+   SET status = 'SETTLED'
+ WHERE id = ? AND status = 'OPEN'</code></pre>
+
+    <p>判断和执行被压成一步。数据库在执行这一条时，会对这一行加锁、校验、修改——中间没有任何间隙让别人插进来。</p>
+
+    <h3>这不是「更优雅的写法」</h3>
+
+    <p>很多人把它当成一种风格：反正结果一样，写短一点。</p>
+
+    <p>而它其实是<strong>语义变了</strong>：从「我判断过，然后我去改」变成「数据库替我判断，判断通过才改」。</p>
+
+    <p>前者依赖「判断和修改之间没有别人」这个假设，而后者不依赖任何假设。</p>
+
+    <blockquote>
+      把判断交给数据库，<br>
+      就不需要假设「中间没人插进来」。
+    </blockquote>
+
+    <h3>三个真实的例子</h3>
+
+    <p>这套系统里，几乎所有写操作都长这样。挑三个：</p>
+
+    <p><strong>① 支付累加，防超收</strong></p>
+
+    <pre><code>UPDATE pos_bill
+   SET paid_amount = paid_amount + ?
+ WHERE id = ?
+   AND paid_amount + ? &lt;= total_amount
+   AND status = 'OPEN'</code></pre>
+
+    <p>它同时挡了三件事：不能超过应收、不能给已结的单加钱、不能给不存在的单加钱。</p>
+
+    <p><strong>② 作废，防已付款</strong></p>
+
+    <pre><code>UPDATE pos_bill SET status = 'VOIDED'
+ WHERE id = ? AND status = 'OPEN' AND paid_amount = 0</code></pre>
+
+    <p>第 4 篇说过「只有未支付才能作废」——而它在数据上就是这一句 <code>AND paid_amount = 0</code>。</p>
+
+    <p><strong>③ 库存扣减，防超卖</strong></p>
+
+    <pre><code>UPDATE pos_stock
+   SET sold_qty = sold_qty + ?
+ WHERE outlet_cd = ? AND biz_date = ? AND item_cd = ?
+   AND sold_qty + ? &lt;= total_qty</code></pre>
+
+    <p>限量十份的菜，卖到第十份之后，这条语句就再也更新不到任何一行了。</p>
+
+    <p>注意：这三个例子里，<strong>没有一处需要加锁</strong>。而它们各自解决的，正是第 13 篇那六个后果里的一半。</p>
+
+    <h3>它还有一个不显眼的好处</h3>
+
+    <p>条件更新把业务规则<strong>从代码挪进了 SQL</strong>。</p>
+
+    <p>「余额不能超过应收」这条规则，写在 WHERE 里之后，就变成了<strong>数据库层面的事实</strong>——不管谁调用、从哪条路径来，这条 SQL 都会校验它。</p>
+
+    <p>而如果写在 Java 里，那么每一条更新路径都要记得判断一次。新加一个入口、写一个补数据脚本、做一次批量导入——每一处都是一个可能漏掉的地方。</p>
+
+    <p>这个道理和第 14 篇那个「生成列」是同一条：<strong>把规则放到它最不可能被绕过的地方。</strong></p>
+
+    <h2>三、0 行的四种含义</h2>
+
+    <p>条件更新返回的是「影响行数」。1 行是成功，0 行是条件不满足。</p>
+
+    <p>而问题就在这里：<strong>0 行至少有四种完全不同的原因。</strong></p>
+
+    <table>
+      <thead>
+        <tr><th>0 行的原因</th><th>该怎么处理</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>状态不对</strong>（已经结过了）</td>
+          <td>告诉用户，<strong>不要重试</strong></td>
+        </tr>
+        <tr>
+          <td><strong>版本冲突</strong>（别人抢先改了）</td>
+          <td>重试一次</td>
+        </tr>
+        <tr>
+          <td><strong>条件不满足</strong>（余额不够、库存不够）</td>
+          <td>拒绝，说明原因</td>
+        </tr>
+        <tr>
+          <td><strong>记录不存在</strong></td>
+          <td>这是一个真的错误，要查</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>四种原因，四种处理。而它们的差别很大：第一种重试一万次也没用，第二种重试一次就好了，第三种重试也没用但要告诉用户为什么，第四种说明系统里出了别的问题。</p>
+
+    <h3>统一处理为什么不行</h3>
+
+    <p>最常见的写法是一句：</p>
+
+    <pre><code>if (rows == 0) throw new BizException("更新失败");</code></pre>
+
+    <p>而这句话对用户和对排查的人，都没有任何信息量。</p>
+
+    <p>用户看到「更新失败」，不知道是该重试还是该找管理员。排查的人看到日志里一行「更新失败」，也不知道该往哪个方向查。</p>
+
+    <blockquote>
+      「失败了」不是错误信息，<br>
+      是「我没有写错误信息」的委婉说法。
+    </blockquote>
+
+    <p>而这套系统的要求是：<strong>每一种 0 行，都要有一句对应的人话。</strong></p>
+
+    <h3>而在代码里怎么落地</h3>
+
+    <p>数据访问层只做一件事：返回影响行数。它不做判断，也不抛业务异常。</p>
+
+    <p>判断放在业务层：拿到 0 行之后，调一次诊断查询，然后决定抛哪种错误。</p>
+
+    <p>这个分层很重要，因为<strong>只有业务层知道「这一行对用户意味着什么」</strong>。数据访问层只知道「没更新到」，它不知道这张单是「已经结账了」还是「余额不够」——那是业务语义。</p>
+
+    <p>所以一个常见的错误是：在数据访问层统一抛「更新失败」。它看起来省事，实际上是<strong>把一个业务判断放到了一个不懂业务的地方</strong>。</p>
+
+    <p>而反过来也有一个错误：业务层每次都自己拼 WHERE、自己判 0 行。这样散在几十处，同样会漂移。</p>
+
+    <p>所以这套系统的做法是：<strong>数据访问层把每个写操作封成一个方法，方法名就说清楚它在做什么</strong>——「结账」「加收款」「作废」。业务层调它，拿 0 行，再去诊断。</p>
+
+    <h2>四、版本号解决的是另一个问题</h2>
+
+    <p>在讲怎么区分之前，先说清楚一个常见误解：<strong>版本号不是用来区分这四种的。</strong></p>
+
+    <p>它解决的是另一个问题：<strong>「我以为我在改 A，其实 A 已经变成 B 了」</strong>。</p>
+
+    <h3>状态管不了的那一类</h3>
+
+    <p>有些更新不涉及状态——改桌号、改备注、改做法、改份量。</p>
+
+    <p>这些操作里，光看状态判断不出「我读到的是不是最新的」。因为它们不改变状态，所以状态永远是 OPEN。</p>
+
+    <p>而这时候如果两个人同时改同一行的不同字段，就会互相覆盖：A 读到「桌号 A01、备注空」，B 读到同样的；A 改成 B02，B 改成「不要辣」——后写的那个把先写的覆盖了。</p>
+
+    <p>版本号就是为这一类准备的：每次更新 version + 1，更新时带上 <code>AND version = ?</code>。谁先写谁成功，后写的那个版本号对不上。</p>
+
+    <h3>它和状态是互补的</h3>
+
+    <p>所以这两者的分工是：</p>
+
+    <ul>
+      <li><strong>状态</strong>管「迁移冲突」——这一行能不能从 A 状态变到 B 状态</li>
+      <li><strong>版本</strong>管「字段级并发」——我读到的是不是最新的</li>
+    </ul>
+
+    <p>而它们不能互相替代。只加状态，改备注的并发覆盖挡不住；只加版本，状态机就没人守了。</p>
+
+    <p>顺带说一个反直觉的点：<strong>如果每次更新都 bump 版本号，那么「状态被别人改了」也会表现为版本冲突。</strong>因为在版本号眼里，这两件事是同一件事——「这一行变了」。</p>
+
+    <p>所以版本号不能告诉你「为什么变了」，它只能告诉你「变了」。</p>
+
+    <h3>什么时候该加版本号</h3>
+
+    <p>不是所有表都需要。判据是：<strong>这张表有没有「不改变状态、但会被并发修改」的字段。</strong></p>
+
+    <p>账单需要——桌号、备注、做法都可能被两个人同时改。</p>
+
+    <p>而支付记录不需要——它只增不改，一条记录写进去就不会再动。</p>
+
+    <p>所以加版本号也要克制：它多一个字段、多一次校验、多一类要处理的 0 行。<strong>只在真的会被并发改的表上加。</strong></p>
+
+    <h2>五、0 行之后再看一眼</h2>
+
+    <p>那么怎么区分那四种？</p>
+
+    <p>答案很朴素：<strong>再看一眼当前状态。</strong></p>
+
+    <figure>
+      <svg viewBox="0 0 960 320" role="img" aria-label="条件更新返回 0 行后的诊断分叉">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">0 行不是结论，是一个需要被解释的信号</text>
+
+        <rect x="360" y="46" width="240" height="44" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="480" y="73" text-anchor="middle" font-size="10" fill="#b06a6a">UPDATE 返回 0 行</text>
+
+        <path d="M480,94 L480,124" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#d1)"/>
+
+        <rect x="320" y="128" width="320" height="44" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="155" text-anchor="middle" font-size="10" fill="#2c3e50">再查一次：状态、版本、金额</text>
+
+        <path d="M480,176 L480,190 L150,190 L150,206" stroke="#9aa4b2" stroke-width="1.2" fill="none" marker-end="url(#d1)"/>
+        <path d="M480,176 L480,190 L370,190 L370,206" stroke="#9aa4b2" stroke-width="1.2" fill="none" marker-end="url(#d1)"/>
+        <path d="M480,176 L480,190 L590,190 L590,206" stroke="#9aa4b2" stroke-width="1.2" fill="none" marker-end="url(#d1)"/>
+        <path d="M480,176 L480,190 L810,190 L810,206" stroke="#9aa4b2" stroke-width="1.2" fill="none" marker-end="url(#d1)"/>
+
+        <rect x="60" y="210" width="180" height="56" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="150" y="234" text-anchor="middle" font-size="9" fill="#5a6068">查不到</text>
+        <text x="150" y="252" text-anchor="middle" font-size="9" fill="#b06a6a">记录不存在</text>
+
+        <rect x="280" y="210" width="180" height="56" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="370" y="234" text-anchor="middle" font-size="9" fill="#5a6068">状态不是 OPEN</text>
+        <text x="370" y="252" text-anchor="middle" font-size="9" fill="#c5851a">已经结过了</text>
+
+        <rect x="500" y="210" width="180" height="56" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="590" y="234" text-anchor="middle" font-size="9" fill="#5a6068">版本号变了</text>
+        <text x="590" y="252" text-anchor="middle" font-size="9" fill="#c5851a">别人改过</text>
+
+        <rect x="720" y="210" width="180" height="56" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="810" y="234" text-anchor="middle" font-size="9" fill="#5a6068">都对，但余额不够</text>
+        <text x="810" y="252" text-anchor="middle" font-size="9" fill="#b06a6a">条件不满足</text>
+
+        <text x="40" y="300" font-size="11" fill="#2c3e50">这次查询也有窗口——但它只用来「解释原因」，不用来「决定是否写入」。</text>
+
+        <defs>
+          <marker id="d1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>四种 0 行，四种下一步——而区分它们只需要再看一眼</figcaption>
+    </figure>
+
+    <p>具体是一条 SELECT：</p>
+
+    <pre><code>SELECT status, version, paid_amount, total_amount
+  FROM pos_bill WHERE id = ?</code></pre>
+
+    <p>然后逐个条件对照：</p>
+
+    <table>
+      <thead>
+        <tr><th>诊断结果</th><th>结论</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>查不到</td><td><strong>记录不存在</strong></td></tr>
+        <tr><td><code>status != 'OPEN'</code></td><td><strong>状态不对</strong>——已经被结账或作废</td></tr>
+        <tr><td><code>version != 我读到的</code></td><td><strong>别人改过</strong>，但状态没变</td></tr>
+        <tr><td>都正常，但 <code>paid + ? &gt; total</code></td><td><strong>条件不满足</strong>——余额不够</td></tr>
+      </tbody>
+    </table>
+
+    <h3>这次查询也有窗口，但它无害</h3>
+
+    <p>有人会问：既然①到③有窗口，那么诊断查询不也有窗口吗？</p>
+
+    <p>有。而它<strong>无害</strong>，因为它只用于「解释原因」，不用于「决定是否写入」。</p>
+
+    <p>写入的决定已经由那条 UPDATE 做完了——它要么成功、要么没成功，是确定的。诊断只是给这个失败一个说法。</p>
+
+    <p>而「说法」稍微过时一点没关系：用户看到「这单已经结账了」，即使这期间它又被反结账了，他也只需要刷新一下重试。</p>
+
+    <blockquote>
+      用于<strong>决定</strong>的读，必须和写在一起；<br>
+      用于<strong>解释</strong>的读，可以晚一点。
+    </blockquote>
+
+    <p>这个区分很实用。很多人在发现「诊断查询有窗口」之后，会想把整件事塞进一个事务里——而那又回到了「先查再改」，把原来的问题请了回来。</p>
+
+    <h3>诊断的成本</h3>
+
+    <p>诊断只在失败时发生——成功路径上没有这次查询。</p>
+
+    <p>而失败是少数：正常情况下，一次更新就是一次更新。所以这个成本可以忽略。</p>
+
+    <p>而它换来的是：<strong>每一次失败都能说清楚原因。</strong></p>
+
+    <p>顺带说一句，诊断查询要选对字段。如果你只查 status，那么「版本冲突」和「条件不满足」就分不出来了——因为这两种情况下 status 都是 OPEN。</p>
+
+    <p>所以诊断查询的字段，要覆盖 WHERE 里的每一个条件——而这句话意味着：<strong>你写的 WHERE 越复杂，诊断查询就越长。</strong>而这是必然的代价，因为你要解释的正是那些条件为什么没通过。</p>
+
+    <h2>六、一个完整的例子</h2>
+
+    <p>把前面几节串起来，看一次「支付」的完整处理。</p>
+
+    <p><strong>第一步：执行条件更新。</strong></p>
+
+    <pre><code>UPDATE pos_bill
+   SET paid_amount = paid_amount + 100, version = version + 1
+ WHERE id = 123
+   AND version = 7
+   AND paid_amount + 100 &lt;= total_amount
+   AND status = 'OPEN'</code></pre>
+
+    <p><strong>第二步：看影响行数。</strong></p>
+
+    <p>1 行——成功，结束。0 行——进入诊断。</p>
+
+    <p><strong>第三步：诊断。</strong></p>
+
+    <pre><code>SELECT status, version, paid_amount, total_amount
+  FROM pos_bill WHERE id = 123</code></pre>
+
+    <p><strong>第四步：逐个对照。</strong></p>
+
+    <table>
+      <thead>
+        <tr><th>查到的</th><th>结论</th><th>怎么做</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>没有这一行</td><td>账单不存在</td><td>抛错，这是真问题</td></tr>
+        <tr><td>status = 'SETTLED'</td><td>已经结账</td><td>提示用户，不重试</td></tr>
+        <tr><td>version = 9</td><td>别人改过两次</td><td>重试一次</td></tr>
+        <tr><td>paid + 100 &gt; total</td><td>超出应收</td><td>提示金额不对</td></tr>
+      </tbody>
+    </table>
+
+    <p>注意第二行和第三行的顺序：<strong>先看状态，再看版本</strong>。</p>
+
+    <p>因为如果状态已经变了，那么版本变化是它的结果——先看版本会得出「别人改过」这个更模糊的结论。</p>
+
+    <blockquote>
+      诊断的顺序，要按「信息量从大到小」排。<br>
+      状态比版本更具体。
+    </blockquote>
+
+    <h2>七、错误怎么翻译</h2>
+
+    <p>四种情况，对应四句人话。</p>
+
+    <table>
+      <thead>
+        <tr><th>情况</th><th>对用户说</th><th>该不该重试</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>记录不存在</td><td>「这张单不存在或已被删除」</td><td>不重试，这是真错误</td></tr>
+        <tr><td>状态不对</td><td>「这单已经结账了」</td><td><strong>不重试</strong></td></tr>
+        <tr><td>别人改过</td><td>「数据已被更新，请刷新后重试」</td><td>可以重试一次</td></tr>
+        <tr><td>条件不满足</td><td>「已收金额不能超过应收」</td><td>不重试，要改操作</td></tr>
+      </tbody>
+    </table>
+
+    <p>第二行和第三行的区别最重要：一个是「这件事已经做完了」，一个是「你看到的是旧的」。</p>
+
+    <p>而它们如果都说成「更新失败」，用户会反复点——而其中一种，点多少次都不会成功。</p>
+
+    <h3>一个反面案例</h3>
+
+    <p>老系统里有一个接口，所有更新失败都返回同一句话：「操作失败，请重试」。</p>
+
+    <p>于是收银员养成了一个习惯：看到这句话就再点一次。</p>
+
+    <p>而其中有一类失败是「这单已经结账了」——点多少次都不会成功。于是他点了十几次，然后叫来领班。</p>
+
+    <p>领班看了看，也点了两次，然后说「系统卡了，重启一下」。</p>
+
+    <p>而真正的问题是：<strong>这张单在他第一次点的时候就已经结账成功了</strong>，只是页面没刷新。</p>
+
+    <p>所以那句「请重试」，把一个已经成功的事实，包装成了一个失败。</p>
+
+    <blockquote>
+      一句含糊的错误提示，<br>
+      会让用户做出完全错误的下一步。
+    </blockquote>
+
+    <h3>重试该放在哪一层</h3>
+
+    <p>只有「版本冲突」这一种值得自动重试，而且只重试一次。</p>
+
+    <p>重试的位置应该在<strong>业务层</strong>，而不是数据访问层。因为重试意味着「重新读一遍、重新算一遍」——而数据访问层不知道要重算什么。</p>
+
+    <p>比如「加菜」的重试：要重新读账单的版本、重新算总额、重新写。这一整段是业务逻辑，不是一条 SQL 能重放的。</p>
+
+    <p>而三次重试之后仍然冲突，说明什么？</p>
+
+    <p>说明<strong>这张单在被频繁修改</strong>——可能是同一桌有多个服务员在操作。这时候不该继续重试，而该告诉用户「这张单正在被其他人操作，请稍后」。因为继续重试，只会让两个操作互相打架。</p>
+
+    <blockquote>
+      重试解决的是「偶发冲突」，<br>
+      不解决「持续冲突」。<br>
+      而持续冲突通常意味着业务流程本身有问题。
+    </blockquote>
+
+    <h2>八、下一篇</h2>
+
+    <p>前两层讲完了：唯一约束解决「不能有第二条」，条件更新解决「只有满足条件才能改」。</p>
+
+    <p>而还有一类事，前两层都表达不了——它要跨多行读、算、写。那才轮到锁。</p>
+
+    <p>下一篇讲这把最后的武器：为什么这套系统只剩八处，以及那八处为什么非它不可。</p>
+
+    <p>而那一篇还会回答一个更实际的问题：<strong>怎么判断「这件事真的需要锁」</strong>——因为绝大多数人第一反应是加锁，而绝大多数情况下并不需要。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
