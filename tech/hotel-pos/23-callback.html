@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>回调：一个没有租户头的入口 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="回调不是「我们调渠道」，是「渠道调我们」。方向反了，验签、设租户、三态应答全都读不懂。而这个入口要回答的问题不是成功还是失败，是要不要再来一次。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>回调——一个没有租户头的入口</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 23 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇说回调是三条收敛路径之一。这一篇讲这个入口本身——而第一件要说清楚的事是<strong>方向</strong>：</p>
+      <p>回调不是「我们调渠道」，是<strong>「渠道调我们」</strong>。它是我们暴露给公网的一个端点，任何人都能往里 POST。</p>
+      <p>所以它要回答的问题不是「成功还是失败」，是<strong>「要不要再来一次」</strong>——而这句话搞错，会变成两场灾难。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先分清方向：两次网络调用，方向相反</h2>
+
+    <p>支付这条链路上有两次网络调用，它们看起来是一件事的两面，而方向完全相反。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>主动查单</th><th>回调</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>谁发起</strong></td><td><strong>我们</strong></td><td><strong>渠道</strong></td></tr>
+        <tr><td><strong>方向</strong></td><td>我们 → 渠道</td><td>渠道 → 我们</td></tr>
+        <tr><td><strong>接口是谁的</strong></td><td>渠道的</td><td><strong>我们的</strong></td></tr>
+        <tr><td><strong>我们要做什么</strong></td><td>发请求、解析应答</td><td><strong>提供端点、处理请求、回复应答</strong></td></tr>
+        <tr><td><strong>什么时候发生</strong></td><td>我们决定</td><td><strong>对方决定</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>第四行是全部要害。</p>
+
+    <p>查单的时候，我们写的是<strong>客户端</strong>代码：构造请求、发出去、把回来的东西翻成状态。适配器就是干这个的（第 20 篇）。</p>
+
+    <p>而回调的时候，我们写的是<strong>服务端</strong>代码：一个 Controller，一个能被公网访问到的地址，以及一套“收到之后该怎么办”的处理逻辑。</p>
+
+    <blockquote>
+      查单：我们问，对方答。<br>
+      回调：对方说，我们回。
+    </blockquote>
+
+    <h3>三样东西分别归谁</h3>
+
+    <p>这个端点上有三样东西，而它们不归同一个人：</p>
+
+    <table>
+      <thead>
+        <tr><th>东西</th><th>谁定</th><th>具体是什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>协议</strong></td><td>渠道</td><td>报文长什么样、签名怎么带、应答体返回什么字</td></tr>
+        <tr><td><strong>实现</strong></td><td>我们</td><td>端点路径、处理逻辑、落库</td></tr>
+        <tr><td><strong>发起</strong></td><td>渠道</td><td>它处理完支付之后，往我们配的地址 POST</td></tr>
+      </tbody>
+    </table>
+
+    <p>第二行里的“我们”，和第 20 篇那张商户配置表里的 <code>notify_url</code> 是同一件事——<strong>每家店、每个渠道一个回调地址</strong>，由我们在配置里告诉对方。</p>
+
+    <h3>为什么非要把方向说清楚</h3>
+
+    <p>因为后面所有设计都建立在这个方向上。方向一旦搞反，三件事会立刻看不懂：</p>
+
+    <ul>
+      <li><strong>为什么要验签</strong>——因为我们收的是别人的东西。如果方向反过来，是我们在主动问，对方的应答由我们的 TLS 保证</li>
+      <li><strong>为什么要设租户</strong>——因为我们调渠道时租户上下文早就在了。只有对方调进来时，才需要从零建立</li>
+      <li><strong>应答是谁给谁</strong>——那句 <code>SUCCESS</code> 是<strong>我们回给渠道</strong>的，不是渠道回给我们的。它在控制“对方要不要再发一次”</li>
+    </ul>
+
+    <p>这三条是这一篇的主干。而它们的根都在同一个事实上：<strong>这是一个我们暴露出去、谁都能调的入口。</strong></p>
+
+    <h2>二、为什么这个入口没有租户头</h2>
+
+    <p>先看常规接口是怎么知道自己是哪家店的（第 10 篇）：</p>
+
+    <pre><code>请求头 X-Hotel-Code
+    ↓
+租户拦截器读出来
+    ↓
+ThreadLocal
+    ↓
+数据访问层按它切库</code></pre>
+
+    <p>回调这个入口，第一步就断了：<strong>渠道不知道你有什么门店。</strong></p>
+
+    <p>它只知道自己有哪些商户号。它按商户号找地址，把报文发过来。至于这个商户号背后是不是一个酒店、是哪一家、有没有开分店——它不关心，也不该关心。</p>
+
+    <h3>第一个后果：不能挂在常规路径下</h3>
+
+    <p>如果把这个端点挂在常规业务路径下面，请求一进门就会被拦截器拦住——因为它没有那个请求头。</p>
+
+    <p>而拦截器面对“没有门店标识”的请求，正确反应就是拒绝。于是渠道的每一次回调都收到 400，然后一直重试。</p>
+
+    <p>所以它必须走<strong>另一条路</strong>：一条不经过租户拦截器的路径。</p>
+
+    <h3>第二个后果：租户上下文要自己设</h3>
+
+    <p>绕开拦截器之后，你会立刻面对一个问题：<strong>接下来的数据库操作，切到哪个库去？</strong></p>
+
+    <p>答案是从报文里拿到商户标识，反查出这家店，然后手工把上下文设进去。</p>
+
+    <h3>一个容易搞错的细节：查的是控制库</h3>
+
+    <p>这一步反查，发生在“还不知道是哪家店”的时候。</p>
+
+    <p>所以它查的必须是<strong>控制库</strong>（那家店、那个渠道的商户配置），而不是某一个门店的库（第 9 篇）。</p>
+
+    <p>顺序是这样的：</p>
+
+    <pre><code>① 报文 → 商户标识
+② 控制库 → 找到这条配置（里面带着 hotelCd 和密钥）
+③ 用密钥验签
+④ 设置租户上下文 = hotelCd
+⑤ 切库、处理</code></pre>
+
+    <p>而第 ③ 步和第 ④ 步之间的顺序，是这一篇里最不能弄错的地方。</p>
+
+    <h2>三、顺序：先验签，后设租户</h2>
+
+    <p>先说反过来的后果。</p>
+
+    <p>假设顺序是“先设租户、后验签”。那么服务的流程变成了：</p>
+
+    <ol>
+      <li>报文里写着商户号 M</li>
+      <li>你查到了 M 对应某家店</li>
+      <li>你把租户上下文设成那家店</li>
+      <li>然后才开始验签</li>
+    </ol>
+
+    <p>而第 1 步到第 3 步之间，你<strong>相信了一个未经验证的声明</strong>。</p>
+
+    <p>于是任何人都可以往这个地址 POST 一个报文，里面写着他想操作的那家店——你就在那家店的数据上开始做处理了。即使后面验签失败、整个事务回滚，你也已经把一个不认识的请求带进了真实的业务上下文里。</p>
+
+    <p>而如果中间还有任何一步不在事务里（比如写一条日志、落一条差异、发一个通知），那个影响就留下了。</p>
+
+    <blockquote>
+      报文里的商户号，是对方<strong>声称</strong>的身份，<br>
+      不是对方的<strong>证明</strong>。<br>
+      而验签，才是那个证明。
+    </blockquote>
+
+    <h3>正确的顺序</h3>
+
+    <pre><code>① 校验签名相关的头是否齐全        → 缺了就拒绝
+② 按报文里的商户标识查控制库        → 查不到就拒绝
+③ 用这份配置里的密钥验签            → 失败就拒绝
+④ （可选）核对报文里的身份字段与配置一致
+⑤ 验签通过 → 设置租户上下文
+try {
+    ⑥ 处理：找订单 → 收敛 → 落账
+} finally {
+    ⑦ 清理租户上下文
+}</code></pre>
+
+    <p>第 ④ 步值得单独说：<strong>验签通过，不代表这份报文是给这家店的。</strong></p>
+
+    <p>报文明文里也带着商户标识，而配置里也有一个。这两个必须一致。为什么？因为存在一种攻击（或者配置错误）：用商户 A 的密钥签一份报文，而报文里写的是商户 B。如果只用 A 的密钥验签、然后按报文里的 B 去设租户，那就串了。</p>
+
+    <p>所以这一条核对是<strong>在验签之后、设租户之前</strong>做的——它确认的是“这份报文和我查到的这条配置，说的是同一家”。</p>
+
+    <h3>第 ⑦ 步不能省</h3>
+
+    <p><code>finally</code> 里的清理不是可选的。</p>
+
+    <p>线程是从池里复用的。这一次没清，下一个请求进来就会<strong>带着上一次的租户上下文</strong>——而它可能是另一个门店的回调。</p>
+
+    <p>第 10 篇说过，这个坑最恶心的地方是<strong>它不报错</strong>：数据被正确写进了“一个库”，只是那个库不是这次该写的那一个。</p>
+
+    <p>而回调这个入口比普通接口更危险，因为它没有拦截器兜底——<strong>清理只能靠你自己的 finally</strong>。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 320" role="img" aria-label="回调处理链与验签分界线">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">一条分界线：这条线的左边，一切身份都只是「声称」</text>
+
+        <rect x="20" y="90" width="130" height="70" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="85" y="118" text-anchor="middle" font-size="9" fill="#b06a6a">① 接收</text>
+        <text x="85" y="136" text-anchor="middle" font-size="8" fill="#8a9199">原始字节</text>
+
+        <rect x="180" y="90" width="130" height="70" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="245" y="118" text-anchor="middle" font-size="9" fill="#b06a6a">② 反查商户</text>
+        <text x="245" y="136" text-anchor="middle" font-size="8" fill="#8a9199">控制库</text>
+
+        <rect x="340" y="90" width="130" height="70" rx="6" fill="#fffaf2" stroke="#e0b877" stroke-width="1.4"/>
+        <text x="405" y="118" text-anchor="middle" font-size="9" fill="#c5851a">③ 验签</text>
+        <text x="405" y="136" text-anchor="middle" font-size="8" fill="#8a9199">用配置里的密钥</text>
+
+        <rect x="500" y="90" width="130" height="70" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="565" y="118" text-anchor="middle" font-size="9" fill="#3f9a63">④ 设租户</text>
+        <text x="565" y="136" text-anchor="middle" font-size="8" fill="#8a9199">hotelCd</text>
+
+        <rect x="660" y="90" width="130" height="70" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="725" y="118" text-anchor="middle" font-size="9" fill="#3f9a63">⑤ 收敛</text>
+        <text x="725" y="136" text-anchor="middle" font-size="8" fill="#8a9199">同一订单号</text>
+
+        <rect x="820" y="90" width="120" height="70" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="880" y="118" text-anchor="middle" font-size="9" fill="#3f9a63">⑥ 应答</text>
+        <text x="880" y="136" text-anchor="middle" font-size="8" fill="#8a9199">三态</text>
+
+        <path d="M150,125 L176,125" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#n1)"/>
+        <path d="M310,125 L336,125" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#n1)"/>
+        <path d="M470,125 L496,125" stroke="#c5851a" stroke-width="1.6" marker-end="url(#n2)"/>
+        <path d="M630,125 L656,125" stroke="#3f9a63" stroke-width="1.4" marker-end="url(#n3)"/>
+        <path d="M790,125 L816,125" stroke="#3f9a63" stroke-width="1.4" marker-end="url(#n3)"/>
+
+        <line x1="485" y1="60" x2="485" y2="200" stroke="#c5851a" stroke-width="1.6" stroke-dasharray="6 5"/>
+        <text x="485" y="220" text-anchor="middle" font-size="9" fill="#c5851a">验签通过</text>
+
+        <text x="240" y="60" text-anchor="middle" font-size="9" fill="#b06a6a">不可信：报文说自己是哪家店</text>
+        <text x="730" y="60" text-anchor="middle" font-size="9" fill="#3f9a63">可信：已绑定到具体门店的库</text>
+
+        <text x="40" y="262" font-size="11" fill="#2c3e50">左边所有的判断都只能用来「找配置」，不能用来「写数据」。</text>
+        <text x="40" y="286" font-size="10" fill="#8a9199">而 finally 里那次清理，是这条线右边唯一会漏的地方——线程是复用的。</text>
+
+        <defs>
+          <marker id="n1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="n2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#c5851a"/>
+          </marker>
+          <marker id="n3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>分界线的位置不是猜的，是「什么时候可以相信对方说的身份」</figcaption>
+    </figure>
+
+    <h2>四、验签必须用原始字节</h2>
+
+    <p>这一节讲一个很具体的实现细节，而它错了会导致一种“只有线上才会出现”的验签失败。</p>
+
+    <p>自然的写法是这样的：</p>
+
+    <pre><code>@PostMapping("/notify")
+public String notify(@RequestBody NotifyBody body) { … }</code></pre>
+
+    <p>把它换成：</p>
+
+    <pre><code>@PostMapping("/notify")
+public String notify(@RequestBody String rawBody) { … }</code></pre>
+
+    <h3>为什么</h3>
+
+    <p>因为签名算的是<strong>字节</strong>，不是对象。</p>
+
+    <p>对方签名的时候，拿的是它要发出去的那串字符；你验签的时候，必须是<strong>收到的同一串字符</strong>。</p>
+
+    <p>而如果先反序列化成对象再重新序列化，中间会发生这些事：</p>
+
+    <ul>
+      <li>字段顺序变了（对象成员的顺序，和原文的顺序不一定一致）</li>
+      <li>空格和换行没了</li>
+      <li>数字精度变了——一个 268.00 可能变成 268.0，甚至变成 <code>2.68E2</code></li>
+      <li>null 字段被丢掉，或者被补上</li>
+    </ul>
+
+    <p>任意一条发生，算出来的签名就和对方的不一样。而这跟“你验签的代码写错了”长得一模一样——于是你会去查密钥、查算法、查编码，而真正的问题在<strong>你手上那份数据已经不是原文了</strong>。</p>
+
+    <blockquote>
+      验签的输入，必须是<strong>收到的那些字节</strong>。<br>
+      任何“整理过的”版本，都已经不是对方签过的东西。
+    </blockquote>
+
+    <h3>另一侧是表单编码</h3>
+
+    <p>另一个渠道的回调不是 JSON，是表单编码的一串键值对。</p>
+
+    <p>同样的道理：<strong>先用原始的参数集合去验签，验过了再去取字段</strong>。而不能先取出来、整理一遍、再拼回去验。</p>
+
+    <p>而表单编码还有一个额外的坑：空值和缺失值。有些参数传了空串，有些干脆没传——而它们在签名里的处理是不一样的。这件事通常写在对方案的文档角落里，而它是验签失败最常见的原因之一。</p>
+
+    <h3>缺公钥怎么办</h3>
+
+    <p>最后一个细节：如果配置里没有公钥，这个请求应该怎么办？</p>
+
+    <p>答案很干脆：<strong>抛错，拒绝。</strong></p>
+
+    <p>而不能“暂时跳过验签，先把业务处理了”。因为那不是“降级”，那是把整个安全模型关掉了——而这个入口是公网可达的。</p>
+
+    <p>第 20 篇说过默认 <code>noop</code> 是 fail-close（安全失败，即宁可不处理），这里是同一句话换了个位置：<strong>验证不了，就等于不可信。</strong></p>
+
+    <h2>五、应答不是成功失败，是要不要再来一次</h2>
+
+    <p>现在讲这个入口最容易被理解错的地方。</p>
+
+    <p>处理完之后，我们要<strong>回给对方</strong>一句话。而这句话的语义不是“这笔支付成功了吗”——那是内部状态，对方早就知道了。</p>
+
+    <p>这句话的语义是：<strong>这次通知，你要不要再发一遍。</strong></p>
+
+    <h3>三种回答</h3>
+
+    <table>
+      <thead>
+        <tr><th>应答</th><th>含义</th><th>什么情况用</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>已受理</strong></td>
+          <td>收到了，<strong>别再来</strong></td>
+          <td>成功、重复、金额不符、孤儿、终态冲突</td>
+        </tr>
+        <tr>
+          <td><strong>请重试</strong></td>
+          <td>我这边暂时不行，<strong>再来</strong></td>
+          <td><strong>只有</strong>本地事务失败</td>
+        </tr>
+        <tr>
+          <td><strong>已拒绝</strong></td>
+          <td>这是假的/对不上，<strong>别再来</strong></td>
+          <td>验签失败、商户不存在、订单归属异常</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>为什么“重复”要回别再来</h3>
+
+    <p>因为重复回调<strong>本来就是对方在重试</strong>。</p>
+
+    <p>它上一次发过来，可能因为网络问题没收到应答，于是它又发了一次。这一次你查出来“已经落过账了”——而这恰恰说明<strong>第一次成功了</strong>。</p>
+
+    <p>这时候如果回“失败”或者“请重试”，对方会继续发，直到它自己的重试次数用完。而每一次你都在做同样的事：查一遍，发现已经完成，再回一次。</p>
+
+    <blockquote>
+      重复不是错误，<br>
+      重复是「上一次我可能没回成功」的证据。<br>
+      所以要回它最想听到的那句：收到了。
+    </blockquote>
+
+    <h3>为什么“金额不符”也回别再来</h3>
+
+    <p>这一条最反直觉。金额都对不上，为什么不让他重发？</p>
+
+    <p>因为<strong>重发不会让金额变得一致</strong>。</p>
+
+    <p>对方的报文里，金额是固定的那一个数。你重收一百遍，它还是那个数，你还是会对不上。</p>
+
+    <p>所以正确的处理是：<strong>落一条差异，回“已受理”</strong>。让这件事停下来，变成一条需要人看的记录，而不是变成一场持续几分钟的重试风暴。</p>
+
+    <h3>那什么情况才请对方重试</h3>
+
+    <p>只有一种：<strong>本地处理失败了，而这个失败是暂时的。</strong></p>
+
+    <p>比如数据库连接断了、死锁、连接池满了。这类失败的共同特点是：<strong>再发一次，可能就好了。</strong></p>
+
+    <p>而它的反面也成立：<strong>如果不是这一种，就不该让对方重试。</strong></p>
+
+    <p>这条判据可以写得更明确：</p>
+
+    <table>
+      <thead>
+        <tr><th>判断</th><th>回答</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>这事再来一次会不一样吗？</td><td>不会 → 别再来</td></tr>
+        <tr><td>是我的问题还是他的问题？</td><td>他的 → 别再来</td></tr>
+        <tr><td>下次来之前，状态会变吗？</td><td>不会 → 别再来</td></tr>
+      </tbody>
+    </table>
+
+    <p>三个问题，指向同一个结论：<strong>重试只在“这次失败是暂时的”时才有意义。</strong></p>
+
+    <h3>已拒绝为什么用错误码</h3>
+
+    <p>“搞定不了”和“你这东西是假的”，在很多实现里都返回 200，靠报文里的一个字段区分。而这里用的是<strong>HTTP 状态码</strong>本身。</p>
+
+    <p>理由是让它在<strong>对方的监控</strong>里可见。一个所有请求都返回 200 的端点，在对方的报表里永远是健康的——而它在你这边的意思可能是“全部验签失败”。</p>
+
+    <p>而现在，验签失败会以 4xx 的比例出现在双方的监控里，谁都能看见。</p>
+
+    <p>顺便说一句：<strong>应答体的格式本身也是协议的一部分</strong>。一个渠道要的是 JSON 里一个字段等于某个值，另一个渠道要的是一个七个字母的纯文本。这两个都不能“统一”成同一种——因为那是对方定的。</p>
+
+    <h2>六、两种「验签通过，但内容不对」</h2>
+
+    <p>验签保证了报文是真的。而真实的东西也可能不该被处理。</p>
+
+    <h3>一，孤儿：找不到这张订单</h3>
+
+    <p>验签通过，报文也对，而按订单号去查——没有。</p>
+
+    <p>直觉反应是“那就补建一条”。而这个直觉是错的。</p>
+
+    <p>因为补建需要的信息，你手上<strong>没有</strong>：账单号、门店、哪个收银员操作的、这笔钱对应哪次点单。你只有“有人付了 268 元”这一条。</p>
+
+    <p>照这个补出来的记录，一半字段是猜的。而一条猜出来的记录，比一条差异记录危险得多——因为<strong>它看起来是正常的</strong>。</p>
+
+    <p>所以这里的处理是：<strong>落一条差异，回“已受理”。</strong></p>
+
+    <p>而这条差异本身就是一封告警：它说明“有一笔钱进来了，而我不知道它是谁的”。</p>
+
+    <blockquote>
+      宁可留下一条看不懂的记录，<br>
+      也不要造一条看起来懂、其实是编的。
+    </blockquote>
+
+    <h3>二，串单：订单的渠道和回调来源不一致</h3>
+
+    <p>还有一种情况：订单找到了，而它的渠道和这次回调的渠道不是同一个。</p>
+
+    <p>这通常意味着两件事之一：</p>
+
+    <ul>
+      <li>配置错了——A 渠道的回调地址配成了 B 渠道的</li>
+      <li>更糟的——有人在拿一份合法的报文往错误的商户上打</li>
+    </ul>
+
+    <p>处理方式：<strong>拒绝</strong>。</p>
+
+    <p>因为它不是“我的数据不全”，是“这份报文投错了门”。而对于投错门的报文，重发一百次也还是错的。</p>
+
+    <h3>这两条的区别在哪</h3>
+
+    <table>
+      <thead>
+        <tr><th></th><th>孤儿</th><th>串单</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>问题在哪</strong></td><td>我这边数据不全</td><td>报文投错了地方</td></tr>
+        <tr><td><strong>应答</strong></td><td>已受理</td><td><strong>已拒绝</strong></td></tr>
+        <tr><td><strong>为什么</strong></td><td>这件事是真的，只是我不知道归属</td><td>这件事不该发生在这里</td></tr>
+      </tbody>
+    </table>
+
+    <p>这条区分不是靠代码里多写一个 if 就分得清的——它取决于你怎么理解“这个请求该不该由我处理”。</p>
+
+    <h2>七、时区：两个渠道，两种时间</h2>
+
+    <p>报文里的时间字段，一个渠道给的是<strong>带时区</strong>的完整时间戳，另一个给的是<strong>不带时区的“墙上时间”</strong>——也就是当地时间的字面值。</p>
+
+    <p>而这两个东西的处理方式完全不同：</p>
+
+    <ul>
+      <li>带时区的 → 直接转成服务器时区，没有歧义</li>
+      <li>不带时区的 → <strong>先按对方的时区解释</strong>，再转换</li>
+    </ul>
+
+    <p>第二类是坑。因为“2026-12-06 23:40:00”这个字符串，本身不含任何时区信息。你不补那一层解释，程序会按默认时区去理解它——而在容器里，默认时区常常是 UTC。</p>
+
+    <p>于是：</p>
+
+    <pre><code>对方写的 23:40（北京时间）
+    → 被当成 23:40（UTC）
+    → 换算成本地时间 = 次日 07:40
+    → 相差 8 小时</code></pre>
+
+    <p>八小时足够让一笔“今天”的单落进“昨天”的营业日（第 5 篇）。而那意味着日结对不上、报表差一截、对账出一条查不下去的差异。</p>
+
+    <p>而且这个错误<strong>在开发环境里通常看不到</strong>——因为很多人本机就是本地时区。它只在容器里出现。</p>
+
+    <h3>还有一步：先换算，再截断</h3>
+
+    <p>时间最终要落到数据库的一个字段上，而字段可能是“日期”或者“到秒的时间”。</p>
+
+    <p>顺序必须是：<strong>先换算到服务器时区，再截断</strong>。</p>
+
+    <p>反过来——先截断日期、再换算——当一个时间点接近午夜时，日期就错了。</p>
+
+    <blockquote>
+      时区问题不会以「报错」的形式出现，<br>
+      它只会以「差一点」的形式出现。
+    </blockquote>
+
+    <h2>八、日志里不能出现什么</h2>
+
+    <p>最后说一个很实际的问题：这个入口处理失败的时候，你会想打印报文。</p>
+
+    <p>而报文里有什么？</p>
+
+    <ul>
+      <li>加密过的敏感字段</li>
+      <li>签名</li>
+      <li>有时候还有顾客的标识信息</li>
+    </ul>
+
+    <p>而日志的访问权限，通常比数据库松得多——它会被采集、被转发、被存到一个你可能都不知道的地方。</p>
+
+    <p>所以规矩是：<strong>只打订单号和金额</strong>，加上结果。就这三样。</p>
+
+    <p>这三样已经够排查了。因为排查时你要问的是“这一笔为什么没落账”，而单号能让你去查订单、查支付、查差异；金额能让你判断是不是对不上。</p>
+
+    <p>而报文原文呢？它在你需要看的时候，应该去对方的商户后台看——那里有权限控制。</p>
+
+    <blockquote>
+      日志的第一原则是「出事时能查」，<br>
+      第二原则是「出事时不会二次出事」。
+    </blockquote>
+
+    <p>第二条常常被忽略，因为它是沉默的——泄露不会让系统报错，只会让某一天变成一场事故。</p>
+
+    <h2>九、下一篇</h2>
+
+    <p>回调讲完，支付段还剩两篇。</p>
+
+    <p>下一篇讲“不成功”这件事本身：同样是没成功，有的是“钱没扣”，有的是“不知道”，有的是“扣了但记不上”，有的是“记上了但金额不对”。而这四种的下一步，完全不一样。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
