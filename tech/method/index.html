@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>架构复盘与方法论 - 系列文章</title>
-  <meta name="description" content="把一次故障写成可复用的判断：根因分析、容量测算、被否清单与可验收的设计条目。">
+  <meta name="description" content="四个系统都绕不开的四个问题：一致性、容量、静默失败、被否清单。四套不同的答案背后，是同一套判断。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
-  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
   <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
 </head>
@@ -30,7 +30,7 @@
   <section class="page-hero">
     <div class="hero-content">
       <h1>架构复盘与方法论</h1>
-      <p class="subtitle">把一次故障写成可复用的判断</p>
+      <p class="subtitle">四个系统，四套答案</p>
     </div>
   </section>
 
@@ -40,42 +40,38 @@
       <div class="article-list">
 
         <div class="intro">
-          <p>本系列不讲某个具体系统，讲怎么想问题：复盘怎么写才不是道歉信、容量怎么算才敢上线、哪些方案被否以及为什么、设计方案怎么写到能被验收。</p>
-          <ul>
-            <li>复盘：从现象到根因的结构</li>
-            <li>容量：内存账、写放大与元数据</li>
-            <li>选型：被否清单的价值</li>
-            <li>设计：可验收的条目</li>
-          </ul>
-          <p>目标是：让判断可复用，而不是让经验留在个人身上。</p>
+          <p>这个系列<strong>不讲某一个具体系统</strong>。</p>
+          <p>它挑四个每个系统都绕不开的问题——一致性、容量、静默失败、被否清单——然后看前面四个已经写完的系列各自给出了什么答案。IoT 的、AI 网关的、Agent 的、酒店 POS 的。</p>
+          <p>而这四套答案之所以不同，不是谁对谁错，是<strong>它们的约束不一样</strong>。所以这个系列真正想写的，是「答案背后的那个前提」。</p>
+          <p>文中涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系。</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 1 篇：复盘不是道歉信</a></h3>
-          <div class="meta">即将发布</div>
-          <p class="desc">时间线、判据与边界怎么写清楚，以及怎么避免「加强监控」这类无效结论。</p>
-          <p class="highlight">👉 核心观点：复盘的产出是判据，不是态度</p>
+          <h3><a>第 1 篇：一致性——四个系统，四套答案，一个前提</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">IoT 靠收敛、网关靠故障策略、POS 靠顺序与对账——三条完全不同的路，而它们都在回答同一个问题：谁是事实。</p>
+          <p class="highlight">👉 核心观点：先确定谁是事实，再谈怎么对齐</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 2 篇：容量评估——先算账，再改架构</a></h3>
-          <div class="meta">即将发布</div>
-          <p class="desc">内存账、写放大、对象数与元数据，三张表算清楚再决定要不要分层或分片。</p>
-          <p class="highlight">👉 核心观点：算不清的容量，测出来也不算数</p>
+          <h3><a>第 2 篇：容量——这个词在不同系统里，指的不是同一件事</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">写放大、连接数、余量、延迟链——四套账，而 QPS 只在其中一个系统里是有效单位。算不清的容量，测出来也不算数。</p>
+          <p class="highlight">👉 核心观点：容量不是一个数字，是一个算式</p>
         </div>
 
         <div class="article-item disabled">
-          <h3><a>第 3 篇：被否清单比功能清单更有价值</a></h3>
-          <div class="meta">即将发布</div>
-          <p class="desc">哪些方案被否了、依据是什么、什么条件下应该重新考虑。</p>
+          <h3><a>第 3 篇：静默失败——不报错，不等于正常</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">最贵的那类故障是「一切看起来正常」：链路上某一跳静默停了、两个看板算的不是同一个数、降级发生了但没人计数。</p>
+          <p class="highlight">👉 核心观点：没报错，只说明没人写那个错</p>
+        </div>
+
+        <div class="article-item disabled">
+          <h3><a>第 4 篇：被否清单——不做和做，用的是同一套判据</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">为什么不用 Kafka、为什么不在网关做语义缓存、为什么只读不写、为什么不上微服务——每一条「不做」背后都有一条翻案条件。</p>
           <p class="highlight">👉 核心观点：说清什么没做，才知道边界在哪</p>
-        </div>
-
-        <div class="article-item disabled">
-          <h3><a>第 4 篇：把设计写成可验收的条目</a></h3>
-          <div class="meta">即将发布</div>
-          <p class="desc">设计文档里的每一条，都应该能回答「怎么证明它生效了」。</p>
-          <p class="highlight">👉 核心观点：不可验收的设计等于没设计</p>
         </div>
 
       </div>
