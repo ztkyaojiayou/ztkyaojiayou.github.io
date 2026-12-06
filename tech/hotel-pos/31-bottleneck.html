@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>瓶颈在哪：四步归因与六个失效情形 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="「连接池耗尽」是症状，不是原因。而资源耗尽类的症状，要顺着占用者查，不是顺着等待者查——因为等待者有一堆，占用者只有几个。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>瓶颈在哪——四步归因与六个失效情形</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 31 篇</div>
+
+    <div class="takeaway">
+      <p>数字可信之后（第 30 篇），下一个问题是：<strong>怎么从一堆指标里定位到那个真正的原因。</strong></p>
+      <p>而这里最常见的错误，是<strong>把症状当原因</strong>。「连接池耗尽」不是原因，是一个表象——就像发烧不是病。</p>
+      <p>而资源耗尽类的症状，要顺着<strong>占用者</strong>查，不是顺着<strong>等待者</strong>查——因为等待者有一堆，占用者只有几个。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先看一个矛盾的现场</h2>
+
+    <p>先给一组现象。</p>
+
+    <p>某个接口，关掉缓存之后：</p>
+
+    <ul>
+      <li>目标 8,000 QPS，实际只跑到 <strong>671</strong></li>
+      <li>p50 <strong>13.4 秒</strong>，失败率 <strong>69%</strong></li>
+      <li>同一个接口开着缓存时，40,000 QPS、p95 18 毫秒</li>
+    </ul>
+
+    <p>而应用侧给出的证据非常一致：</p>
+
+    <ul>
+      <li>线程栈里 <strong>800 个线程几乎全卡在取连接</strong></li>
+      <li>单轮就打出 <strong>10 万多次</strong>「连接不可用，请求在 1000 毫秒后超时」</li>
+    </ul>
+
+    <p>到这一步，结论几乎是呼之欲出的：连接池不够。</p>
+
+    <p>而同时取数据库的指标：</p>
+
+    <ul>
+      <li>100 个连接<strong>全部处于 Sleep</strong>（空闲）</li>
+      <li>正在执行的有 <strong>2</strong> 个</li>
+      <li>锁等待 <strong>0</strong>，元数据锁等待 <strong>0</strong></li>
+      <li>缓冲池命中率接近 100%，物理读只有 <strong>1,152</strong> 次</li>
+      <li>CPU <strong>接近 0</strong></li>
+    </ul>
+
+    <blockquote>
+      应用说：我拿不到连接。<br>
+      数据库说：我很闲。<br><br>
+      这两句话不可能同时为真。
+    </blockquote>
+
+    <p>而这次排查最大的坑，恰恰就在这两句话里。</p>
+
+    <p>因为它给了你一个「二选一」的假象：要么信应用侧的证据，去扩连接池；要么信数据库侧的证据，去查应用。而两条路都通向错误的地方。</p>
+
+    <blockquote>
+      「应用说拿不到连接，数据库说我很闲」——<br>
+      这是排查的<strong>起点</strong>，<br>
+      也是最大的<strong>误导源</strong>。
+    </blockquote>
+
+    <h2>二、四步归因</h2>
+
+    <p>要解开这个矛盾，需要的不是更用力地想，是<strong>一个固定的顺序</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>步</th><th>做什么</th><th>回答什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>①</strong></td>
+          <td><strong>绕开被测系统做基准</strong>——直接用压测工具压数据库，不经过应用</td>
+          <td><strong>这个中间件本身有没有罪</strong></td>
+        </tr>
+        <tr>
+          <td><strong>②</strong></td>
+          <td><strong>按语句维度分解</strong>——清空统计后重跑，按<strong>总耗时</strong>排序</td>
+          <td>哪条语句吃掉了时间</td>
+        </tr>
+        <tr>
+          <td><strong>③</strong></td>
+          <td><strong>进程级 CPU 归属</strong>——读 <code>/proc</code> 两次采样做差分</td>
+          <td>时间花在哪个进程、哪类 CPU</td>
+        </tr>
+        <tr>
+          <td><strong>④</strong></td>
+          <td><strong>线程栈</strong>——在<strong>确认有流量时</strong>抓，按类名归类</td>
+          <td>线程实际卡在哪一步</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>为什么顺序不能换</h3>
+
+    <p>这四步的顺序不是随意的，而它的道理可以归成一句话：</p>
+
+    <blockquote>
+      前三步在<strong>缩小范围</strong>，<br>
+      只有第四步在<strong>确认细节</strong>。<br><br>
+      范围没缩小之前去抓细节，抓到的多半是噪音。
+    </blockquote>
+
+    <p>拆开看每一处的理由。</p>
+
+    <p><strong>第一步成本最低、结论最硬。</strong>它不经过应用，直接问数据库本身。两分钟就能得出「数据库无罪」或者「数据库有罪」——而这是一个<strong>排除性</strong>的结论。</p>
+
+    <p>排除性结论的价值在于：它一旦成立，搜索范围就会从「整条基础设施」一刀砍到「某条 SQL」。</p>
+
+    <p><strong>第二步不需要先怀疑任何东西。</strong>它是一份按总耗时排序的清单——纯客观，不依赖你猜得对不对。</p>
+
+    <p>这一步的威力在于：<strong>排第一的可能完全出乎你的意料</strong>。你以为会是那条复杂的关联查询，而实际上是一条最简单的、每个请求都要跑的语句。</p>
+
+    <p><strong>第三步只在混部环境下才有意义。</strong>独占机器上，进程 CPU 就等于整机 CPU，没什么可归因的。而一旦应用和数据库同机，整机 CPU 里就混着别人的份额。</p>
+
+    <p><strong>第四步最依赖时机，最容易抓错。</strong>而它偏偏是最多人第一反应就去做的事——「卡住了？抓个栈看看」。</p>
+
+    <p>而抓栈有一个硬前提：<strong>必须在确认有流量的时候抓</strong>。这套系统里就有过两次：栈抓在了压测工具「预分配」的阶段，800 个线程全部空闲，于是得出「没有流量」——白跑两轮。</p>
+
+    <h3>一个容易忽略的细节</h3>
+
+    <p>第二步里「清空统计」那一步，很多人会跳过。</p>
+
+    <p>因为不清空也能排序——只是排出来的是<strong>从数据库启动到现在的累计值</strong>。而如果这中间发生过一次雪崩，那条把大家拖死的语句会永远排在第一位，哪怕它现在已经不是问题了。</p>
+
+    <p>所以顺序是：<strong>清空 → 重跑 → 立刻采样</strong>。三步缺一不可。</p>
+
+    <h2>三、那次 45 分钟</h2>
+
+    <p>现在把那次排查的完整过程摆出来。</p>
+
+    <table>
+      <thead>
+        <tr><th>方向</th><th>假设</th><th>验证动作</th><th>耗时</th><th>结果</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>错</td>
+          <td>连接池太小</td>
+          <td>池从 32 调到 96，复测</td>
+          <td>10 分钟</td>
+          <td>照样崩</td>
+        </tr>
+        <tr>
+          <td>错</td>
+          <td>线程与池的配比不对</td>
+          <td>200×96 和 800×32 两组</td>
+          <td>15 分钟</td>
+          <td>两组都崩</td>
+        </tr>
+        <tr>
+          <td>错</td>
+          <td>连接泄漏</td>
+          <td>重启后<strong>顺序</strong>发 150 个请求</td>
+          <td>2 分钟</td>
+          <td>零失败，排除</td>
+        </tr>
+        <tr>
+          <td>错</td>
+          <td>日志把线程锁住了</td>
+          <td>抓栈 + 改日志配置</td>
+          <td>20 分钟</td>
+          <td><strong>真问题，但非主因</strong></td>
+        </tr>
+        <tr>
+          <td><strong>命中</strong></td>
+          <td>数据库本身慢</td>
+          <td><strong>直压数据库</strong></td>
+          <td><strong>2 分钟</strong></td>
+          <td><strong>数据库无罪</strong></td>
+        </tr>
+        <tr>
+          <td><strong>命中</strong></td>
+          <td>某条 SQL 慢</td>
+          <td>按总耗时排序 + 单独压</td>
+          <td><strong>10 分钟</strong></td>
+          <td><strong>一条 SQL 只能跑 174 次/秒</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p><strong>错路 47 分钟，正路 12 分钟。</strong></p>
+
+    <h3>为什么错路那么长</h3>
+
+    <p>关键在这里：<strong>那四步不是瞎猜。</strong></p>
+
+    <p>每一步都真的排除掉了一个假设——池不够、配比不对、泄漏、日志锁线程。排除本身是有价值的。</p>
+
+    <p>而问题出在<strong>顺序</strong>：从最贵的假设开始试。</p>
+
+    <p>「连接池太小」是所有人的第一反应，因为它最直观——线程在等连接，那就多给点连接。而这个假设的验证成本是「改配置 + 重启 + 跑一轮」，10 分钟起。</p>
+
+    <p>相比之下，「数据库本身有没有罪」的验证成本是 2 分钟，而且一旦成立，能砍掉一大半范围。</p>
+
+    <h3>第 4 步最危险</h3>
+
+    <p>四步错路里，最后那一步值得单独说——因为它<strong>真的找到了一个缺陷</strong>。</p>
+
+    <p>线程栈显示，部分线程确实处于 <code>BLOCKED</code> 状态，卡在类加载器上，链路是「日志组件 ← 打错误日志 ← 全局异常处理器」。这个链路是真实的，改掉之后那部分阻塞也真的消失了。</p>
+
+    <p>而改完之后，接口还是 671 QPS，<strong>一个都没多</strong>。</p>
+
+    <blockquote>
+      修好了一个真问题，<br>
+      不等于找到了主因。
+    </blockquote>
+
+    <p>而它比「修错了」更危险——因为你会以为已经解决了。你会去怀疑数据、怀疑机器、怀疑「是不是压测本身有问题」，而不会回头再查一遍那个已经「修好」的地方。</p>
+
+    <p>这个缺陷的真实身份是<strong>放大器</strong>：它不让问题发生，但让问题变得更糟。</p>
+
+    <h2>四、正路 12 分钟</h2>
+
+    <p>现在看那 12 分钟里发生了什么。</p>
+
+    <h3>第一步，2 分钟：数据库无罪</h3>
+
+    <p>用压测工具直接压数据库，不经过应用：</p>
+
+    <ul>
+      <li>最简单的操作，96 并发 20,000 次：<strong>0.195 秒</strong>——折算约 10 万次/秒</li>
+      <li>加上一条简单查询，同样 20,000 次：<strong>0.491 秒</strong>——约 4 万次/秒</li>
+    </ul>
+
+    <p>结论清清楚楚：<strong>数据库本身完全健康。</strong></p>
+
+    <p>而这一步顺带还揭穿了一个假象：「元数据锁争用」「切库很慢」这类假设，在直压面前全部不成立。</p>
+
+    <h3>第二步，10 分钟：一条最简单的语句排在第一位</h3>
+
+    <p>清空统计，按 300 QPS 重跑一轮，然后按总耗时排序。</p>
+
+    <p>排第一的<strong>不是</strong>那条复杂的关联查询。</p>
+
+    <p>是「查这张单里被占用的桌台」——<strong>每条读请求都要跑的那一条</strong>。</p>
+
+    <p>然后单独压它：96 并发 × 2,000 次 = 11.5 秒，折算下来<strong>每秒只能跑 174 次</strong>。</p>
+
+    <p>而它的执行计划里写着：扫描行数 <strong>12,388</strong>，用了临时表去重。</p>
+
+    <p>也就是说：一次「查桌台占用」，要把整家店的账单扫一遍，再建一张临时表。</p>
+
+    <h3>因果链闭合</h3>
+
+    <p>到这一步，前面那个矛盾解开了。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 380" role="img" aria-label="从低效 SQL 到连接池耗尽的因果链，以及两个视角看到的矛盾">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">表象在最后一环，原因在第一环——中间隔了三层</text>
+
+        <rect x="25" y="56" width="205" height="66" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="127" y="84" text-anchor="middle" font-size="9" fill="#2c3e50">一条 SQL 只能跑</text>
+        <text x="127" y="102" text-anchor="middle" font-size="9" fill="#2c3e50">174 次/秒</text>
+
+        <rect x="255" y="56" width="205" height="66" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="357" y="84" text-anchor="middle" font-size="9" fill="#2c3e50">每条请求都占着</text>
+        <text x="357" y="102" text-anchor="middle" font-size="9" fill="#2c3e50">连接等它</text>
+
+        <rect x="485" y="56" width="190" height="66" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="580" y="84" text-anchor="middle" font-size="9" fill="#c5851a">连接池被占满</text>
+        <text x="580" y="102" text-anchor="middle" font-size="8" fill="#8a9199">拿不到新的</text>
+
+        <rect x="700" y="56" width="235" height="66" rx="6" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.5"/>
+        <text x="817" y="84" text-anchor="middle" font-size="9" fill="#b06a6a">800 个线程排队</text>
+        <text x="817" y="102" text-anchor="middle" font-size="8" fill="#8a9199">等一个连接</text>
+
+        <path d="M230,89 L251,89" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#b1)"/>
+        <path d="M460,89 L481,89" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#b1)"/>
+        <path d="M675,89 L696,89" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#b1)"/>
+
+        <text x="40" y="160" font-size="9" fill="#8a9199">同一包数据，两个视角看到的东西完全相反 ↓</text>
+
+        <rect x="25" y="180" width="420" height="88" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="235" y="206" text-anchor="middle" font-size="9" fill="#b06a6a">应用侧看到的</text>
+        <text x="235" y="228" text-anchor="middle" font-size="8.5" fill="#5a6068">10 万次「连接不可用」</text>
+        <text x="235" y="248" text-anchor="middle" font-size="8.5" fill="#8a9199">于是结论是：池不够大</text>
+
+        <rect x="515" y="180" width="420" height="88" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="725" y="206" text-anchor="middle" font-size="9" fill="#3f9a63">数据库侧看到的</text>
+        <text x="725" y="228" text-anchor="middle" font-size="8.5" fill="#5a6068">100 个连接全 Sleep、CPU≈0、零锁等待</text>
+        <text x="725" y="248" text-anchor="middle" font-size="8.5" fill="#8a9199">于是结论是：应用有问题</text>
+
+        <text x="40" y="310" font-size="11" fill="#2c3e50">两句话都「有证据」，而两句都不是原因——原因在它们共同的上游。</text>
+        <text x="40" y="334" font-size="10" fill="#8a9199">顺着「谁在等」查，查到的是 800 个线程；顺着「谁在占」查，才查到那条 SQL。</text>
+
+        <defs>
+          <marker id="b1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>症状和原因之间隔了三层，而每一层都有一堆看起来像原因的证据</figcaption>
+    </figure>
+
+    <p>一条 SQL 每秒只能跑 174 次 → 每条请求都占着连接等它 → 连接池被占满 → 其余线程排队等连接 → 表象就是「连接池耗尽」。</p>
+
+    <p>而数据库那边为什么「看起来很闲」？因为它<strong>就在跑这一条低效的 SQL</strong>——CPU 全耗在扫表和建临时表上，而连接本身当然不忙。</p>
+
+    <p>两边都没说谎，两边也都不是原因。</p>
+
+    <h3>这一节的落点</h3>
+
+    <blockquote>
+      先做<strong>排除性</strong>实验，<br>
+      它比任何猜测都便宜。
+    </blockquote>
+
+    <p>2 分钟换掉 47 分钟，靠的不是更聪明，是先做那个能把范围砍一半的动作。</p>
+
+    <h2>五、六种让归因走偏的情形</h2>
+
+    <p>把这一路上会踩的坑归一下类。</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>走偏的方式</th><th>为什么会这样</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>①</strong></td>
+          <td><strong>把症状当原因</strong></td>
+          <td>「连接池耗尽」「锁等待高」都是<strong>表象</strong>，不是机制</td>
+        </tr>
+        <tr>
+          <td><strong>②</strong></td>
+          <td><strong>顺着等待者查</strong></td>
+          <td>等的人有一堆，占的人只有几个——查错了对象</td>
+        </tr>
+        <tr>
+          <td><strong>③</strong></td>
+          <td><strong>停在第一个真问题上</strong></td>
+          <td>修好了一个缺陷，接口还是 671 QPS，却以为解决了</td>
+        </tr>
+        <tr>
+          <td><strong>④</strong></td>
+          <td><strong>混部环境下算错 CPU 归属</strong></td>
+          <td>应用和数据库同机，整机 CPU 不等于应用 CPU</td>
+        </tr>
+        <tr>
+          <td><strong>⑤</strong></td>
+          <td><strong>没做排除就进入分解</strong></td>
+          <td>范围没收窄，于是在池、线程、GC 上打转</td>
+        </tr>
+        <tr>
+          <td><strong>⑥</strong></td>
+          <td><strong>因果链合不上</strong></td>
+          <td>根因解释不了全部现象，却当成结论收了</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>① 把症状当原因</h3>
+
+    <p>这是最普遍的一个，也是这一篇的主线。</p>
+
+    <p>「连接池耗尽」描述的是<strong>资源的状态</strong>，不是<strong>事情的原因</strong>。池为什么会耗尽？这个问题才是要回答的。</p>
+
+    <p>而一旦把「池不够」当成原因，下一步动作就被限定了——扩池。而扩池只解决了「更多的人能排队」，没解决「为什么每个人占得那么久」。</p>
+
+    <h3>③ 停在第一个真问题上</h3>
+
+    <p>这一条最容易被忽略，因为它的前提是<strong>你真的找到了一个 bug</strong>。</p>
+
+    <p>而「找到 bug」和「找到主因」是两件事。</p>
+
+    <p>判断方法很简单：<strong>修完再看那个原始指标</strong>。671 变没变？没变，就继续查。</p>
+
+    <p>而现实里很多人在这一步会换一个指标去看着——因为新指标确实好了。于是问题被「解决」了。</p>
+
+    <h3>④ 混部环境下算错 CPU</h3>
+
+    <p>这套系统的压测环境是混部：应用和数据库在同一台机器上。</p>
+
+    <p>于是「整机 CPU 80%」这句话，可能是应用吃的、也可能是数据库吃的、还可能是一半一半。</p>
+
+    <p>而如果用整机 CPU 当「应用 CPU」，就会得出「应用已经打满了，该扩容了」——而实际应用只用了三成。</p>
+
+    <p>正确的做法是<strong>读进程级的计数做差分</strong>，而不是看整机的百分比。</p>
+
+    <p>顺带说一个工具层面的坑：<code>ps</code> 里的 <code>%CPU</code> 是<strong>进程生命周期的平均值</strong>，压测这种「先空转、后打满」的形态里，它给出的数字几乎没有意义（第 30 篇）。</p>
+
+    <h3>⑤ 没做排除就进入分解</h3>
+
+    <p>这一条对应的就是那 47 分钟。</p>
+
+    <p>「按语句分解」看起来是个很聪明的动作——但它有一个前提：<strong>你已经确认了问题在这一层</strong>。</p>
+
+    <p>如果数据库本身就有问题（比如硬件、配置、锁参数），那么分解出来的 SQL 排序再准，也只是在错误的层面上排了个序。</p>
+
+    <h3>⑥ 因果链合不上</h3>
+
+    <p>这一条是我认为最有用的检验方法。</p>
+
+    <p>找到一个「原因」之后，问一句：</p>
+
+    <blockquote>
+      它能解释<strong>全部</strong>现象吗？
+    </blockquote>
+
+    <p>举个具体的例子。当时有个假设是「数据量太大」。而如果真的是数据量的问题，那它必须能解释这些：</p>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>「数据量大」能解释吗</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>一条返回 20 行的查询要 774 毫秒</td><td>能</td></tr>
+        <tr><td>数据库 CPU 接近 0</td><td><strong>不能</strong>——扫描要吃 CPU</td></tr>
+        <tr><td>没有锁等待</td><td><strong>不能</strong></td></tr>
+        <tr><td>没有磁盘读</td><td><strong>不能</strong>——数据量大就该读盘</td></tr>
+      </tbody>
+    </table>
+
+    <p>四条里三条解释不了，那这个假设就不成立。</p>
+
+    <p>而反过来，最后那个真因能解释全部：全店扫一遍 + 建临时表 —— CPU 耗在临时表上（所以不是 0 而是很低）、不涉及行锁（所以零锁等待）、数据全在缓冲池里（所以没有磁盘读）。</p>
+
+    <p><strong>能解释全部现象的，才是原因。</strong>只解释一部分的，叫线索。</p>
+
+    <h2>六、顺着占用者查</h2>
+
+    <p>现在把这一篇最实用的一条单独拎出来。</p>
+
+    <blockquote>
+      资源耗尽类的症状，<br>
+      要顺着<strong>占用者</strong>查，<br>
+      不是顺着<strong>等待者</strong>查。
+    </blockquote>
+
+    <h3>为什么</h3>
+
+    <p>因为数量差得太远。</p>
+
+    <p>等待者是 <strong>800 个线程</strong>，它们长得一模一样，每一行栈都让你看到「在等连接」。</p>
+
+    <p>而占用者是<strong>那几十个连接</strong>，它们各自在跑不同的语句——其中只有一条是罪魁祸首。</p>
+
+    <p>看等待者，你得到的是「大家在等」；看占用者，你得到的是「谁让它们等」。</p>
+
+    <h3>而它有个前提</h3>
+
+    <p>要能看占用者，你得先有<strong>「占用时长」这个维度</strong>。</p>
+
+    <p>而大部分监控给的是「次数」——执行了多少次、慢查询有多少条。而次数不告诉你谁占得久。</p>
+
+    <p>所以按<strong>总耗时</strong>排序，而不是按次数或按单次耗时。因为：</p>
+
+    <ul>
+      <li>按次数排 → 得到最热的那条（通常是正常的短查询）</li>
+      <li>按单次耗时排 → 得到最慢的那一条（可能是偶尔跑的报表）</li>
+      <li><strong>按总耗时排 → 得到「累计占用资源最多」的那一条</strong></li>
+    </ul>
+
+    <p>第三种才是「让所有人都变慢」的那一条。</p>
+
+    <h3>同一个思路用在扩容上</h3>
+
+    <p>它还有一个变体：扩容的时候，你其实也在解决「谁占得多」的问题。</p>
+
+    <p>而扩容有一个绕不开的规律：</p>
+
+    <blockquote>
+      扩容不是「消灭瓶颈」，<br>
+      是把瓶颈推到<strong>更贵</strong>的地方。
+    </blockquote>
+
+    <p>瓶颈的迁移大概是这样：</p>
+
+    <pre><code>单实例、无缓存：  数据库行锁 / CPU  →  应用 CPU
+单实例、有缓存：  应用 CPU
+多实例、有缓存：  应用 CPU  →  Redis 带宽  →  负载均衡带宽
+多数据库实例：    单库锁与提交  →  跨实例一致性与运维复杂度</code></pre>
+
+    <p>每上一级，瓶颈就挪到下一个共享资源上。而下一个资源往往更贵——更贵的意思是：它要么加不了（比如带宽），要么加了会带来新的复杂度（比如多实例的一致性）。</p>
+
+    <p>所以每一次扩容之后，都要<strong>重新测一遍</strong>。因为你在解决旧问题的同时，制造了一个新问题。</p>
+
+    <h2>七、教训要能迁移</h2>
+
+    <p>最后说一件方法论上的事。</p>
+
+    <p>每次事故之后都会写复盘。而复盘的写法，决定了下一次能不能用上。</p>
+
+    <p>「以后要小心」不是教训，是感慨。</p>
+
+    <p>能迁移的教训长这样：</p>
+
+    <blockquote>
+      一句话，去掉这次的具体名词之后，<br>
+      在别的系统上依然成立。
+    </blockquote>
+
+    <h3>几个例子</h3>
+
+    <table>
+      <thead>
+        <tr><th>不能迁移的</th><th>能迁移的</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>「以后查连接池要小心」</td>
+          <td>「资源耗尽的症状，顺着占用者查」</td>
+        </tr>
+        <tr>
+          <td>「这条 SQL 要加索引」</td>
+          <td>「派生状态的推导查询，必须有覆盖索引兜底」</td>
+        </tr>
+        <tr>
+          <td>「压测环境别开 DEBUG」</td>
+          <td>「压测配置与生产不一致时，你优化的是自己的配置错误」</td>
+        </tr>
+        <tr>
+          <td>「这次调了 JVM 就好了」</td>
+          <td>「用判据决定调不调，而不是用时间决定」</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>右边那列的共同点：<strong>它们没有专有名词。</strong></p>
+
+    <p>而一旦去掉专有名词，它就能被用在下一个系统、下一个团队、下一个人身上。</p>
+
+    <h3>还有一条</h3>
+
+    <p>这套系统里还有一条教训，值得单独说：</p>
+
+    <blockquote>
+      并发问题修一个就复测一次，<br>
+      不要假设「找到的那个就是全部」。
+    </blockquote>
+
+    <p>因为一个缺陷往往带出第二个。而如果你一次改三处，然后复测——你分不清是哪一处起的作用，也分不清有没有哪一处起了反作用。</p>
+
+    <p>这和前面二十几篇反复出现的那条是同一条：<strong>一次只改一个变量。</strong></p>
+
+    <h2>八、下一篇</h2>
+
+    <p>下一篇讲那次故障留下的具体修复。</p>
+
+    <p>一条「查桌台占用」的 SQL，为什么能把整条链路拖垮；一个索引为什么能让它快 111 倍；以及更深一层的问题——「桌台占用」这个状态本来就是推导出来的，而<strong>设计正确不等于实现有性能保障</strong>。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
