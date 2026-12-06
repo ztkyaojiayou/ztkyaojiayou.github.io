@@ -135,9 +135,9 @@
           <p class="desc">每条更新都带着状态谓词，影响行数本身就是结果。0 行不是失败，是一个必须被解释的语义。</p>
           <p class="highlight">👉 核心观点：把判断放进 WHERE，就不需要「先查再改」</p>
         </div>
-        <div class="article-item disabled">
-          <h3><a>第 16 篇：锁的边界——只剩 6+2 处</a></h3>
-          <div class="meta">筹备中</div>
+        <div class="article-item">
+          <h3><a href="16-lock-boundary.html">第 16 篇：锁的边界——只剩 6+2 处</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">全系统只有少数几个地方用分布式锁：key 只用业务主键、租期必须大于事务超时、拿不到一律拒绝。对比之下，老系统有三十一处锁注解。</p>
           <p class="highlight">👉 核心观点：锁的数量，是并发设计好坏的一个直接指标</p>
         </div>
