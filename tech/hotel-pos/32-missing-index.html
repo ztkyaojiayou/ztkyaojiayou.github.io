@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>一条缺索引的 SQL：为什么它看起来像连接池耗尽 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="桌台占用是推导出来的，这是对的。而推导的代价不落在写上，落在读上——设计正确，不等于实现有性能保障。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>一条缺索引的 SQL——为什么它看起来像连接池耗尽</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 32 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇讲的是「怎么找到它」。这一篇讲的是「它为什么慢」。</p>
+      <p>而答案不在 SQL 的写法上——这条语句朴素得没有任何可优化的地方。它在为一个<strong>设计上正确的决定</strong>付代价：桌台占用是<strong>推导</strong>出来的，而推导的成本落在了读上。</p>
+      <p>所以这一篇真正的结论是两句话：<strong>设计正确，不等于实现有性能保障。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先看这条 SQL 有多朴素</h2>
+
+    <p>拖垮整条链路的那条语句，长这样：</p>
+
+    <pre><code>SELECT DISTINCT table_no
+  FROM pos_bill
+ WHERE outlet_cd = ?
+   AND biz_date  = ?
+   AND status    = 'OPEN'</code></pre>
+
+    <p>它朴素到没有任何「应该慢」的理由：</p>
+
+    <ul>
+      <li>没有 JOIN</li>
+      <li>没有子查询</li>
+      <li>没有聚合函数</li>
+      <li>没有排序</li>
+      <li>返回的只是<strong>几十个桌号</strong></li>
+    </ul>
+
+    <p>而它的实测能力是：<strong>每秒 174 次</strong>。</p>
+
+    <p>这个数字有多低？同期直压数据库，一个最简单的事务能跑到每秒十万次。也就是说，这条「看起来最轻」的语句，比「最基础的操作」慢了大约<strong>三个数量级</strong>。</p>
+
+    <h3>它的重不在语句上</h3>
+
+    <p>执行计划里写着两件事：</p>
+
+    <ul>
+      <li>扫描行数 <strong>12,388</strong></li>
+      <li>用了<strong>临时表</strong></li>
+    </ul>
+
+    <p>把它翻译成人话：</p>
+
+    <blockquote>
+      把这家店一天的一万多张账单<strong>全扫一遍</strong>，<br>
+      逐条判断，把桌号收集起来，<br>
+      再建一张临时表去重——<br>
+      最后得到几十个结果。
+    </blockquote>
+
+    <p>一万多行的工作量，换几十个输出。</p>
+
+    <p>所以这条语句的代价<strong>和它看起来的样子，差了一千倍以上</strong>。而人读代码时读到的是那四行 SQL，读不出这个差距。</p>
+
+    <h3>174 次/秒意味着什么</h3>
+
+    <p>换个角度看这个数字。</p>
+
+    <p>如果这条 SQL 每秒只能跑 174 次，那么<strong>整个接口的天花板就是 174 次/秒</strong>——因为每个请求都要跑它一遍，一次都省不掉。</p>
+
+    <p>而接口的目标是 8,000。差了四十多倍。</p>
+
+    <p>也就是说：从这条 SQL 被写下的那一刻起，那个接口的上限就已经定死了。后面所有的努力——加机器、扩连接池、调垃圾回收——都只在这个上限下面做文章。</p>
+
+    <blockquote>
+      一条<strong>必经</strong>的 SQL，<br>
+      能力就是整条链路的能力。
+    </blockquote>
+
+    <h2>二、为什么它慢：一个派生状态</h2>
+
+    <p>现在问一个更根本的问题：为什么这个查询要扫描账单表？</p>
+
+    <p>因为<strong>「这张桌是否被占用」在库里没有这个字段。</strong></p>
+
+    <p>它是一个<strong>推导出来的状态</strong>：存在一张未结账单，这张桌就算占用；没有，就算空闲。</p>
+
+    <p>把系统里所有状态分成三类，会看得更清楚：</p>
+
+    <table>
+      <thead>
+        <tr><th>类别</th><th>怎么处理</th><th>例子</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>事实</strong></td><td>必须落库</td><td>账单、明细、支付流水</td></tr>
+        <tr><td><strong>可推导</strong></td><td><strong>绝不落库，实时算</strong></td><td>桌台占用、账单总额</td></tr>
+        <tr><td><strong>外部输入</strong></td><td>落库，但注明来源</td><td>桌台清洁状态</td></tr>
+      </tbody>
+    </table>
+
+    <p>第二行的规矩很硬：<strong>每一个「为了查得快」而冗余的字段，都是一笔未来的不一致事故。</strong></p>
+
+    <p>所以顺序应该是：<strong>先推导，等它真的慢了，再优化。</strong>——而不是反过来：先冗余一个字段，然后指望所有人永远记得维护它。</p>
+
+    <h3>为什么推导而不是存字段</h3>
+
+    <p>存一个 <code>occupied</code> 字段看起来更省事——查桌台图直接读它，一秒钟能返回几万次。</p>
+
+    <p>而它要求在<strong>每一处会改变占用状态的地方</strong>维护它：</p>
+
+    <ul>
+      <li>开台 —— 置为占用</li>
+      <li>结账 —— 置为空闲</li>
+      <li>换台 —— 源桌置空、目标桌置占用</li>
+      <li>作废 —— 置为空闲</li>
+      <li>反结账 —— 置回占用</li>
+      <li>清台 —— 保持空闲</li>
+      <li>还有第 19 篇那些逆向动作的每一个分支</li>
+    </ul>
+
+    <p>而这张清单最危险的地方不是它长，是<strong>它会增长</strong>。每加一个业务动作，就要回来问一次「这个动作改不改占用状态」——而漏一处，那个状态就永久错了。</p>
+
+    <p>更糟的是，错了不报错。桌台图显示空闲，而实际上有一张未结账单——收银员点开台，系统说「已有未结账单」。这就是老系统那个事故。</p>
+
+    <blockquote>
+      冗余状态不是「多存一个字段」，<br>
+      是「多一份要维护的真相」。
+    </blockquote>
+
+    <p>所以推导是对的。这和第 18 篇「金额是算出来的」、第 14 篇「让数据库自己算」是同一条原则：<strong>能推导的就不要存。</strong></p>
+
+    <h3>而价钱付在哪</h3>
+
+    <p>推导消灭了写的复杂度，把成本挪到了<strong>读</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>存字段</th><th>推导</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>写</strong></td><td>每处都要维护</td><td><strong>不用管</strong></td></tr>
+        <tr><td><strong>读</strong></td><td>直接读一个字段</td><td><strong>每次都要算一遍</strong></td></tr>
+        <tr><td><strong>错的机会</strong></td><td>漏一处就永久错</td><td>不会错</td></tr>
+      </tbody>
+    </table>
+
+    <p>而这个成本落在了一个特别贵的地方：<strong>桌台图是收银界面最常刷的页面。</strong></p>
+
+    <blockquote>
+      推导向来是把成本从「写」挪到「读」。<br>
+      而读，通常是更高频的那一个。
+    </blockquote>
+
+    <p>这就是这类问题的通用形状：<strong>设计越干净，越容易在某个高频读上留下一个没被兜住的代价。</strong></p>
+
+    <h2>三、索引怎么补：三列的顺序</h2>
+
+    <p>原来的索引覆盖的是「门店 + 营业日」。而这条查询实际的过滤路径是：</p>
+
+    <pre><code>门店 → 状态 → 营业日</code></pre>
+
+    <p>新补的索引是：</p>
+
+    <pre><code>CREATE INDEX idx_bill_outlet_status_no
+    ON pos_bill (outlet_cd, status, table_no);</code></pre>
+
+    <h3>三列各自在做什么</h3>
+
+    <table>
+      <thead>
+        <tr><th>列</th><th>作用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>outlet_cd</code></td><td>等值，先缩到一家店</td></tr>
+        <tr><td><code>status</code></td><td>等值，缩到「未结」——<strong>这是最有效的一刀</strong></td></tr>
+        <tr><td><code>table_no</code></td><td>让 <code>DISTINCT</code> 在索引内完成，不再建临时表</td></tr>
+      </tbody>
+    </table>
+
+    <h3>为什么第二列是状态，不是营业日</h3>
+
+    <p>这是整条索引里唯一需要判断的地方。</p>
+
+    <ul>
+      <li>一家店一天可能有<strong>一万多张</strong>账单</li>
+      <li>而「未结」的通常只有<strong>几十行</strong>——因为绝大多数账单早就结掉了</li>
+    </ul>
+
+    <p>所以两列的顺序差了一个数量级的砍力：</p>
+
+    <table>
+      <thead>
+        <tr><th>先按什么切</th><th>剩下多少行</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>先按营业日</td><td>几千行</td></tr>
+        <tr><td><strong>先按状态</strong></td><td><strong>几十行</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>而在那几十行上再过滤营业日，成本已经可以忽略。</p>
+
+    <blockquote>
+      索引列的顺序，<br>
+      按「哪一刀砍得最狠」排，<br>
+      不按 WHERE 里的书写顺序排。
+    </blockquote>
+
+    <h3>执行路径的变化</h3>
+
+    <figure>
+      <svg viewBox="0 0 960 330" role="img" aria-label="补索引前后的执行路径对比">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">同样是「要几十个桌号」，走的路差了一千倍</text>
+
+        <text x="40" y="58" font-size="9" fill="#b06a6a">补索引前</text>
+
+        <rect x="120" y="46" width="190" height="52" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="215" y="68" text-anchor="middle" font-size="9" fill="#b06a6a">扫全店账单</text>
+        <text x="215" y="86" text-anchor="middle" font-size="8" fill="#8a9199">12,388 行</text>
+
+        <rect x="336" y="46" width="180" height="52" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="426" y="68" text-anchor="middle" font-size="9" fill="#b06a6a">逐行判断</text>
+        <text x="426" y="86" text-anchor="middle" font-size="8" fill="#8a9199">状态 + 营业日</text>
+
+        <rect x="542" y="46" width="160" height="52" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="622" y="76" text-anchor="middle" font-size="9" fill="#b06a6a">收集桌号</text>
+
+        <rect x="728" y="46" width="205" height="52" rx="5" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.5"/>
+        <text x="830" y="68" text-anchor="middle" font-size="9" fill="#b06a6a">建临时表去重</text>
+        <text x="830" y="86" text-anchor="middle" font-size="8" fill="#8a9199">174 次/秒</text>
+
+        <path d="M310,72 L332,72" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#t1)"/>
+        <path d="M516,72 L538,72" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#t1)"/>
+        <path d="M702,72 L724,72" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#t1)"/>
+
+        <text x="40" y="160" font-size="9" fill="#3f9a63">补索引后</text>
+
+        <rect x="120" y="148" width="190" height="52" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="215" y="170" text-anchor="middle" font-size="9" fill="#3f9a63">索引等值定位</text>
+        <text x="215" y="188" text-anchor="middle" font-size="8" fill="#8a9199">门店 + 状态</text>
+
+        <rect x="336" y="148" width="180" height="52" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="426" y="170" text-anchor="middle" font-size="9" fill="#3f9a63">只剩几十行</text>
+        <text x="426" y="188" text-anchor="middle" font-size="8" fill="#8a9199">未结账单</text>
+
+        <rect x="542" y="148" width="160" height="52" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="622" y="170" text-anchor="middle" font-size="9" fill="#3f9a63">索引内去重</text>
+        <text x="622" y="188" text-anchor="middle" font-size="8" fill="#8a9199">不建临时表</text>
+
+        <rect x="728" y="148" width="205" height="52" rx="5" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.5"/>
+        <text x="830" y="170" text-anchor="middle" font-size="9" fill="#3f9a63">几十个桌号</text>
+        <text x="830" y="188" text-anchor="middle" font-size="8" fill="#3f9a63">快 111 倍</text>
+
+        <path d="M310,174 L332,174" stroke="#3f9a63" stroke-width="1.2" marker-end="url(#t2)"/>
+        <path d="M516,174 L538,174" stroke="#3f9a63" stroke-width="1.2" marker-end="url(#t2)"/>
+        <path d="M702,174 L724,174" stroke="#3f9a63" stroke-width="1.2" marker-end="url(#t2)"/>
+
+        <text x="40" y="248" font-size="11" fill="#2c3e50">差别不在「有没有走索引」，而在「先砍哪一刀」——砍在状态上，一万行变几十行。</text>
+        <text x="40" y="272" font-size="10" fill="#8a9199">第三列 <tspan font-style="italic">table_no</tspan> 的作用也只有一件事：让去重不必再借一张临时表。</text>
+        <text x="40" y="296" font-size="10" fill="#8a9199">而接口整体从 671 QPS 回到 7,998，失败率归零。</text>
+
+        <defs>
+          <marker id="t1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="t2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>索引不是「加速查询」，是「换一条路」</figcaption>
+    </figure>
+
+    <h3>天花板被抬到了哪</h3>
+
+    <p>补索引之前，这个接口的上限由那条 SQL 决定，和池多大、机器多少核都没有关系。</p>
+
+    <p>补完之后，那条 SQL 不再是必经路径上的短板——接口回到了 7,998。而开着缓存时是 40,000，还差一截，但那已经是别的东西在起作用了（序列化、网络、压测端）。</p>
+
+    <blockquote>
+      优化做完的标志，<br>
+      不是「变快了」，<br>
+      是<strong>瓶颈换了一个地方</strong>。
+    </blockquote>
+
+    <h3>一个诚实的细节</h3>
+
+    <p>这条索引里<strong>没有营业日</strong>，而查询里有。</p>
+
+    <p>它不影响有效性——营业日只在那几十行上过滤，成本可以忽略。但它说明了一件事：</p>
+
+    <p>索引的列不是「WHERE 里有什么就抄什么」，而是<strong>按选择率从高到低排</strong>。把不该进的列塞进去，索引会变胖、写入会变慢，而对这条查询没有更多帮助。</p>
+
+    <h3>那为什么不把营业日也塞进去</h3>
+
+    <p>很自然会想：既然查询里有营业日，那把索引加成 <code>(outlet_cd, status, biz_date, table_no)</code> 不是更全？</p>
+
+    <p>不行。因为<strong>第四列就废了</strong>。</p>
+
+    <p><code>DISTINCT table_no</code> 能走索引的前提是：同一个 <code>(outlet_cd, status)</code> 下的 <code>table_no</code> 是<strong>连续且有序</strong>的。而一旦中间插进一列营业日，<code>table_no</code> 就变成了「在这列组合里才有意义」——去重又得回到临时表。</p>
+
+    <p>所以这里是一个二选一：</p>
+
+    <table>
+      <thead>
+        <tr><th>写法</th><th>得到什么</th><th>失去什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>(outlet_cd, status, table_no)</code></td><td><strong>去重走索引</strong></td><td>营业日要回表——但只有几十行</td></tr>
+        <tr><td><code>(outlet_cd, status, biz_date, table_no)</code></td><td>营业日也覆盖</td><td><strong>去重回到临时表</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>而两个代价不对等：前者要回表几十次，后者要为一万多行建临时表。<strong>选前者。</strong></p>
+
+    <blockquote>
+      索引里的列序，<br>
+      是在几个互相冲突的收益之间取舍——<br>
+      而不是把所有用到的东西都塞进去。
+    </blockquote>
+
+    <h2>四、为什么之前没发现</h2>
+
+    <p>因为<strong>有缓存</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>表现</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>开着缓存</td><td>40,000 QPS，p95 <strong>18 毫秒</strong></td></tr>
+        <tr><td>关掉缓存</td><td>671 QPS，p50 <strong>13.4 秒</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>差了两万多倍。</p>
+
+    <h3>缓存盖住的是哪个维度</h3>
+
+    <p>缓存降低的是<strong>调用次数</strong>：本来每个请求都要跑一次，现在每个缓存周期才跑一次。</p>
+
+    <p>而那条 SQL 的能力是 174 次/秒。在缓存面前，需求可能是 2 次/秒——<strong>完全不是瓶颈</strong>。</p>
+
+    <blockquote>
+      缓存会把索引问题盖住，<br>
+      而且盖得干干净净——<br>
+      因为它降低的正好是「调用次数」这个维度。
+    </blockquote>
+
+    <p>而这也意味着：<strong>「关掉缓存跑一遍」本身就是一次有价值的压测动作。</strong></p>
+
+    <p>它的意义不是「模拟缓存挂了」，是<strong>把每一条 SQL 的真实成本暴露出来</strong>。缓存是设计的一部分，但它同时也是一层遮罩——而遮罩下面的东西，只有摘掉它才看得见。</p>
+
+    <h2>五、为什么它表现得像连接池耗尽</h2>
+
+    <p>把这个因果链再走一遍，但换个角度看：</p>
+
+    <pre><code>每条请求都要跑这条 SQL
+   → 174 次/秒是它的能力上限
+   → 连接池被占满
+   → 其余线程排队等连接
+   → 报「拿不到连接」</code></pre>
+
+    <p>中间省了一步，而它值得补上：96 并发下 2,000 次查询耗时 11.5 秒，折算下来<strong>平均每次查询要 0.55 秒</strong>。这就是「占着连接」的真实时长。</p>
+
+    <p>而连接池只有几十个位置。用「并发 = 吞吐 × 延迟」倒一下：池子里能同时待着的人数固定，每个人要办多久也固定——<strong>那么吞吐就定了</strong>。</p>
+
+    <blockquote>
+      池子决定「能同时排多少人」，<br>
+      那条 SQL 决定「每个人要排多久」。<br>
+      两者相乘，才是吞吐。
+    </blockquote>
+
+    <p>这个关系有一个反直觉的推论：<strong>池子越大，有时反而越慢</strong>。因为更多人同时涌向那条只能跑 174 次/秒的 SQL，互相争抢 CPU 和磁盘，单次响应时间会被进一步拉长。</p>
+
+    <p>实测里把池从 32 调到 96，吞吐一点没涨——不是因为调整没生效，是因为<strong>分子分母同时在变大</strong>。</p>
+
+    <p>而最后那一行报出来的东西，和「池太小」<strong>一模一样</strong>。</p>
+
+    <p>所以只要看到「连接池耗尽」，就该先问一句：</p>
+
+    <blockquote>
+      是池不够，<br>
+      还是<strong>每个人占得太久</strong>？
+    </blockquote>
+
+    <p>前者加资源就能缓解；后者加资源只会让更多人一起排队。</p>
+
+    <p>这也解释了为什么「把池从 32 调到 96」收益为零——池越大，能同时排队的线程越多，而每条 SQL 还是那么慢，总吞吐一点没变。</p>
+
+    <h2>六、设计正确 ≠ 实现有性能保障</h2>
+
+    <p>现在说这一篇真正的落点。</p>
+
+    <p>这件事里有两句话，而它们同时成立：</p>
+
+    <ul>
+      <li><strong>「占用靠推导」是对的</strong>——它消灭了状态不一致的可能性</li>
+      <li><strong>「推导查询没有覆盖索引」是错的</strong>——它让对的架构跑出了错的表现</li>
+    </ul>
+
+    <p>而危险的地方在于：<strong>第一句话的正确性，会让第二句话被放过。</strong></p>
+
+    <p>评审时你说「占用不落字段，靠账单推导」，所有人都点头——因为这是对的。而没有人会接着问「那这个推导查询扫多少行」。</p>
+
+    <h3>一条可迁移的规则</h3>
+
+    <blockquote>
+      每一个「推导型查询」，<br>
+      都要回答：<strong>在最坏的数据量下，它扫多少行？</strong>
+    </blockquote>
+
+    <p>为什么这条规则要专门针对「推导型」？因为它们通常长得很朴素——一个 WHERE、一个 DISTINCT，看起来人畜无害。</p>
+
+    <p>而朴素让人放松警惕。加上 <code>DISTINCT</code> 又刚好掩盖了「其实扫了一万多行」这件事。</p>
+
+    <h3>为什么这类问题会漏掉</h3>
+
+    <p>三个原因叠加：</p>
+
+    <ol>
+      <li><strong>写的时候数据量小</strong>——一万行和十万行，扫起来都很快，看不出问题</li>
+      <li><strong>有缓存挡着</strong>——调用频率被降了两个数量级</li>
+      <li><strong>它线性恶化</strong>——随业务增长慢慢变慢，没有断崖</li>
+    </ol>
+
+    <p>第三条最要命：</p>
+
+    <blockquote>
+      这类错误最可怕的地方，<br>
+      是它<strong>上线时一切正常</strong>。
+    </blockquote>
+
+    <p>而等到它变慢的时候，往往已经过去很久了——久到没有人记得这条查询是怎么来的。</p>
+
+    <h3>缓存会盖住哪几类问题</h3>
+
+    <table>
+      <thead>
+        <tr><th>被盖住的问题</th><th>为什么能盖住</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>缺索引</strong></td><td>调用频率被压低，慢查询不再是瓶颈</td></tr>
+        <tr><td><strong>N+1 查询</strong></td><td>一次缓存命中顶掉了几十次查询</td></tr>
+        <tr><td><strong>序列化开销</strong></td><td>对象不再每次重新构建</td></tr>
+      </tbody>
+    </table>
+
+    <p>三者的共同点：<strong>它们的代价都和「次数」成正比</strong>，而缓存改的正好是次数。</p>
+
+    <p>所以「关掉缓存跑一遍」，测的不是「缓存挂了怎么办」，而是<strong>「假设没有缓存，这个接口还能不能活」</strong>。</p>
+
+    <p>而这个问题必须有人回答——因为缓存会过期、会丢、会被清空、会在扩容时冷启动。</p>
+
+    <h2>七、把它变成机器能查的</h2>
+
+    <p>既然靠人记不住，就交给机器。</p>
+
+    <h3>执行计划门禁</h3>
+
+    <p>在测试阶段就把这类查询拦住：</p>
+
+    <ul>
+      <li>扫描行数超过阈值</li>
+      <li>或者执行计划里出现临时表、文件排序</li>
+    </ul>
+
+    <p>这样「新写一条推导查询」的时候，不需要有人记得先看索引——<strong>机器会问</strong>。</p>
+
+    <p>而这套系统的做法，是把这条检查放进研发流程：新的查询必须在测试里跑一遍执行计划，超了就不合入。</p>
+
+    <blockquote>
+      靠人记得的规则，<br>
+      迟早会变成「只有老人记得的规则」。
+    </blockquote>
+
+    <h3>一个值得注意的事实：查询一行没改</h3>
+
+    <p>回头看这次修复，改的只有一处：加了一条索引。</p>
+
+    <p>那条 SQL <strong>一个字都没动</strong>——因为它本来就没有可改的地方。没有多余的 JOIN、没有可以在应用层做的过滤、没有可以缓存的中间结果。</p>
+
+    <p>这件事本身就是一个判断：</p>
+
+    <blockquote>
+      当一个查询「看起来没有任何问题」却跑得很慢，<br>
+      问题通常不在查询里，<br>
+      在<strong>数据是怎么存的</strong>。
+    </blockquote>
+
+    <p>而这也解释了为什么很多人会在这类问题上卡很久——他们会一直盯着 SQL 改，而需要动的是索引。</p>
+
+    <h3>还有边界</h3>
+
+    <p>补了索引，不代表这件事结束了。</p>
+
+    <p>三个还没解决的问题：</p>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>什么时候会痛</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>「未结只有几十行」这个假设</td><td>如果某家店的未结账单开始堆积</td></tr>
+        <tr><td>缓存与索引是两层保护</td><td>任何一层单独都不够，两层都要有</td></tr>
+        <tr><td>营业日过滤没进索引</td><td>数据再涨一个量级时，可能需要重新排</td></tr>
+      </tbody>
+    </table>
+
+    <h3>一条翻案条件</h3>
+
+    <p>什么情况下该把「占用」真的落成字段？</p>
+
+    <p>答案不是「当它变慢的时候」，而是：</p>
+
+    <blockquote>
+      当维护那个冗余状态的<strong>写入点</strong>，<br>
+      能被收敛到一个地方的时候。
+    </blockquote>
+
+    <p>比如：如果所有改变账单状态的动作，都必须经过同一个状态机方法——那么在这一个方法里维护占用字段，就是安全的。</p>
+
+    <p>而在此之前，推导仍然是对的选择，代价仍然应该由索引来兜。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>下一篇退一步看全局。</p>
+
+    <p>这次压测里，真正动过的优化其实只有这一处。而另外几处——连接池扩容、缓存配置、JVM 参数——都被判断为「不该动」。</p>
+
+    <p>而「不该动」同样需要依据。下一篇讲那些依据是什么。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
