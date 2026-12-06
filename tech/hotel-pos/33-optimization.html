@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>优化清单：动了一处，和三处判断为不该动 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="优化的产出不是「更快」，是「知道该动哪里，以及哪里不该动」。而「不该动」和「动」一样需要依据。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>优化清单——动了一处，和三处判断为不该动</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 33 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇讲了这次压测里最大的一次优化。这一篇讲<strong>其余的判断</strong>。</p>
+      <p>而结论有点反直觉：一轮压测下来，代码层面只改了一处，其余动过的东西全部回退了，或者压根没用。</p>
+      <p>所以真正的产出不是「优化清单」，是一张<strong>「不需要优化」的清单</strong>——而那张更难写。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、压测跑完，真正动的只有一处</h2>
+
+    <p>把这次压测从头到尾动过的东西列出来，是一张很短的清单。</p>
+
+    <table>
+      <thead>
+        <tr><th>动作</th><th>结论</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>加一条覆盖索引</td><td><strong>留下了</strong>（第 32 篇，111 倍）</td></tr>
+        <tr><td>缓存值改为只存占用集合</td><td><strong>留下了</strong></td></tr>
+        <tr><td>连接池 32 → 96</td><td>收益为零，回退</td></tr>
+        <tr><td>给缓存客户端加连接池</td><td>性能无变化，回退</td></tr>
+        <tr><td>JVM 参数</td><td><strong>判断为不该调</strong>，没动</td></tr>
+        <tr><td>分库扩实例</td><td><strong>理由不是性能</strong>，另议</td></tr>
+        <tr><td>打开 DEBUG 日志</td><td>配置错误，修正</td></tr>
+      </tbody>
+    </table>
+
+    <p>七行里，四行是「不动」或者「回退」。</p>
+
+    <blockquote>
+      压测最大的产出不是「优化清单」，<br>
+      是一张<strong>「不需要优化」的清单</strong>。
+    </blockquote>
+
+    <h3>为什么只改了一处</h3>
+
+    <p>不是因为别的地方都没问题，是因为大部分「看起来的问题」在验证之后，都归到了同一个源头——那条 SQL（第 32 篇）。</p>
+
+    <p>修完它之后，很多指标自己就回去了。而那些「顺手也改一下」的动作，复盘时没有一个带来独立收益。</p>
+
+    <p>这也是一个经验：<strong>当很多指标同时变差时，先假设它们有同一个原因。</strong>分头去修，代价是几倍，收益是零。</p>
+
+    <h3>而那张更难写</h3>
+
+    <p>「动」只需要一个理由。而「不动」需要证据——你得证明「就算动了也没用」，或者「还没到该动的时候」。</p>
+
+    <p>没有依据的克制，只是运气。碰上运气好的时候，你会觉得自己很稳；碰上运气不好，你会发现自己其实一直没判断过。</p>
+
+    <p>所以这一篇的每一节，落点都是同一个问题：<strong>凭什么说这里不该动。</strong></p>
+
+    <h2>二、那一处：缓存值的形状</h2>
+
+    <p>先讲留下来的那一处。它是这次压测里唯一一个「改变形状」的优化，而不是「加东西」。</p>
+
+    <h3>原来的缓存存什么</h3>
+
+    <p>桌台图这个接口，缓存的是<strong>整个桌台视图</strong>——每个桌台一条记录，带桌号、区域、座位数、状态等等。</p>
+
+    <p>每条记录约 <strong>2.85 KB</strong>。</p>
+
+    <p>这个大小本身不刺眼。而它乘上 QPS 之后，事情就变了。</p>
+
+    <p>2.85 KB 是一个让人放松警惕的数字——我们对「单个值有多大」是有经验的：一个 JSON 响应几 KB、几十 KB 都算正常。而带宽不看单个值，看的是<strong>值 × 频率</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>频率</th><th>对「2.85 KB」的直觉</th><th>实际带宽</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>每秒 10 次</td><td>「很小」</td><td>28 KB/s，可以忽略</td></tr>
+        <tr><td>每秒 4.7 万次</td><td>还是「2.85 KB」</td><td><strong>136 MB/s</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>同一个值，差了四个数量级。而人对「大小」有直觉，对「大小乘频率」没有。</p>
+
+    <blockquote>
+      单个值的大小感知，<br>
+      和它在规模下的代价感知，<br>
+      是两种不同的能力。
+    </blockquote>
+
+    <h3>代价模型只有一行</h3>
+
+    <pre><code>带宽 = QPS × 每次传输的字节数</code></pre>
+
+    <p>就这一行。而把它代进去：</p>
+
+    <table>
+      <thead>
+        <tr><th>QPS</th><th>带宽</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>47.6k</td><td><strong>136 MB/s</strong></td></tr>
+        <tr><td>143k</td><td><strong>408 MB/s</strong> + 14.3 万次操作/秒</td></tr>
+      </tbody>
+    </table>
+
+    <p>第二行还要再换算一层：408 MB/s 约等于 <strong>3.3 Gbps</strong>——而这已经不只是缓存那台机器的问题了，出口带宽同样要扛这个数。</p>
+
+    <p>单实例扛不住。而标准解法是上集群、加分片、加带宽。</p>
+
+    <h3>而真正的解法是换一个问法</h3>
+
+    <p>不是「怎么把 408 MB/s 扛下来」，而是：</p>
+
+    <blockquote>
+      这个缓存里，真的需要存 2.85 KB 吗？
+    </blockquote>
+
+    <p>答案是不需要。</p>
+
+    <p>因为那 2.85 KB 里，绝大部分是<strong>桌台主数据</strong>——桌号、区域、座位数、布局。而这些数据<strong>几乎不变</strong>。一家店的桌台表，可能一年改两次。</p>
+
+    <p>真正<strong>变得快</strong>的，只有一样东西：哪几张桌被占用了。</p>
+
+    <h3>改法</h3>
+
+    <p>缓存只存<strong>被占用的桌台集合</strong>——几十个字符串。</p>
+
+    <p>而桌台主数据走另一条路：它变化太少，本来就该在前端缓存，而不是每次都从服务端拉一遍。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 320" role="img" aria-label="缓存值大小与带宽的代价模型">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">同一个接口，同一份 QPS——只因为「缓存里存什么」不同</text>
+
+        <rect x="50" y="46" width="170" height="60" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="135" y="82" text-anchor="middle" font-size="10" fill="#b06a6a">2.85 KB</text>
+        <text x="240" y="82" font-size="12" fill="#5a6068">×</text>
+
+        <rect x="265" y="46" width="170" height="60" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="350" y="82" text-anchor="middle" font-size="10" fill="#5a6068">47.6k QPS</text>
+        <text x="455" y="82" font-size="12" fill="#5a6068">=</text>
+
+        <rect x="480" y="46" width="180" height="60" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="570" y="82" text-anchor="middle" font-size="10" fill="#c5851a">136 MB/s</text>
+        <text x="680" y="82" font-size="12" fill="#5a6068">→</text>
+
+        <rect x="705" y="46" width="225" height="60" rx="6" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.5"/>
+        <text x="817" y="70" text-anchor="middle" font-size="9" fill="#b06a6a">143k QPS 时 408 MB/s</text>
+        <text x="817" y="90" text-anchor="middle" font-size="8" fill="#8a9199">≈ 3.3 Gbps，单实例扛不住</text>
+
+        <rect x="50" y="176" width="170" height="60" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="135" y="202" text-anchor="middle" font-size="10" fill="#3f9a63">几百字节</text>
+        <text x="135" y="220" text-anchor="middle" font-size="8" fill="#8a9199">只存占用集合</text>
+        <text x="240" y="212" font-size="12" fill="#5a6068">×</text>
+
+        <rect x="265" y="176" width="170" height="60" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="350" y="212" text-anchor="middle" font-size="10" fill="#5a6068">143k QPS</text>
+        <text x="455" y="212" font-size="12" fill="#5a6068">=</text>
+
+        <rect x="480" y="176" width="180" height="60" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="570" y="212" text-anchor="middle" font-size="10" fill="#3f9a63">十几 MB/s</text>
+        <text x="680" y="212" font-size="12" fill="#5a6068">→</text>
+
+        <rect x="705" y="176" width="225" height="60" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.5"/>
+        <text x="817" y="200" text-anchor="middle" font-size="9" fill="#3f9a63">单实例就够</text>
+        <text x="817" y="220" text-anchor="middle" font-size="8" fill="#8a9199">不用上集群</text>
+
+        <text x="40" y="276" font-size="11" fill="#2c3e50">上面那个 408 MB/s 是「怎么扛下来」的问题；下面那个是「根本不需要扛」。</text>
+        <text x="40" y="298" font-size="10" fill="#8a9199">而两者的差别，只在于把「不变的东西」和「变得快的东西」拆开。</text>
+
+        <defs></defs>
+      </svg>
+      <figcaption>代价 = 大小 × 频率。而降一个因子，往往比加一台机器有效</figcaption>
+    </figure>
+
+    <h3>为什么这个改动能成立</h3>
+
+    <p>因为它把一份缓存<strong>按变化频率拆开了</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>内容</th><th>变化频率</th><th>该放哪</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>桌台主数据（桌号、区域、座位）</td><td>一年改几次</td><td><strong>前端</strong>，跟着页面走</td></tr>
+        <tr><td>占用状态</td><td>每次开台/结账都变</td><td><strong>服务端缓存</strong>，短 TTL</td></tr>
+      </tbody>
+    </table>
+
+    <p>而原来的做法是把这两样<strong>绑在一起</strong>缓存——于是不变的那部分，被迫跟着变的那部分走了一遍短 TTL。</p>
+
+    <blockquote>
+      缓存该存的是<strong>变得最快的那部分</strong>，<br>
+      不是<strong>查出来的全部</strong>。
+    </blockquote>
+
+    <h3>一个可以带走的检验方法</h3>
+
+    <p>看到一个缓存，问一句：<strong>这个值里，每一块的变化频率一样吗？</strong></p>
+
+    <p>如果不一样，那它们就不该在同一份缓存里——因为 TTL 只能按最短的那个设，而不变的部分会被迫陪着刷新。</p>
+
+    <p>变化频率差一个数量级的东西，不该共用一份缓存。</p>
+
+    <p>而拆开之后还有一个副作用是好的：主数据交给前端自己管，服务端的缓存就只剩一个短 TTL 的小集合——连失效策略都变简单了。</p>
+
+    <h2>三、三次「加资源」的落空</h2>
+
+    <p>现在讲没留下的那些。三次都是同一个动作——<strong>加东西</strong>。</p>
+
+    <h3>① 连接池 32 → 96</h3>
+
+    <p>当时的现象是「线程都在等连接」，于是把池扩到三倍。</p>
+
+    <p>复测：<strong>吞吐一点没变。</strong></p>
+
+    <p>原因在第五节——池是分母，不是分子。</p>
+
+    <h3>② 给缓存客户端加连接池</h3>
+
+    <p>第二个更有意思。</p>
+
+    <p>当时缓存客户端用的是<strong>单条共享连接、多路复用</strong>——它本来就没有连接池。而压测里在某个 QPS 档位出现了劣化，怀疑是「客户端连接争用」，于是引入了连接池组件，把最大连接数配到 64。</p>
+
+    <p>复测：<strong>性能无变化。</strong></p>
+
+    <p>而后面还有一层：那个「连接争用」的判断本身也是错的——<strong>那个劣化根本不是服务端的问题，是压测机自己到顶了</strong>（第 30 篇那两万台机器分片的对照实验）。</p>
+
+    <p>两件事串起来，指向同一个结论：</p>
+
+    <blockquote>
+      加资源之前没搞清楚「资源用在谁身上」，<br>
+      加多少都只是碰运气。
+    </blockquote>
+
+    <p>而「碰运气」最坏的地方不是白做——是它有时候<strong>看起来有效</strong>。因为你在做这件事的同时，往往还改了别的东西（重启、换配置、换压力档位），而那些才是真正起作用的。</p>
+
+    <h3>③ 分库：理由不是吞吐</h3>
+
+    <p>第三个最值得说，因为它是一个反直觉的结论。</p>
+
+    <p>分库分表通常被当成性能手段。而这套系统算下来：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>数字</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1000 家店的<strong>真实</strong>写压力</td><td><strong>52 单/秒</strong></td></tr>
+        <tr><td>单个 MySQL 实例实测能力</td><td><strong>615~641 单/秒</strong></td></tr>
+        <tr><td>余量</td><td>约 <strong>12 倍</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>也就是说，按真实业务量，<strong>一个实例就够了</strong>。</p>
+
+    <p>而这 52 单/秒是怎么来的——门店数乘每店每天的单量，再按高峰时段集中度折算。它回答的是「<strong>真的有这么多</strong>」，而不是「能扛多少」。</p>
+
+    <p>两个问题差了一个词，而结论差一个数量级。</p>
+
+    <p>那分库的理由是什么？三条，而它们都跟性能无关：</p>
+
+    <table>
+      <thead>
+        <tr><th>理由</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>故障隔离</strong></td><td>一个实例挂了，不能带着所有门店一起挂</td></tr>
+        <tr><td><strong>连接数与备份窗口</strong></td><td>每实例连接数有上限；备份、DDL 也要窗口</td></tr>
+        <tr><td><strong>大客户独占</strong></td><td>重点门店可以单独一个实例，不受别人影响</td></tr>
+      </tbody>
+    </table>
+
+    <p>而这三条都是<strong>运维与可用性</strong>的理由，不是吞吐的理由。</p>
+
+    <blockquote>
+      用一个错误的理由去做一件对的事，<br>
+      会在出问题的时候被推翻。
+    </blockquote>
+
+    <p>比如：某天有人拿着「我们已经分库了，所以性能没问题」这句话去做决策——而实际上分库压根不解决那个性能问题。理由错了，结论就会在下一个场景里失效。</p>
+
+    <h3>三次落空的共同点</h3>
+
+    <p>三个动作都是「加」：加连接、加连接池、加实例。而它们的失败方式是同一个：</p>
+
+    <blockquote>
+      在不知道资源用在哪的情况下加资源，<br>
+      加的其实是<strong>冗余</strong>，不是<strong>能力</strong>。
+    </blockquote>
+
+    <p>而判断「资源用在哪」的成本，往往比加资源本身低得多——一次两分钟的直压，或者一次分片复测。</p>
+
+    <p>第 31 篇那条「先做排除性实验」，在这里同样成立：<strong>排除比添加便宜。</strong></p>
+
+    <h2>四、「不调」的依据：JVM</h2>
+
+    <p>JVM 参数一个都没调。而这不是「没时间调」。</p>
+
+    <h3>判据表</h3>
+
+    <table>
+      <thead>
+        <tr><th>信号</th><th>阈值</th><th>实测</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Full GC 次数</strong></td>
+          <td>大于 0 就要解释原因</td>
+          <td><strong>0</strong>（30 分钟长稳）</td>
+        </tr>
+        <tr>
+          <td><strong>Young GC 平均停顿</strong></td>
+          <td>大于 20 毫秒，或总耗时占比大于 5%</td>
+          <td><strong>5.4 毫秒</strong>，占比 <strong>0.09%</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>两个信号都在健康区，所以「不调」。</p>
+
+    <p>顺带说一句：「没调」和「不需要调」在结果上一样，但在复盘时完全不是一回事。前者是欠账，后者是判断。</p>
+
+    <p>而这条判断的前提是：<strong>阈值是事先定的，不是事后找的。</strong>如果先看了数据、再决定「这个数看起来还好」，那不叫判据，叫事后合理化。</p>
+
+    <h3>一个反向指标</h3>
+
+    <p>我觉得这一条比上面两个更有用：</p>
+
+    <blockquote>
+      如果 p95 恶化了，<br>
+      而 GC 停顿占比 <strong>小于 1%</strong>，<br>
+      那问题<strong>几乎一定不在 JVM</strong>。
+    </blockquote>
+
+    <p>因为它把一个「感觉」变成了一条<strong>可执行的排除规则</strong>。</p>
+
+    <p>现实里最常见的浪费，就是接口一慢就去调垃圾回收——加深堆、换收集器、调参数。而如果 GC 占比只有 0.09%，你把堆调到天上去也不会有任何变化，因为<strong>那 99.91% 的时间根本不归它管</strong>。</p>
+
+    <p>反过来也成立。假设当时 Full GC 是 5 次、Young 停顿 80 毫秒，那该做的也不是「调参数」，而是先查<strong>为什么会有 Full GC</strong>——因为它几乎总是「内存不够」或者「有东西在漏」，而不是「参数没配好」。</p>
+
+    <h3>它和第 31 篇是同一件事</h3>
+
+    <p>那条「绕开被测系统做基准」，和这条「GC 占比小于 1% 就排除 JVM」，形状是一样的：</p>
+
+    <blockquote>
+      先用一条便宜的判据<strong>排除</strong>，<br>
+      再花贵的力气去<strong>定位</strong>。
+    </blockquote>
+
+    <p>而这套系统里，这类「排除性判据」一共就那么几条，但它们省下的时间远超任何优化本身。</p>
+
+    <h2>五、扩容的本质：把瓶颈推到更贵的地方</h2>
+
+    <p>现在回答第三节留的那个问题：为什么扩连接池没有用。</p>
+
+    <h3>池是分母，不是分子</h3>
+
+    <p>用「并发 = 吞吐 × 延迟」这个关系看：</p>
+
+    <ul>
+      <li><strong>池子</strong>决定「能同时排多少人」——它是<strong>分母</strong></li>
+      <li><strong>单次执行的时间</strong>决定「每个人要办多久」——它才是吞吐的<strong>限制因子</strong></li>
+    </ul>
+
+    <p>池扩到三倍，能排队的人多了三倍。而如果每个人都还是要排那么久，总吞吐不会变。</p>
+
+    <p>第 32 篇那个案例就是最极端的形态：池从 32 调到 96，那条 SQL 还是只能跑 174 次/秒，于是接口吞吐一点没涨。</p>
+
+    <h3>而扩容本身也有它的规律</h3>
+
+    <pre><code>单实例、无缓存：  数据库锁 / CPU  →  应用 CPU
+单实例、有缓存：  应用 CPU
+多实例、有缓存：  应用 CPU  →  缓存带宽  →  负载均衡带宽
+多数据库实例：    单库锁与提交  →  跨实例一致性与运维复杂度</code></pre>
+
+    <p>每上一级，瓶颈就挪到下一个<strong>共享资源</strong>上。</p>
+
+    <p>而下一个往往更贵——「更贵」有两种：</p>
+
+    <ul>
+      <li><strong>加不了</strong>：带宽、连接数，有物理上限</li>
+      <li><strong>加了带新麻烦</strong>：多实例之后，一致性、迁移、运维复杂度全都上来了</li>
+    </ul>
+
+    <blockquote>
+      扩容不是消灭瓶颈，<br>
+      是把瓶颈推到更贵的地方。
+    </blockquote>
+
+    <p>拿分库举例：它把「单库的锁与提交」这个瓶颈，换成了「跨实例的一致性与运维复杂度」。前者花钱能解决，后者不能。</p>
+
+    <p>所以每一次扩容之后都要<strong>重新测</strong>——你在解决旧问题的同时，制造了一个新问题。而新问题往往在你还没准备好的时候出现。</p>
+
+    <p>这也是为什么「压测 → 扩容 → 再压测」是一个循环，而不是一次性动作。每一轮结束时的瓶颈，和开始时已经不是同一个了。</p>
+
+    <h3>这也是第二节更值钱的原因</h3>
+
+    <p>回头看第二节那个改动：它<strong>没有转移瓶颈，它把瓶颈变小了</strong>。</p>
+
+    <p>从 2.85 KB 改成几百字节，带宽降一个数量级——需要的资源直接少了一个量级，而不是「用更多的资源去扛同样的量」。</p>
+
+    <blockquote>
+      扩容是把问题推给别人，<br>
+      减少需求是把问题<strong>去掉</strong>。
+    </blockquote>
+
+    <p>而后者通常更便宜，只是更费脑子。</p>
+
+    <h2>六、「没有瓶颈」是算出来的</h2>
+
+    <p>最后回到开头那个观察。</p>
+
+    <p>这套系统按真实业务量，离瓶颈很远。而这句话必须配一个算式，否则它只是「我们没测」。</p>
+
+    <h3>算式</h3>
+
+    <table>
+      <thead>
+        <tr><th>项</th><th>值</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>真实写压力</td><td>52 单/秒</td></tr>
+        <tr><td>单实例实测能力</td><td>615~641 单/秒</td></tr>
+        <tr><td><strong>余量</strong></td><td><strong>约 12 倍</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>而压测里那些劣化——几十倍的延迟、连接池打满——全都出现在「十万 QPS」这种假设目标下。</p>
+
+    <p>而那个目标本身，是不是必须的，是另一个问题。</p>
+
+    <h3>两个问题要分开</h3>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>答案来源</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>这套系统<strong>能不能</strong>扛住十万</td><td>压测（技术问题）</td></tr>
+        <tr><td>这套系统<strong>需不需要</strong>扛住十万</td><td><strong>业务（估算问题）</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>第一个问题的答案我们已经有了。而第二个问题的答案，决定了第一个问题值不值得花那么多力气。</p>
+
+    <blockquote>
+      「我们没有瓶颈」这句话，<br>
+      只有配上算式才是结论；<br>
+      否则它只是「我们没测」。
+    </blockquote>
+
+    <h3>顺带一条口径纪律</h3>
+
+    <p>算余量时，「能力」这个词要先定义清楚：</p>
+
+    <blockquote>
+      容量 = <strong>延迟达标前提下</strong>的最大吞吐。
+    </blockquote>
+
+    <p>而不是「吞吐峰值」。</p>
+
+    <p>因为一个系统可以在 p95 已经崩到几秒的时候仍然保持很高的吞吐——那时候它是在「扛」，不是在「服务」。</p>
+
+    <p>所以 615~641 单/秒这个数，是延迟达标时测出来的。如果拿一个「最多能压到多少」的数去当容量，算出来的余量会虚高好几倍。</p>
+
+    <p>这也是为什么压测报告里，每个数字后面都得跟一句「这是在什么条件下测的」——换规格、换混部方式、换缓存模式，数字就全变了。</p>
+
+    <h3>而它反过来也有用</h3>
+
+    <p>因为它回答了「什么时候该紧张」。</p>
+
+    <p>余量 12 倍，意味着业务量翻十倍之前，都不必为写路径操心。而到了那一天，该动的也不是加机器——是重新算一遍，看瓶颈换到了哪。</p>
+
+    <p>而这 12 倍是按<strong>当前架构</strong>算的。哪天真上了多实例，这个算式要重算，因为瓶颈已经换地方了。</p>
+
+    <h2>七、下一篇</h2>
+
+    <p>下一篇讲存储的另一头：数据涨起来之后会怎样。</p>
+
+    <p>翻页为什么会越来越慢、游标分页怎么保证不漏、以及账单表一天天变大之后，分区和归档该怎么选。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
