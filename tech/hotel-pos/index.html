@@ -201,9 +201,9 @@
           <p class="desc">查房、校验在住、过账到 folio，每一步都可能超时。而它没有订单表可以兜底，所以只能同步、只能 fail-close。以及 noop 模式下的本地记账怎么补推回去。</p>
           <p class="highlight">👉 核心观点：没有订单表，就没有「等一等」这个选项</p>
         </div>
-        <div class="article-item disabled">
-          <h3><a>第 27 篇：跨系统一致性——POS 与 PMS 之间没有事务</a></h3>
-          <div class="meta">筹备中</div>
+        <div class="article-item">
+          <h3><a href="27-cross-system.html">第 27 篇：跨系统一致性——POS 与 PMS 之间没有事务</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">一笔挂账要同时改两个系统，而它们之间没有事务。靠幂等键、调用顺序和补偿维持一致，以及一次真实的、拖垮全局连接池的事故。</p>
           <p class="highlight">👉 核心观点：没有事务的地方，一致性只能靠「先做什么」和「怎么补」</p>
         </div>

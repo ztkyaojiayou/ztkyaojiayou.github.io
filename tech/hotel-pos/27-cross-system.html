@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>跨系统一致性：POS 与 PMS 之间没有事务 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="两个独立系统之间，事务这条路从一开始就不存在——不是没选，是没有。剩下的只有幂等键、调用顺序和补偿，而其中顺序比补偿重要。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>跨系统一致性——POS 与 PMS 之间没有事务</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 27 篇</div>
+
+    <div class="takeaway">
+      <p>两个独立系统之间，<strong>「事务」这条路从一开始就不存在</strong>——不是没选，是没有。</p>
+      <p>剩下的只有三样：幂等键、调用顺序、补偿。而其中<strong>顺序比补偿重要</strong>——因为顺序决定「出错的时候，错在哪一边」。</p>
+      <p>而更要命的是：一个外部系统的故障，会通过<strong>你自己的边界</strong>，传播到你根本没想到的地方。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先把边界画清楚：两个系统，两个数据库</h2>
+
+    <p>这套系统里有两个独立的服务，而它们各自有完整的一套账。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>POS</th><th>PMS</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>管什么</strong></td><td>一顿饭：点单、账单、收银</td><td>一次住店：房、客、房账、结算</td></tr>
+        <tr><td><strong>核心数据</strong></td><td>账单、明细、支付、退款</td><td>房间、入住、房账、房账明细、营业日、应收账户、应收明细</td></tr>
+        <tr><td><strong>谁做的</strong></td><td>这场重构的主体</td><td><strong>既有系统</strong>，我们只是接进去</td></tr>
+        <tr><td><strong>数据库</strong></td><td>自己的</td><td>自己的，连实例都不一样</td></tr>
+      </tbody>
+    </table>
+
+    <p>第三行是全部的根。</p>
+
+    <p>POS 是我们能改的，PMS 不是。它可能有十年历史、有自己的厂商、有自己的发布节奏。我们能做的只有一件事：<strong>按照它给的接口去调它。</strong></p>
+
+    <p>而它给的接口不多，十来个体量：查房、过账、冲正、查应收、过应收、冲应收、拉账单、取营业日。</p>
+
+    <h3>所以「一个事务包住两边」这件事，技术上就不成立</h3>
+
+    <p>不是说我们不想用分布式事务，是说：</p>
+
+    <blockquote>
+      数据库事务的前提是「所有参与者都在同一个事务管理器下」，<br>
+      而这个前提，在这里一开始就没有。
+    </blockquote>
+
+    <p>你可能想反驳：那用两阶段提交、TCC、Saga 不就行了？——第八节会讲为什么这三个也不行。而它们的共同原因是同一个：<strong>都要求对方配合改造。</strong></p>
+
+    <p>所以这一篇讲的所有东西，都建立在这条约束上：</p>
+
+    <blockquote>
+      对方不动。<br>
+      所有的一致性成本，由你这一侧承担。
+    </blockquote>
+
+    <h2>二、没有事务，只有三个工具</h2>
+
+    <p>既然事务没了，剩下能用的就三样。</p>
+
+    <table>
+      <thead>
+        <tr><th>工具</th><th>它保证什么</th><th>它<strong>不</strong>保证什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>幂等键</strong></td>
+          <td>重试不会做两次</td>
+          <td>第一次到底做没做</td>
+        </tr>
+        <tr>
+          <td><strong>调用顺序</strong></td>
+          <td>出错的时候错在哪一边</td>
+          <td>那一边对不对</td>
+        </tr>
+        <tr>
+          <td><strong>补偿</strong></td>
+          <td>做错了能往回退</td>
+          <td>退的时候不会再出错</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第三列的三个「不保证」，值得一起看。</p>
+
+    <p>它们说的是同一件事：<strong>这三样加在一起，也拼不出一个事务。</strong></p>
+
+    <p>事务保证的是「要么都成、要么都不成」——一个<strong>确定的终局</strong>。而这三样保证的是「错了能发现、能补」——一个<strong>可收敛的过程</strong>。</p>
+
+    <blockquote>
+      从「一致」退到「可收敛」，<br>
+      是跨系统设计里最根本的一次退让。
+    </blockquote>
+
+    <p>而这次退让必须被说出来，而不是假装——因为一旦假装，后面所有的补偿逻辑都会被当成「兜底的异常处理」，而不是「设计的一部分」。</p>
+
+    <h2>三、顺序比补偿重要</h2>
+
+    <p>先看两种可能的顺序。</p>
+
+    <table>
+      <thead>
+        <tr><th>顺序</th><th>断在中间</th><th>谁知道出了问题</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>先本地、后远端</strong></td>
+          <td>本地记了，房账上<strong>没有</strong></td>
+          <td>只有我们——对方完全不知情</td>
+        </tr>
+        <tr>
+          <td><strong>先远端、后本地</strong></td>
+          <td>房账上有了，本地<strong>没记</strong></td>
+          <td>两边都查得到——对方有记录，我们对账能发现</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>看起来第二种更好，而第一反应通常是：<strong>第一种不也能重试吗？</strong></p>
+
+    <p>能。而且这套系统在某种模式下<strong>就是这么做的</strong>——本节最后会讲那个模式。</p>
+
+    <p>所以顺序的差别不在「能不能修」。修都能修。差别在三处更实际的地方。</p>
+
+    <h3>差别一：谁来驱动重试</h3>
+
+    <p><strong>先本地</strong>：本地留下了一条<strong>看起来完成</strong>的记录。要能重试，就必须额外做两件事——给它一个明确的状态（「仅本地」而不是「已过账」），再有一个定时任务去扫它。</p>
+
+    <p>重试是<strong>被安排的</strong>。</p>
+
+    <p><strong>先远端</strong>：本地什么都没记，账单还是未结，收银员当场看到挂账失败。</p>
+
+    <p>重试是<strong>被逼出来的</strong>。</p>
+
+    <p>「被安排」和「被逼出来」，区别在于前者需要你记得去做，而后者会自己找上门。</p>
+
+    <h3>差别二：错误的窗口里，业务能不能继续</h3>
+
+    <p>这是最要命的一条。</p>
+
+    <p><strong>先本地</strong>：本地已经把已付加上去了 → <strong>账单可以结账了</strong>。</p>
+
+    <p>于是顾客结完账走了，而房账上还缺这一笔。等到补推任务发现推不上去的时候，人已经不在前台了。</p>
+
+    <p><strong>先远端</strong>：本地没记 → 账单还是未结 → 这笔挂账卡在这儿，必须处理完才能往下走。</p>
+
+    <blockquote>
+      先本地把不一致<strong>暴露给业务</strong>；<br>
+      先远端把它<strong>挡在失败里</strong>。
+    </blockquote>
+
+    <p>而「挡在失败里」意味着：这个错误会出现在一个<strong>还有人在等</strong>的时刻。</p>
+
+    <h3>差别三：缺在哪一边</h3>
+
+    <p>两边都缺了一笔，但缺的位置不一样。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>缺在哪</th><th>后果</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>先本地</strong></td>
+          <td><strong>PMS</strong>——收钱的地方</td>
+          <td>这笔钱<strong>没有任何人欠</strong>，追不回来</td>
+        </tr>
+        <tr>
+          <td><strong>先远端</strong></td>
+          <td>POS——只是展示</td>
+          <td>PMS 的账是对的，顾客退房照样会被收；POS 补记即可</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>PMS 是房账的<strong>权威账本</strong>。缺在权威账本上，是漏收；缺在展示层，是显示不一致。</p>
+
+    <p>而这两件事的严重程度不在一个量级：显示不一致由对账补，漏收由顾客的良心补。</p>
+
+    <h3>所以判据是这两条</h3>
+
+    <p>把上面三处收起来，判据可以写得很短：</p>
+
+    <blockquote>
+      ① 先写<strong>权威账本</strong>——谁最后收钱，谁先写。<br><br>
+      ② 让失败暴露在「<strong>还有人等着</strong>」的那一刻。
+    </blockquote>
+
+    <p>第一条决定「缺在哪一边不致命」，第二条决定「没人等的时候不会出错」。</p>
+
+    <p>而这两条的组合，恰好就是「先远端、后本地」。</p>
+
+    <h3>反面印证：那个「先本地」的模式</h3>
+
+    <p>这套系统里确实有一个「先本地」的路径：<strong>PMS 没接通的时候</strong>。</p>
+
+    <p>没有权威账本，只能先记本地。而它必须配两样东西才安全：</p>
+
+    <ul>
+      <li>状态是<strong>「仅本地」</strong>而不是「已过账」——不能冒充完成</li>
+      <li>一个补推任务，定期把这些记录推给 PMS</li>
+    </ul>
+
+    <p>而那个补推任务，<strong>不碰已经结账的账单</strong>（第 26 篇）。</p>
+
+    <p>这条阈值就是方案一的自我坦白：<strong>「账单已结、钱还没过去」这个状态，它自己也怕。</strong></p>
+
+    <p>所以「先本地」不是不能用——而是要付两笔额外的账：一个状态标记，一个扫描任务，外加一条不敢越过的阈值。</p>
+
+    <h2>四、超时的语义：结果未知，不是失败</h2>
+
+    <p>跨系统调用有一个绕不过去的东西：超时。</p>
+
+    <p>这里的两个数字是连接 1 秒、读 3 秒。而比数字更重要的是<strong>超时之后你把它当成什么</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>你怎么理解它</th><th>下一步动作</th><th>后果</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>当成<strong>失败</strong></td>
+          <td>别重试，去查</td>
+          <td>对方其实做成了，而你放弃了</td>
+        </tr>
+        <tr>
+          <td>当成<strong>未知</strong></td>
+          <td><strong>用同一个号重试</strong></td>
+          <td>安全——对方幂等</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第二行能成立，前提只有一个：<strong>这个号是稳定的</strong>。而它不是随机生成的，它是调用方的请求号（第 20、26 篇）。</p>
+
+    <p>所以「超时不是失败」这句话，不是一个心态，是一条<strong>接口设计上的约定</strong>——它要求幂等键先存在，重试才安全。</p>
+
+    <blockquote>
+      能把「未知」当成一个正经状态，<br>
+      才可能安全地重试。
+    </blockquote>
+
+    <p>第 22 篇在渠道支付那边讲过同一件事，只不过那边还有一个订单表能把「未知」存起来。而这里没有——所以它只能在一个调用周期里被消化掉。</p>
+
+    <h2>五、对账是最后一个边界</h2>
+
+    <p>前面所有机制，都建立在「我们能知道发生了什么」的基础上。而对账是那个<strong>我们不假设自己知道</strong>的地方。</p>
+
+    <p>它每天做的事很简单：把两边的数据拉出来，按一个键比。</p>
+
+    <h3>键只有一个</h3>
+
+    <p>我们传过去的请求号，等于对方记下来的参考号。</p>
+
+    <p>这是整个跨系统设计里唯一需要对齐的东西。而它必须在<strong>双方都能生成</strong>的形态下——所以我们生成、传过去，对方存下来。</p>
+
+    <p>如果当初两边各自生成自己的号，再维护一张映射表，那这张映射表本身就成了新的不一致来源。</p>
+
+    <h3>四类差异</h3>
+
+    <table>
+      <thead>
+        <tr><th>差异</th><th>含义</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>对方缺</strong></td><td>我们记了，房账上没有</td></tr>
+        <tr><td><strong>我们缺</strong></td><td>房账上有，我们没记</td></tr>
+        <tr><td><strong>金额不符</strong></td><td>两边都有，数对不上</td></tr>
+        <tr><td><strong>对方已冲正、我们还记着</strong></td><td>撤销了但没同步过来</td></tr>
+      </tbody>
+    </table>
+
+    <p>四类对应四种完全不同的原因，所以它们必须是四条记录，不能合并成一条「对不上」。</p>
+
+    <h3>只报不修</h3>
+
+    <p>对账<strong>不改数据</strong>。这一条是刻意的。</p>
+
+    <p>因为自动修意味着：在<strong>一个本来就没有事务的地方</strong>，再去做一次写操作。而这次写操作自己失败了呢？再对一次账？</p>
+
+    <blockquote>
+      自动修复会把「一次不一致」<br>
+      变成「一串不一致」。
+    </blockquote>
+
+    <p>所以对账的产出是<strong>一条记录</strong>，不是一次修复。而这条记录本身就完成了它的使命：它把一个沉默的差异，变成了一个有人会看到的东西。</p>
+
+    <h2>六、那次事故：一个外部系统的故障，怎么传到所有门店</h2>
+
+    <p>现在讲这一篇最重的部分。</p>
+
+    <p>它证明了一件事：<strong>外部系统的故障你控制不了，但它传播的范围，完全由你的边界决定。</strong></p>
+
+    <h3>时间线</h3>
+
+    <pre><code>T+0      PMS 开始变慢，每次调用从 80ms 变成 3s
+T+1min   挂账请求开始堆积——因为事务里包着 PMS 调用
+T+2min   每个挂起的事务，都占着一个数据库连接
+T+3min   连接池耗尽
+T+4min   【关键】别的门店也开始报「拿不到连接」
+         ——虽然它们的 PMS 是好的，它们的网络也是好的</code></pre>
+
+    <p>最后一行是整件事的重点。</p>
+
+    <p>受影响的不是「挂了账的那家店」，而是<strong>同一个数据库实例上的所有店</strong>。</p>
+
+    <h3>三个放大器</h3>
+
+    <p>PMS 变慢，只应该影响「挂账」这一个动作。而它最后影响了所有门店的所有请求。中间有三个放大器。</p>
+
+    <p><strong>第一个：事务包住了外部调用。</strong></p>
+
+    <p>这是第 21 篇那条规矩被破坏的跨系统版本。事务的长度本来是你能决定的——几条 SQL，几十毫秒。而一旦里面有一次外部调用，事务的长度就变成了<strong>对方的响应时间</strong>。</p>
+
+    <p><strong>第二个：连接池按数据库实例共享。</strong></p>
+
+    <p>第 11 篇讲过为什么这么设计——按门店分池会让连接数爆炸。而它的副作用是：<strong>一个实例上的池被占满，这个实例上的所有门店一起拿不到连接。</strong></p>
+
+    <p>于是「一家店的 PMS 慢了」变成了「一个实例上的几百家店都不能用了」。</p>
+
+    <p><strong>第三个：外部调用没有独立的超时和熔断。</strong></p>
+
+    <p>PMS 已经慢了四分钟，而系统还在源源不断地把请求发过去——每一个都等三秒，每一个都占三秒的连接。</p>
+
+    <p>如果有一个熔断，那么「PMS 慢」这件事会在几十秒内被发现，然后请求直接被拒绝——快失败，比慢失败好。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="外部系统故障通过事务边界与共享连接池传播到所有门店">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">根因不在 PMS，在我们自己的边界——传播路径是设计出来的</text>
+
+        <rect x="25" y="52" width="200" height="72" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="125" y="76" text-anchor="middle" font-size="9" fill="#c5851a">PMS 变慢</text>
+        <text x="125" y="96" text-anchor="middle" font-size="8" fill="#8a9199">80ms → 3s</text>
+        <text x="125" y="112" text-anchor="middle" font-size="8" fill="#8a9199">这是外部故障</text>
+
+        <rect x="250" y="52" width="200" height="72" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="350" y="76" text-anchor="middle" font-size="9" fill="#b06a6a">事务不结束</text>
+        <text x="350" y="96" text-anchor="middle" font-size="8" fill="#8a9199">事务包着外部调用</text>
+        <text x="350" y="112" text-anchor="middle" font-size="8" fill="#b06a6a">放大器 ①</text>
+
+        <rect x="475" y="52" width="200" height="72" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="575" y="76" text-anchor="middle" font-size="9" fill="#b06a6a">连接不归还</text>
+        <text x="575" y="96" text-anchor="middle" font-size="8" fill="#8a9199">每个挂起事务占一个</text>
+        <text x="575" y="112" text-anchor="middle" font-size="8" fill="#8a9199">这是必然</text>
+
+        <rect x="700" y="52" width="235" height="72" rx="6" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.5"/>
+        <text x="817" y="76" text-anchor="middle" font-size="9" fill="#b06a6a">池被占满</text>
+        <text x="817" y="96" text-anchor="middle" font-size="8" fill="#8a9199">池按实例共享，不按门店</text>
+        <text x="817" y="112" text-anchor="middle" font-size="8" fill="#b06a6a">放大器 ②</text>
+
+        <path d="M225,88 L246,88" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#x1)"/>
+        <path d="M450,88 L471,88" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#x1)"/>
+        <path d="M675,88 L696,88" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#x1)"/>
+
+        <path d="M817,124 L817,164" stroke="#d98b8b" stroke-width="1.5" marker-end="url(#x2)"/>
+        <line x1="220" y1="176" x2="740" y2="176" stroke="#f2dede" stroke-width="1.4"/>
+        <path d="M220,176 L220,204" stroke="#d98b8b" stroke-width="1.3" marker-end="url(#x2)"/>
+        <path d="M480,176 L480,204" stroke="#d98b8b" stroke-width="1.3" marker-end="url(#x2)"/>
+        <path d="M740,176 L740,204" stroke="#d98b8b" stroke-width="1.3" marker-end="url(#x2)"/>
+
+        <rect x="120" y="208" width="200" height="64" rx="6" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="220" y="232" text-anchor="middle" font-size="9" fill="#5a6068">门店 A</text>
+        <text x="220" y="252" text-anchor="middle" font-size="8" fill="#8a9199">PMS 正常，也没挂账</text>
+
+        <rect x="380" y="208" width="200" height="64" rx="6" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="480" y="232" text-anchor="middle" font-size="9" fill="#5a6068">门店 B</text>
+        <text x="480" y="252" text-anchor="middle" font-size="8" fill="#8a9199">PMS 正常，也没挂账</text>
+
+        <rect x="640" y="208" width="200" height="64" rx="6" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="740" y="232" text-anchor="middle" font-size="9" fill="#5a6068">门店 C</text>
+        <text x="740" y="252" text-anchor="middle" font-size="8" fill="#8a9199">PMS 正常，也没挂账</text>
+
+        <text x="40" y="304" font-size="11" fill="#2c3e50">它们和这件事一点关系都没有——但它们和那家店在同一个数据库实例上。</text>
+        <text x="40" y="326" font-size="10" fill="#8a9199">外面没有熔断，所以每一秒都还有新请求挤进来，把刚腾出来的连接立刻吃掉。</text>
+
+        <defs>
+          <marker id="x1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="x2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#d98b8b"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>故障从外面来，但传播路径是我们自己铺的</figcaption>
+    </figure>
+
+    <h3>三个修法，对应三个放大器</h3>
+
+    <table>
+      <thead>
+        <tr><th>修什么</th><th>怎么修</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>事务包住外部调用</td><td><strong>把调用挪出去</strong>——先本地留一条状态，再调，最后落账</td></tr>
+        <tr><td>没有熔断</td><td>连续失败到阈值就快速拒绝，而不是每个都等三秒</td></tr>
+        <tr><td>池按实例共享</td><td><strong>不改</strong>——因为按门店分池的代价更大（第 11 篇）</td></tr>
+      </tbody>
+    </table>
+
+    <p>第三行值得说一句：<strong>不是所有放大器都能拆掉。</strong></p>
+
+    <p>共享池是刻意设计的，它解决的是「连接数爆炸」这个更基础的问题。而它带来的传播风险，只能靠前两条来压——<strong>把源头堵住，比改池的粒度划算。</strong></p>
+
+    <blockquote>
+      一个放大器拆不掉的时候，<br>
+      要做的不是勉强拆它，<br>
+      是确保它前面那个东西不会响。
+    </blockquote>
+
+    <h2>七、跨系统的三条规矩</h2>
+
+    <p>把前面这些收起来，跨系统调用有三条规矩。</p>
+
+    <h3>① 外部调用不进事务</h3>
+
+    <p>否则对方的慢就是你的慢，而且这个「慢」会通过连接池传染给所有人。</p>
+
+    <p>代价是：中间多了一个可被中断的位置。所以必须有东西接住它——一条本地记录（第 21 篇的订单表，或者这里的「仅本地」标记）。</p>
+
+    <h3>② 跨系统的号必须由发起方给</h3>
+
+    <p>因为它决定了重试是否安全。而重试安全，是「未知」能变成「已知」的唯一前提。</p>
+
+    <p>让对方生成号，等于把「这是不是同一次」的判断权交了出去——而它并不知道你在重试。</p>
+
+    <h3>③ 任何跨系统的写，都要留下一条能被对出来的记录</h3>
+
+    <p>因为补偿可能失败、重试可能放弃、进程可能消失。到最后一定要有一条记录说：<strong>这里曾经发生过一件事。</strong></p>
+
+    <p>这三条其实是同一句话：</p>
+
+    <blockquote>
+      把「对方的行为」，<br>
+      变成「我这边的一条数据」。
+    </blockquote>
+
+    <p>变成了数据，才可查、可对、可补。</p>
+
+    <h3>顺便说一句：成熟系统通常多一层</h3>
+
+    <p>大型酒店集团一般会在 POS 和 PMS 之间放一个<strong>接口中间件</strong>：队列、重试、格式转换、对账都在那一层做，POS 只管「写完就算完」。</p>
+
+    <p>这套系统没有这一层——POS 直接调 PMS。所以第 26 篇那些冲正、补偿记录、补推、对账，本质上是在<strong>自己扛通常由中间件扛的事</strong>。</p>
+
+    <p>这和第 6 篇那张「不做清单」是同一个判断的延伸。而代价就在这里：<strong>省掉一层组件，就得把它的语义搬进代码里。</strong></p>
+
+    <p>这不是「更好」或者「更差」，是「成本记在谁账上」。而它也确实意味着：这个系统的一致性能力，上限就是这一层代码写得多认真。</p>
+
+    <h2>八、为什么不上分布式事务</h2>
+
+    <p>最后回答一个一定会被问到的问题。</p>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>要求对方做什么</th><th>这里能不能用</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>两阶段提交</strong></td>
+          <td>支持 XA 协议、参与 prepare/commit</td>
+          <td><strong>不能</strong>——PMS 是既有系统</td>
+        </tr>
+        <tr>
+          <td><strong>TCC</strong></td>
+          <td>提供 Try / Confirm / Cancel 三个接口</td>
+          <td><strong>不能</strong>——同样改不了</td>
+        </tr>
+        <tr>
+          <td><strong>Saga 框架</strong></td>
+          <td>把每一步和它的补偿都登记进去</td>
+          <td><strong>不划算</strong>——见下</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>前两个不行的原因是同一个：<strong>对方不参与。</strong></p>
+
+    <p>而 Saga 不需要对方改——它是纯客户端的编排。那为什么不用？</p>
+
+    <p>因为它的价值在于「把补偿标准化」，而这套系统的补偿规则是<strong>业务定的</strong>：</p>
+
+    <ul>
+      <li>挂账的补偿是<strong>冲正房账</strong></li>
+      <li>渠道支付的补偿是<strong>原路退款</strong></li>
+      <li>团队挂账的补偿是<strong>冲正应收</strong></li>
+    </ul>
+
+    <p>三者的接口、参数、语义、失败后果都不一样。框架能帮你调它们，但没法替你决定「什么时候该调哪一个」——而那才是难点。</p>
+
+    <blockquote>
+      框架能标准化「怎么调」，<br>
+      标准化不了「该不该调」。
+    </blockquote>
+
+    <p>所以这里没有框架。只有三个具体的方法，各自写清楚入口和条件。</p>
+
+    <h3>一条翻案条件</h3>
+
+    <p>如果哪天 PMS 换成了<strong>我们自己能改的系统</strong>，或者两家统一到一个可以改协议的平台上——这题的答案要重算。</p>
+
+    <p>因为那时约束消失了，而技术选项会一下子多出来。</p>
+
+    <p>但在这之前，任何「上分布式事务」的讨论，前提都是错的。</p>
+
+    <h2>九、下一篇</h2>
+
+    <p>下一篇讲对账本身：怎么把「对不上」变成一条能被处理的记录，为什么重复扫描只累加次数而不覆盖人工处理结果，以及手续费为什么必须和实收分成两个数。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
