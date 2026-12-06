@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SaaS 酒店点餐系统 - 系列文章</title>
-  <meta name="description" content="从一张账单的一生，到几千家门店的并发与存储：业务基线、多租户路由、并发三层、跨系统一致性，以及怎么证明它扛得住。二十九篇分三段。">
+  <meta name="description" content="从一张账单的一生，到几千家门店的并发与存储：业务基线、多租户路由、并发三层、支付渠道的接入与失败处理，以及怎么证明它扛得住。三十四篇分四段。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -41,7 +41,7 @@
 
         <div class="intro">
           <p>这是四个系列里<strong>业务门槛最高的一个</strong>。开台、落单、沽清、挂账——这些词对没做过餐饮的人几乎是天书，而画错任何一个状态机，后面的并发设计就全错了。所以前九篇有一半在讲业务和规模，读起来可能比前面几个系列慢，但那是有必要的。</p>
-          <p>二十九篇分三段：<strong>第一段讲业务、规模与格局</strong>，这个系统在管什么、有多大、刻意不做什么；<strong>第二段跟一次点单走完</strong>，从多租户路由、并发三层、幂等与金额，一直到跨系统一致性；<strong>第三段证明它扛得住</strong>，压测、瓶颈归因、一条缺索引的 SQL，以及排障的顺序。</p>
+          <p>三十四篇分四段：<strong>第一段讲业务、规模与格局</strong>，这个系统在管什么、有多大、刻意不做什么；<strong>第二段跟一次点单走完</strong>，从多租户路由、并发三层、幂等与金额，一直到逆向操作；<strong>第三段把支付讲透</strong>，渠道怎么接进来、状态机怎么收敛、回调与失败怎么处理、钱怎么退出去；<strong>第四段证明它扛得住</strong>，跨系统一致性、对账补偿、压测、瓶颈归因，以及排障的顺序。</p>
           <p>文中规模数字均为<strong>推演</strong>，假设写在最前面，实测数据在后段单独给出；涉及的主体与产品做脱敏处理。</p>
         </div>
 
@@ -160,61 +160,91 @@
           <p class="highlight">👉 核心观点：能不能撤销，比能不能提交更需要设计</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 20 篇：渠道支付——「结果未知不判失败」</a></h3>
+          <h3><a>第 20 篇：渠道的接入——端口、适配器与商户配置</a></h3>
           <div class="meta">筹备中</div>
-          <p class="desc">调支付渠道超时了，这笔钱到底扣没扣。订单先行、状态机收敛、回调与查单用同一个商户单号对齐。</p>
+          <p class="desc">旧端口把失败建模成异常，只剩成功和失败两态。换成显式返回 UNKNOWN 之后，适配器的边界才清楚：协议翻译归它，业务判断不归它。</p>
+          <p class="highlight">👉 核心观点：适配器只翻译协议，不做业务判断</p>
+        </div>
+        <div class="article-item disabled">
+          <h3><a>第 21 篇：订单先行——状态机与落账收口</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">渠道调用在事务外、落账在事务内，中间靠一张订单表把状态收敛到一起。先建单再调渠道，是这个顺序唯一的理由。</p>
+          <p class="highlight">👉 核心观点：外部调用不能等事务，事务也不能等外部调用</p>
+        </div>
+        <div class="article-item disabled">
+          <h3><a>第 22 篇：结果未知——UNKNOWN 之后谁收敛</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">同步返回、异步回调、定时查单，三条路都要能收敛到同一个结果。而关单之前必须先查——否则可能把正在输密码的那笔关掉。</p>
           <p class="highlight">👉 核心观点：不确定的时候，不能替它选一个确定答案</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 21 篇：跨系统一致性——POS 与 PMS 之间没有事务</a></h3>
+          <h3><a>第 23 篇：回调——一个没有租户头的入口</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">渠道回调进来的时候不带门店标识，挂在常规路径上会被租户拦截器拦成 400。而更微妙的是顺序：先验签、后设租户，反了就等于让任何人都能指定租户。</p>
+          <p class="highlight">👉 核心观点：回调应答的语义不是「成功失败」，是「要不要再来一次」</p>
+        </div>
+        <div class="article-item disabled">
+          <h3><a>第 24 篇：支付的失败面——五类失败，五种下一步</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">确定失败、结果未知、金额不符、终态冲突、孤儿订单。同样是「没成功」，对应的动作从重试到报警到什么都不做，判若云泥。</p>
+          <p class="highlight">👉 核心观点：把失败分类，比把失败上报重要得多</p>
+        </div>
+        <div class="article-item disabled">
+          <h3><a>第 25 篇：退款——钱怎么出去</a></h3>
+          <div class="meta">筹备中</div>
+          <p class="desc">撤销、退款、补偿各用一个单号前缀，避免同一笔支付共用一个幂等键。部分退款把累计金额写进 WHERE，而渠道被停用之后，已经收的钱仍然必须退得掉。</p>
+          <p class="highlight">👉 核心观点：收钱的路只走一遍，退钱的路要走很多遍</p>
+        </div>
+        <div class="article-item disabled">
+          <h3><a>第 26 篇：跨系统一致性——POS 与 PMS 之间没有事务</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">一笔挂账要同时改两个系统，而它们之间没有事务。靠幂等键、调用顺序和补偿维持一致，以及一次真实的、拖垮全局连接池的事故。</p>
           <p class="highlight">👉 核心观点：没有事务的地方，一致性只能靠「先做什么」和「怎么补」</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 22 篇：对账与补偿——把「对不上」变成一条记录</a></h3>
+          <h3><a>第 27 篇：对账与补偿——把「对不上」变成一条记录</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">每天夜里跑一遍，把差异落成台账。重复扫描只累加次数、不覆盖人工处理结果；补偿台账防止同一笔被重放。</p>
           <p class="highlight">👉 核心观点：对账不是发现问题，是把问题变成可处理的</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 23 篇：从老系统到 V2——六个真实事故教会我们什么</a></h3>
+          <h3><a>第 28 篇：从老系统到 V2——六个真实事故教会我们什么</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">重复支付、锁注解从没生效、事务里调外部接口、连接数撑爆、对账差一点、桌台图显示空闲却开不了台。每一个都对应新系统里的一处设计。</p>
           <p class="highlight">👉 核心观点：重构的价值，一半来自知道旧系统错在哪</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 24 篇：厨打任务——没有 MQ 时，数据库就是队列</a></h3>
+          <h3><a>第 29 篇：厨打任务——没有 MQ 时，数据库就是队列</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">落单要和厨打入队在同一个事务里，打印代理按游标拉取并确认。数据打快照、确认用条件更新以便重放。</p>
           <p class="highlight">👉 核心观点：不引中间件，就要自己把这几个语义补齐</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 25 篇：压测先把自己证明清楚——客户端自证三件套</a></h3>
+          <h3><a>第 30 篇：压测先把自己证明清楚——客户端自证三件套</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">压不上去的时候，第一个要怀疑的是压测机本身。客户端自证、观测三视角、五个采样陷阱。</p>
           <p class="highlight">👉 核心观点：测出来的数不对，多半是测的方法不对</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 26 篇：瓶颈在哪——四步归因与六个失效情形</a></h3>
+          <h3><a>第 31 篇：瓶颈在哪——四步归因与六个失效情形</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">从上到下四步定位，顺序不能换。以及六种「归因会失效」的情形，包括一次走了四十五分钟错路的复盘。</p>
           <p class="highlight">👉 核心观点：找不到瓶颈，通常是因为同时改了太多东西</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 27 篇：一条缺索引的 SQL——为什么它看起来像连接池耗尽</a></h3>
+          <h3><a>第 32 篇：一条缺索引的 SQL——为什么它看起来像连接池耗尽</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">压测里整条链路表现为「拿不到连接」，真正的根因在一条没有索引的查询上。现象和根因隔了三层。</p>
           <p class="highlight">👉 核心观点：越像连接池问题的，越可能不是连接池问题</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 28 篇：深分页与存储演进——offset 463ms、游标 5ms，以及一年后</a></h3>
+          <h3><a>第 33 篇：深分页与存储演进——offset 463ms、游标 5ms，以及一年后</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">翻到第几页开始变慢、游标分页怎么保证不漏、时间戳精度为什么要有毫秒。以及账单表按天增长之后，分区与归档该怎么选。</p>
           <p class="highlight">👉 核心观点：分页的性能问题，本质是「跳过」的代价</p>
         </div>
         <div class="article-item disabled">
-          <h3><a>第 29 篇：改了一个参数，一小时没人知道没生效——排障的顺序</a></h3>
+          <h3><a>第 34 篇：改了一个参数，一小时没人知道没生效——排障的顺序</a></h3>
           <div class="meta">筹备中</div>
           <p class="desc">配置改了、服务重启了、指标却没变。排障的固定顺序：先确认改动真的生效，再看现象，最后才怀疑代码。</p>
           <p class="highlight">👉 核心观点：排障最常见的浪费，是在验证一个根本没生效的改动</p>
