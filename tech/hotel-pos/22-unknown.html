@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>结果未知：UNKNOWN 之后谁收敛 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="UNKNOWN 不是「没有结论」，是「一个待办」。而把它收敛掉的有三条互不相干的路径——之所以要三条，是因为任何一条都可能失效。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>结果未知——UNKNOWN 之后谁收敛</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 22 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇讲的是「结果知道了，怎么把它记下来」。而现实里大量的时候，你不知道。</p>
+      <p>所以订单表里有 <code>UNKNOWN</code> 这个状态。它不是「没有结论」，是<strong>一个待办</strong>——写成待办，才有人来办。</p>
+      <p>而办事的有三条互不相干的路径：同步返回、异步回调、主动查单。之所以要三条，是因为<strong>任何一条都可能失效</strong>。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、UNKNOWN 是谁造出来的</h2>
+
+    <p>先看看那些「不知道」是从哪冒出来的。</p>
+
+    <p>适配器调渠道，回来的东西大概有三类：</p>
+
+    <pre><code>网络层：连接超时 / 读超时 / 连接被重置
+协议层：对方 5xx、网关错误、响应体解析失败
+业务层：返回码等于某个值，说明这笔交易现在什么状况</code></pre>
+
+    <p>前两类，一概翻成 <code>UNKNOWN</code>。理由很直接：</p>
+
+    <blockquote>
+      请求可能到了对方，也可能没到。<br>
+      而你不知道是哪种——<br>
+      所以「不知道」就是唯一的正确答案。
+    </blockquote>
+
+    <h3>业务层最难：哪些码算「确定」</h3>
+
+    <p>业务层看起来清楚，其实最容易翻错。因为同一个渠道会返回几十个码，而它们并不都意味着同一件事。</p>
+
+    <p>能确定的，只有那些<strong>「钱肯定没扣」</strong>的：</p>
+
+    <ul>
+      <li>余额不足</li>
+      <li>付款码已过期</li>
+      <li>付款码无效</li>
+      <li>单笔限额超限</li>
+    </ul>
+
+    <p>这一类的共同点是：它们描述了<strong>交易被拒绝的原因</strong>。既然被拒绝了，就不会有钱出去。</p>
+
+    <p>而剩下那些，只能翻成 <code>UNKNOWN</code>：</p>
+
+    <table>
+      <thead>
+        <tr><th>对方的说法</th><th>为什么算未知</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>系统繁忙</td><td>它可能没处理，也可能处理了但回包失败</td></tr>
+        <tr><td>处理中 / 用户支付中</td><td>明确告诉你「还没定」</td></tr>
+        <tr><td><strong>订单已支付</strong></td><td><strong>它说付过了——而你这边没记录</strong></td></tr>
+        <tr><td>未知错误码</td><td>不认识，就当不知道</td></tr>
+      </tbody>
+    </table>
+
+    <p>第三行最容易被写错。看到「订单已支付」这三个字，直觉反应是「那就当成功呗」。</p>
+
+    <p>而它其实是个强烈的信号：<strong>有一笔钱已经付了，而你的系统不知道。</strong>这时候直接记成功是危险的，因为你还不知道金额对不对、是不是同一张单、是不是别人重试的那一笔。</p>
+
+    <p>所以这个码的正确处理是：转 <code>UNKNOWN</code>，然后<strong>立刻去查一次</strong>。</p>
+
+    <h3>把它写成失败会怎样</h3>
+
+    <p>反过来推演一下：如果这些「不确定」都被当成失败。</p>
+
+    <ol>
+      <li>顾客扫码，扣了 268 元，渠道回了一个超时</li>
+      <li>系统记录「支付失败」</li>
+      <li>收银员看没成功，让顾客换了现金</li>
+      <li>顾客回家发现扣了两次</li>
+    </ol>
+
+    <p>而更糟的不是这四步，是<strong>这四步在数据上完全对得上</strong>：账单上记着现金 268，余额归零，结账成功。系统里没有任何一处提示「这里可能有问题」。</p>
+
+    <p>翻成失败的那一刻，你就把一个「可以查清楚的问题」，变成了一个「查不到的问题」。</p>
+
+    <h3>第四个来源：顾客在输密码</h3>
+
+    <p>还有一个状态需要单列：顾客正在输密码。</p>
+
+    <p>它不是失败——对方收到了，交易在进行。它也不是成功——钱还没扣。</p>
+
+    <p>它和 <code>UNKNOWN</code> 的区别是<strong>信息量不同</strong>：至少你知道对方收到了这个请求、并且正在处理。</p>
+
+    <p>而它们的处理方式是一样的——等，或者查。所以状态机里可以合并，但含义上要清楚：一个是「可能没收到」，一个是「确定收到了，正在办」。</p>
+
+    <h3>一条判据</h3>
+
+    <p>把上面这些收成一句话：</p>
+
+    <blockquote>
+      能确定「钱没扣」的，才叫失败。<br>
+      其余一律未知。
+    </blockquote>
+
+    <p>而这条判据的代价是：<strong>失败会变得很少，而未知会变得很多。</strong>大部分支付请求的第一次返回，都会落到「未知」或「处理中」上。</p>
+
+    <p>这看起来像是系统很不可靠。而它其实是<strong>诚实</strong>——不可靠的是网络，不是你。</p>
+
+    <h2>二、三条路收敛到同一个结果</h2>
+
+    <p>既然承认了「不知道」，接下来的问题就是：谁来把它变成知道。</p>
+
+    <p>三条路。</p>
+
+    <table>
+      <thead>
+        <tr><th>路径</th><th>谁发起</th><th>什么时候有效</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>同步返回</strong></td><td>你</td><td>只有对方当场就有结论</td></tr>
+        <tr><td><strong>异步回调</strong></td><td>对方</td><td>只有对方愿意推，而且推得过来</td></tr>
+        <tr><td><strong>主动查单</strong></td><td>你</td><td><strong>任何时候</strong></td></tr>
+      </tbody>
+    </table>
+
+    <h3>同步返回：最快，覆盖最少</h3>
+
+    <p>调接口，当场回来一个 <code>SUCCESS</code>。这是最省事的一条，因为不需要任何后续处理。</p>
+
+    <p>而它只覆盖「对方当场就有结论」的情况。顾客开了小额免密、金额没超限——这些条件下才能当场出结果。剩下的都要等。</p>
+
+    <h3>异步回调：最可靠，但要对方配合</h3>
+
+    <p>对方处理完了，主动 POST 到你的地址。它会重试，所以理论上不会丢。</p>
+
+    <p>而它有三个前提：你配了地址、你的地址公网可达、对方愿意重试。</p>
+
+    <p>这三个前提在这个系统里都不完全成立——尤其是「公网可达」。所以回调只能算一条<strong>加速路径</strong>，不能算唯一路径。</p>
+
+    <h3>主动查单：最慢，但最硬</h3>
+
+    <p>你不问，没人会告诉你。而它有一个别的两条都没有的性质：</p>
+
+    <blockquote>
+      它<strong>不依赖对方的任何主动行为</strong>。<br>
+      你问，它答。就这么简单。
+    </blockquote>
+
+    <p>所以第三条是兜底。前两条可以都失效，这一条必须在。</p>
+
+    <h3>它们为什么不会互相打架</h3>
+
+    <p>三条路可能同时到达：同步返回说成功、回调也在同一秒到、定时任务正好扫到这一单。</p>
+
+    <p>而它们不会打架，因为它们最终都做同一件事：<strong>用同一个订单号，调同一个条件更新</strong>（第 21 篇的 <code>completeOrder</code>）。</p>
+
+    <p>那个条件更新里的 <code>status IN ('CREATED','PAYING','UNKNOWN')</code> 就是裁决：第一条把状态推到 <code>SUCCESS</code>，后两条拿到 0 行，看一眼，发现已经完成，退出。</p>
+
+    <p>所以「三条路」在设计上其实不是三条——它们在末端汇成了一条。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="三条收敛路径汇入同一个条件更新">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">三条路的入口不同，出口是同一个</text>
+
+        <rect x="30" y="46" width="200" height="44" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="130" y="64" text-anchor="middle" font-size="9" fill="#5a6068">同步返回</text>
+        <text x="130" y="80" text-anchor="middle" font-size="8" fill="#8a9199">对方当场就有结论</text>
+
+        <rect x="30" y="130" width="200" height="44" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="130" y="148" text-anchor="middle" font-size="9" fill="#5a6068">异步回调</text>
+        <text x="130" y="164" text-anchor="middle" font-size="8" fill="#8a9199">对方愿意推，且推得过来</text>
+
+        <rect x="30" y="214" width="200" height="44" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.5"/>
+        <text x="130" y="232" text-anchor="middle" font-size="9" fill="#3f9a63">主动查单</text>
+        <text x="130" y="248" text-anchor="middle" font-size="8" fill="#3f9a63">不依赖对方任何主动行为</text>
+
+        <path d="M230,68 L262,68 L262,146" stroke="#c9cfd8" stroke-width="1.1" fill="none"/>
+        <path d="M230,152 L262,152 L262,160" stroke="#c9cfd8" stroke-width="1.1" fill="none"/>
+        <path d="M230,236 L262,236 L262,174" stroke="#3f9a63" stroke-width="1.3" fill="none"/>
+        <path d="M262,160 L286,160" stroke="#9aa4b2" stroke-width="1.4" marker-end="url(#u1)"/>
+
+        <rect x="290" y="120" width="240" height="80" rx="6" fill="#f2f4ff" stroke="#667eea" stroke-width="1.4"/>
+        <text x="410" y="142" text-anchor="middle" font-size="10" fill="#2c3e50">条件更新 = 裁决</text>
+        <text x="410" y="162" text-anchor="middle" font-size="8" fill="#5a6068">UPDATE … WHERE status IN</text>
+        <text x="410" y="176" text-anchor="middle" font-size="8" fill="#5a6068">('CREATED','PAYING','UNKNOWN')</text>
+        <text x="410" y="192" text-anchor="middle" font-size="8" fill="#8a9199">谁先到谁赢，后到的拿到 0 行</text>
+
+        <path d="M530,160 L562,160" stroke="#9aa4b2" stroke-width="1.4" marker-end="url(#u1)"/>
+
+        <rect x="566" y="46" width="340" height="44" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="586" y="64" font-size="9" fill="#3f9a63">SUCCESS</text>
+        <text x="586" y="80" font-size="8" fill="#8a9199">金额一致 → 落账（第 21 篇的收口）</text>
+
+        <rect x="566" y="138" width="340" height="44" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="586" y="156" font-size="9" fill="#5a6068">CLOSED</text>
+        <text x="586" y="172" font-size="8" fill="#8a9199">确认未付且已过期 → 关掉</text>
+
+        <rect x="566" y="230" width="340" height="44" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="586" y="248" font-size="9" fill="#c5851a">保持 UNKNOWN</text>
+        <text x="586" y="264" font-size="8" fill="#8a9199">还没结论 → 下一轮再来</text>
+
+        <path d="M530,145 L548,145 L548,68 L562,68" stroke="#3f9a63" stroke-width="1.2" fill="none" marker-end="url(#u2)"/>
+        <path d="M530,160 L562,160" stroke="#9aa4b2" stroke-width="1.2" fill="none" marker-end="url(#u1)"/>
+        <path d="M530,178 L548,178 L548,252 L562,252" stroke="#e0b877" stroke-width="1.2" fill="none" marker-end="url(#u3)"/>
+
+        <text x="40" y="304" font-size="11" fill="#2c3e50">前两条可以都失效，第三条必须在——所以它是兜底，其余两条只是加速。</text>
+        <text x="40" y="326" font-size="10" fill="#8a9199">而三条路末端合成一条，是因为裁决权不在它们手里，在那条 SQL 手里。</text>
+
+        <defs>
+          <marker id="u1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="u2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+          <marker id="u3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#e0b877"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>三条路只是把信息送进来，决定权在那条带谓词的 UPDATE 上</figcaption>
+    </figure>
+
+    <h2>三、查单是不是越勤越好</h2>
+
+    <p>直觉上，查得越勤，结论来得越快。而实际的做法是<strong>故意慢下来</strong>，用三个参数卡住。</p>
+
+    <table>
+      <thead>
+        <tr><th>参数</th><th>值</th><th>防什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>延迟</td><td>30 秒</td><td>订单刚建就查，对方可能还没处理完</td></tr>
+        <tr><td>间隔</td><td>10 秒</td><td>前端轮询把查单变成对渠道的高频请求</td></tr>
+        <tr><td>批量</td><td>50 笔 / 店 / 轮</td><td>一家店的积压吃掉整轮时间</td></tr>
+      </tbody>
+    </table>
+
+    <h3>为什么要有「延迟 30 秒」</h3>
+
+    <p>因为这个系统里，查单<strong>不只是一个「问」的动作，它还可能触发后续动作</strong>。</p>
+
+    <p>查出来「未支付」，如果订单已经过期，下一步就是关单。而如果订单刚建好 200 毫秒，你就去问，对方很可能答「未支付」——不是因为它真的不会被付，是因为顾客还没来得及输密码。</p>
+
+    <p>这个「未支付」是真的，但它<strong>没有信息量</strong>。而拿着它去关单，就会关掉一笔正要成功的交易。</p>
+
+    <p>所以延迟的作用不是「省请求」，是<strong>让第一次查单的结果变得有意义</strong>。</p>
+
+    <h3>为什么要有「间隔 10 秒」</h3>
+
+    <p>主扫的场景下，顾客扫了码，页面在等。而这个页面会<strong>轮询</strong>：每过一会儿问一次「付了没有」。</p>
+
+    <p>而轮询是<strong>用户驱动的</strong>——他会不停地刷新、退出去再进来、换一个终端看。</p>
+
+    <p>如果每次轮询都真的去问渠道，那一个着急的顾客一分钟能让系统发几十次请求。一天下来，几百家店乘起来，就是对着渠道的一次小型压力测试。</p>
+
+    <p>所以同一个订单，两次真实查单之间至少隔 10 秒。中间的请求直接返回本地状态。</p>
+
+    <blockquote>
+      用户看到的是「我在刷新」，<br>
+      渠道看到的是「10 秒一次」。
+    </blockquote>
+
+    <h3>为什么要有「批量 50」</h3>
+
+    <p>定时任务每分钟跑一轮，而它要扫的是<strong>所有门店所有在途订单</strong>。</p>
+
+    <p>正常情况下，一家店的在途订单只有个位数。而在异常情况下——渠道挂了半小时、网络抖了一段时间——积压可能是几百笔。</p>
+
+    <p>如果不设上限，一家店的积压会让整轮任务跑不完；而跑不完的后果是<strong>其他店也一起被拖慢</strong>。</p>
+
+    <p>所以单店单轮只处理 50 笔，剩下的留到下一轮。积压消化得慢一点，但其他店不受影响。</p>
+
+    <h3>两个字段：查了几次、上次什么时候查的</h3>
+
+    <p>订单表上有 <code>query_count</code> 和 <code>last_query_at</code>，每次查单之后更新。</p>
+
+    <p>它们的作用在两处：</p>
+
+    <ul>
+      <li><code>last_query_at</code> 实现上面那个 10 秒间隔——不需要额外的缓存</li>
+      <li><code>query_count</code> 是排查线索：一个查了 200 次还在 <code>UNKNOWN</code> 的订单，和查了 2 次的，意义完全不同</li>
+    </ul>
+
+    <p>第二个作用容易被忽略。它不能推动任何逻辑，但它回答了一个问题：<strong>这笔单到底卡了多久。</strong></p>
+
+    <h3>一个反直觉的结论</h3>
+
+    <p>查得勤，不会让结论来得更快多少。</p>
+
+    <p>因为「未支付」这个答案，在订单过期之前<strong>没有信息量</strong>——它明天查和今天查是一样的。而真正会变的是「已支付」，而那个变化，回调会告诉你。</p>
+
+    <p>所以查单的定位很清楚：它不是「加快」，是<strong>「兜底」</strong>。它不需要快，它只需要不停。</p>
+
+    <h2>四、关单之前必须先查一次</h2>
+
+    <p>现在讲这个系统里最微妙的一个顺序。</p>
+
+    <p>场景：一笔主扫订单，二维码过了有效期，需要作废。</p>
+
+    <p>最直接的做法是调渠道的关单接口。而它有一个真实的危险：</p>
+
+    <blockquote>
+      顾客可能<strong>正在输密码</strong>。<br>
+      而你这一关，把那笔正要成功的交易关掉了。
+    </blockquote>
+
+    <p>顾客手机上显示「支付成功」，系统里是「已关闭」。而这笔钱已经在渠道那边扣了，只是没人知道。</p>
+
+    <h3>正确的顺序</h3>
+
+    <pre><code>① 查单
+② 结果是 NOTPAY（明确未支付）？
+     否 → 什么都不做，下一轮再说
+③ 而且已经过期？
+     否 → 什么都不做
+④ 才调关单</code></pre>
+
+    <p>注意第 ② 步和第 ③ 步<strong>都是必要条件</strong>，缺一不可：</p>
+
+    <ul>
+      <li>只有「未支付」而没有过期——顾客可能还会付，别多事</li>
+      <li>只有「过期」而没有「未支付」——那就是第三、四种情况，更不能关</li>
+    </ul>
+
+    <h3>关单失败怎么办</h3>
+
+    <p>答案可能出乎意料：<strong>什么都不做，保持原状态，下一轮再查。</strong></p>
+
+    <p>不判失败，不重试，不改状态。</p>
+
+    <p>为什么？因为 <code>close</code> 的返回值只说明一件事：<strong>这个请求被受理了没有</strong>。它不说明这笔交易现在是什么状态。</p>
+
+    <p>而更关键的是——<strong>关单成功也不代表没付款</strong>。它可能刚好在被关之前付掉了，而那个成功的通知还在路上。</p>
+
+    <p>所以无论是「关掉了」还是「没关掉」，最终都要靠<strong>后续的查单</strong>来确定。</p>
+
+    <blockquote>
+      关单的目的是「以后不能付」，<br>
+      不是「证明它没付过」。<br>
+      所以关不掉，什么也没证明。
+    </blockquote>
+
+    <p>这句话第 20 篇说过一次，而它在这里才真正兑现——因为在第 20 篇它只是个接口语义，在这里它变成了一个具体的分支。</p>
+
+    <h3>本地关掉之后，条件更新会兜底</h3>
+
+    <p>把订单标成 <code>CLOSED</code> 也是一次条件更新，而它只接受三个非终态：</p>
+
+    <pre><code>UPDATE pos_channel_order
+   SET status = 'CLOSED', closed_at = ?, version = version + 1
+ WHERE out_trade_no = ? AND status IN ('CREATED', 'PAYING', 'UNKNOWN')</code></pre>
+
+    <p>如果这期间订单已经被回调推进到 <code>SUCCESS</code> 了，这条更新会返回 0 行。</p>
+
+    <p>而 0 行在这里<strong>不是错误</strong>——它恰恰是保护生效了。你本来想关掉它，而它已经成功了，所以你没关成。</p>
+
+    <p>这个 0 行的处理不能是「关单失败，报错」，只能是「有人比我快，以它为准」。</p>
+
+    <h2>五、过期不等于失败</h2>
+
+    <p>顺着上一节，把「过期」这个概念单独说清楚。</p>
+
+    <p><code>expires_at</code> 是<strong>本地的概念</strong>。渠道那边没有这个时间点——它只知道这笔交易开着还是关了。</p>
+
+    <p>所以「过没过期」这件事，只有你的系统知道。而你的系统知道它，并不能推出任何关于钱的事实。</p>
+
+    <p>一笔过了期的订单，可能的结局有三个：</p>
+
+    <table>
+      <thead>
+        <tr><th>结局</th><th>怎么发现</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>确实没人付，被关掉了</td><td>关单 + 后续查单确认</td></tr>
+        <tr><td>在关之前付掉了</td><td>回调，或者下一轮查单</td></tr>
+        <tr><td>还在处理中</td><td>查单返回处理中，继续等</td></tr>
+      </tbody>
+    </table>
+
+    <p>所以这个系统里有一条隐含的规矩：</p>
+
+    <blockquote>
+      「时间到了」只能触发一次<strong>检查</strong>，<br>
+      不能直接写一个<strong>结论</strong>。
+    </blockquote>
+
+    <p>因为时间是本地判断，而事实在外部。</p>
+
+    <p>这条规矩可以推广得更大一点：<strong>凡是本地能算出来、而外部也有权威答案的东西，本地算出来的那个只能用来「决定要不要去问」，不能用来「下结论」。</strong></p>
+
+    <p>过期是一个例子。金额校验是另一个（第 21 篇）。</p>
+
+    <h2>六、UNKNOWN 的重试顺序</h2>
+
+    <p>最后一个具体的坑：主扫的二维码过期了，要重新生成一个。</p>
+
+    <p>正常流程是「重新预下单」。而在 <code>UNKNOWN</code> 的订单上，这个动作之前有一个顺序不能反：</p>
+
+    <pre><code>① 先查单，确认没有付款
+② 再用同一个订单号重新预下单</code></pre>
+
+    <h3>反了会怎样</h3>
+
+    <p>假设先预下单、后查单。</p>
+
+    <p>顾客其实<strong>已经为第一笔付过款</strong>了，只是通知还在路上。而你已经生成了第二笔的二维码，交给了他。</p>
+
+    <p>于是这位顾客手里有两个能付款的码，指向同一张账单。他付了第二个——</p>
+
+    <p>而这笔钱，会撞上账单的「已收不能超过应收」那条约束（第 15 篇）。运气好的话被挡住，运气不好的话，账单被结清之后又来了一笔。</p>
+
+    <h3>为什么用同一个订单号</h3>
+
+    <p>因为渠道那边是按订单号做幂等的。</p>
+
+    <p>用同一个号重新预下单，在它眼里就是「这单还是那单，给我一个新码」。而换一个号，在它眼里就是<strong>一笔全新的交易</strong>——两笔交易，两笔都可能被付。</p>
+
+    <p>这也是第 20 篇说的「单号从 requestId 派生」在另一个场景下的兑现：<strong>只要 requestId 不变，重试就永远是同一笔。</strong></p>
+
+    <h3>这一步其实同时是收敛和重试</h3>
+
+    <p>它有点特殊：</p>
+
+    <ul>
+      <li>作为<strong>收敛</strong>，它要先把状态搞清楚（查单）</li>
+      <li>作为<strong>重试</strong>，它要在搞清楚之后重新发起（预下单）</li>
+    </ul>
+
+    <p>而这两个动作的顺序，就是整篇的核心：<strong>先确认事实，再决定动作。</strong></p>
+
+    <h2>七、定时任务本身怎么不成为故障源</h2>
+
+    <p>最后说那条兜底的路径——定时查单——它自己是怎么被设计的。</p>
+
+    <p>因为它有一个别的路径没有的特点：<strong>它面对的是积压。</strong></p>
+
+    <p>而积压里本来就有各种异常数据：卡了很久的单、渠道已经下线的单、金额对不上的单。所以这条路径必须<strong>比别的都宽容</strong>。</p>
+
+    <h3>三层隔离</h3>
+
+    <p>扫的顺序是：渠道 → 门店 → 订单。</p>
+
+    <p>而任何一层抛异常，只<strong>计数</strong>，不中断。</p>
+
+    <ul>
+      <li>一家店的数据库连不上——跳过这家，继续下一家</li>
+      <li>一笔单的数据有问题——跳过这笔，继续下一笔</li>
+      <li>一个渠道整体失败了——继续下一个渠道</li>
+    </ul>
+
+    <p>为什么要这么宽？因为如果第一笔异常就中断，那么<strong>一个坏数据可以把整轮任务废掉</strong>——而那意味着所有店的所有订单，这一分钟都没有被推进。</p>
+
+    <h3>租户上下文必须成对</h3>
+
+    <p>第 10 篇说过，租户上下文是 ThreadLocal 存的，而它在 job 里<strong>没有拦截器兜底</strong>。</p>
+
+    <p>所以这个任务里必须手工做两件事：</p>
+
+    <pre><code>循环每一家店：
+    TenantContextHolder.set(hotelCd)
+    OperatorContextHolder.set("SYSTEM-JOB")
+    try {
+        …处理这家店的订单…
+    } finally {
+        clear()   ← 必须清
+    }</code></pre>
+
+    <p>而 <code>finally</code> 里的清理不是可选的。因为线程是从池里复用的，漏清一次，<strong>下一个店的请求就会写到上一家店的库里去</strong>——而它不会报错。</p>
+
+    <p>这是第 10 篇那三个「不报错的坑」之一，而它在定时任务里比在 web 请求里更危险：web 请求还有拦截器兜底，job 里什么都没有。</p>
+
+    <h3>失败要能被看见</h3>
+
+    <p>任务跑完之后，只要有任何一个失败，就返回<strong>失败码</strong>，让调度平台去告警。</p>
+
+    <p>而不是「跑完了就算成功」。</p>
+
+    <p>这一条看起来是小事，而它决定了这个兜底机制到底有没有用：一个安静地失败着的兜底任务，和一个不存在没有区别——甚至更糟，因为你会以为它在工作。</p>
+
+    <h3>整体跳过的情况</h3>
+
+    <p>还有一种情况要单独处理：如果<strong>一个渠道都没有启用</strong>（比如本地环境、或者线上把所有渠道都关了），这个任务应该直接返回「跳过」，而不是报错。</p>
+
+    <p>因为「没有渠道要扫」是一个正常的配置状态，不是故障。</p>
+
+    <p>这个区分很小，而它很重要：把正常状态报成故障，会让你对告警脱敏——而一旦脱敏，真正的那次你也不会看。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>三条路里，回调是最特殊的一条。</p>
+
+    <p>它特殊在两个地方：它是一个<strong>没有租户头的入口</strong>——渠道不知道你有什么门店；而它要回答的问题也不是「成功还是失败」，是<strong>「要不要再来一次」</strong>。</p>
+
+    <p>下一篇讲回调：验签、设租户的顺序，以及那句应答到底在说什么。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
