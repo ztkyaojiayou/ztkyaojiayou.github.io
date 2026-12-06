@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>渠道的接入：端口、适配器与商户配置 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="适配器的边界是「协议翻译」，不是「业务判断」。而这个边界，是由端口契约里那组返回值划出来的——把它划成异常，边界就没了。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>渠道的接入——端口、适配器与商户配置</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 20 篇</div>
+
+    <div class="takeaway">
+      <p>接一个支付渠道，技术上不复杂：调几个接口、收几个回调、翻译几个状态码。</p>
+      <p>复杂的是<strong>边界划在哪</strong>——适配器该管到哪一步为止，哪些判断必须留在外面。而这个边界，不是靠文档约定出来的，是靠<strong>端口契约里那组返回值</strong>划出来的。</p>
+      <p>把它划成「成功 / 抛异常」，边界就没了：适配器内部的一切都会从异常类型里漏出去。</p>
+      <p>把它划成一组有限状态，边界才立得住：适配器只翻译协议，不替业务做判断。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先看一个支付请求落在哪</h2>
+
+    <p>收银员点「结账」，选一个支付方式，钱开始动。而在这套系统里，「钱开始动」有<strong>四条完全不同的路</strong>。</p>
+
+    <p>入口只有一个：</p>
+
+    <pre><code>POST /api/pos/bills/{billId}/payments
+
+{
+  "requestId": "3f9a……",      // 幂等键，第 17 篇
+  "payType":   "CHANNEL",      // CASH / ROOM_CHARGE / TEAM / CHANNEL
+  "amount":    268.00,
+  "channelCd": "C1",           // 走渠道时必填
+  "authCode":  "1345……",       // 顾客出示的付款码，走渠道时必填
+  "product":   "BSCAN"         // BSCAN 被扫 / NATIVE 主扫
+}</code></pre>
+
+    <p>而它进门之后的第一个动作，是分流：</p>
+
+    <pre><code>if (payType == CHANNEL) {
+    if (product == NATIVE)           → 400，主扫不走这个接口
+    if (渠道已开启)                   → 新端口：订单表 + 渠道适配器
+    else                             → 旧端口：mock / noop 账本
+}
+if (payType == TEAM && PMS 开启)         → 团队挂账
+if (payType == ROOM_CHARGE && PMS 开启)  → 客房挂账
+else                                     → 本地落账（现金、noop 挂账）</code></pre>
+
+    <p>四条路，看起来很平。而它们对「失败」的理解完全不同：</p>
+
+    <ul>
+      <li><strong>现金</strong>——没有外部系统，失败就是本地事务失败</li>
+      <li><strong>挂账</strong>——同步调 PMS，超时即结果未知，但对方是一台你自己的机器</li>
+      <li><strong>渠道</strong>——异步、有回调、可能几秒后才出结果，而且那个结果你收不到也正常</li>
+      <li><strong>mock / noop</strong>——根本没有外部系统，只是为了让流程能跑通</li>
+    </ul>
+
+    <figure>
+      <svg viewBox="0 0 960 360" role="img" aria-label="一次支付请求的五条分流路径">
+        <text x="40" y="28" font-size="12" fill="#2c3e50">一个入口，五条路——它们对「失败」的理解完全不同</text>
+
+        <rect x="40" y="52" width="170" height="272" rx="8" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="125" y="176" text-anchor="middle" font-size="10" fill="#2c3e50">POST /payments</text>
+        <text x="125" y="196" text-anchor="middle" font-size="9" fill="#8a9199">校验 → 分流</text>
+
+        <path d="M210,76 L568,76" stroke="#c9cfd8" stroke-width="1.2" marker-end="url(#a1)"/>
+        <text x="230" y="80" font-size="9" fill="#5a6068">CASH</text>
+        <rect x="580" y="54" width="330" height="44" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="600" y="72" font-size="9" fill="#5a6068">本地落账</text>
+        <text x="600" y="88" font-size="8" fill="#8a9199">无外部系统，失败即事务失败</text>
+
+        <path d="M210,132 L568,132" stroke="#c9cfd8" stroke-width="1.2" marker-end="url(#a1)"/>
+        <text x="230" y="136" font-size="9" fill="#5a6068">ROOM_CHARGE / TEAM</text>
+        <rect x="580" y="110" width="330" height="44" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="600" y="128" font-size="9" fill="#2c3e50">PMS 过账</text>
+        <text x="600" y="144" font-size="8" fill="#8a9199">同步、fail-close，对方是自己的机器</text>
+
+        <path d="M210,188 L568,188" stroke="#3f9a63" stroke-width="1.4" marker-end="url(#a2)"/>
+        <text x="230" y="192" font-size="9" fill="#3f9a63">CHANNEL · BSCAN · 渠道已启用</text>
+        <rect x="580" y="166" width="330" height="44" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="600" y="184" font-size="9" fill="#3f9a63">新端口 PaymentGateway</text>
+        <text x="600" y="200" font-size="8" fill="#8a9199">订单表 + 六态返回值</text>
+
+        <path d="M210,244 L568,244" stroke="#e0b877" stroke-width="1.2" marker-end="url(#a3)"/>
+        <text x="230" y="248" font-size="9" fill="#c5851a">CHANNEL · BSCAN · 渠道未启用</text>
+        <rect x="580" y="222" width="330" height="44" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="600" y="240" font-size="9" fill="#c5851a">旧端口 ChannelClient</text>
+        <text x="600" y="256" font-size="8" fill="#8a9199">mock / noop 账本，只有两态</text>
+
+        <path d="M210,300 L568,300" stroke="#3f9a63" stroke-width="1.4" marker-end="url(#a2)"/>
+        <text x="230" y="304" font-size="9" fill="#3f9a63">CHANNEL · NATIVE</text>
+        <rect x="580" y="278" width="330" height="44" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="600" y="296" font-size="9" fill="#3f9a63">主扫预下单</text>
+        <text x="600" y="312" font-size="8" fill="#8a9199">先出码、后付款，同样走订单表</text>
+
+        <text x="40" y="348" font-size="11" fill="#2c3e50">绿色的三条是新端口，琥珀色那条是旧端口——两者的差别不在功能，在能不能表达「未知」。</text>
+
+        <defs>
+          <marker id="a1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#c9cfd8"/>
+          </marker>
+          <marker id="a2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+          <marker id="a3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#e0b877"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>同一个入口，后面是五个完全不同的外部世界</figcaption>
+    </figure>
+
+    <p>这四条路的差别太大了，大到不能用一个方法写完。所以它们被拆成了若干个「端口」（port）——每个端口对应一类外部世界，而适配器去实现它。</p>
+
+    <p>而这里有一个不那么显眼的事实：<strong>渠道这一类里，同时存在两套端口</strong>。一套是老的，一套是新的，都还在用。</p>
+
+    <p>这个「两套并存」不是没清理干净，它本身就是这一篇要讲的东西。</p>
+
+    <h2>二、为什么要有端口</h2>
+
+    <h3>旧端口长什么样</h3>
+
+    <p>最早那套抽象的接口大概是这样：</p>
+
+    <pre><code>public interface ChannelClient {
+    boolean isEnabled();
+    void pay(...);                               // 失败抛异常
+    void refund(...);                            // 失败抛异常
+    List&lt;Payment&gt; listPayments(bizDate, outletCd);
+    List&lt;Refund&gt;  listRefunds(bizDate, outletCd);
+}</code></pre>
+
+    <p>它有三个问题，而三个问题其实是同一个问题的三种表现。</p>
+
+    <p><strong>一，它只有两态。</strong>方法返回 <code>void</code>，失败就抛异常。于是「成功」和「失败」之外，没有第三个位置放<strong>结果未知</strong>。</p>
+
+    <p>而支付里最重要的恰恰就是那个第三态。渠道调超时了、网关返回 503、网络中断在半路——这时候钱到底扣没扣，你现场是不知道的。</p>
+
+    <p>如果把这种情况归到「失败」里，调用方就会去重试；而重试可能造成第二笔扣款。</p>
+
+    <p>所以这套旧端口必须配一句话来打补丁：<strong>超时视为「结果未知」，必须用同一个单号重试，禁止换号。</strong></p>
+
+    <p>这句话是对的，但它是一句<strong>注释</strong>，不是接口的一部分。</p>
+
+    <h3>二，异常类型会泄漏实现</h3>
+
+    <p>用了异常建模失败，紧接着就有第二个问题：调用方开始依赖「抛的是什么异常」。</p>
+
+    <p>渠道 A 超时抛 A 的超时异常，渠道 B 超时抛 B 的超时异常，第三个渠道干脆抛一个运行时异常。于是上层代码里出现了一串 <code>catch</code>，而 <code>catch</code> 的顺序和分类，全都是按<strong>具体渠道</strong>写的。</p>
+
+    <p>这就是漏。端口存在的意义是「调用方不知道后面是谁」，而一旦调用方开始按异常类型分支，它就已经知道了。</p>
+
+    <p>更麻烦的是，这个漏是<strong>慢慢漏的</strong>。第一个渠道接完没问题；第二个渠道接的时候，为了「处理一下它特有的报错」，加了一个 catch；第三个渠道接的时候，又加一个。半年后回头看，这个抽象已经名存实亡。</p>
+
+    <h3>三，新形态加不进去</h3>
+
+    <p>旧端口只有「付款」一个动作，因为它假设所有渠道都是<strong>被扫</strong>：顾客把付款码给你，你调一次接口，当场出结果。</p>
+
+    <p>而后来出现了<strong>主扫</strong>：系统生成一个二维码，顾客自己扫。这时候流程变成「先预下单拿码 → 顾客扫 → 等结果」，接口就不够用了。</p>
+
+    <p>硬塞进去也行——把 <code>pay</code> 的返回类型从 <code>void</code> 改成「结果对象」，再在里面加一个 <code>codeUrl</code> 字段。而那等于把两个不同的协议压进一个方法里，然后靠 <code>if</code> 区分。</p>
+
+    <h3>新端口：把结果做成返回值</h3>
+
+    <p>于是有了第二套：</p>
+
+    <pre><code>public interface PaymentGateway {
+    String         channelCd();
+    GatewayResult  pay(PayCommand cmd);              // 被扫
+    GatewayResult  precreate(PrecreateCommand cmd);  // 主扫：出码
+    GatewayResult  query(String outTradeNo, ChannelMerchantDTO m);
+    RefundResult   refund(RefundCommand cmd);
+    CloseResult    close(String outTradeNo, ChannelMerchantDTO m);
+}</code></pre>
+
+    <p>最关键的一条写在契约上：</p>
+
+    <blockquote>
+      适配器<strong>不抛业务异常</strong>。<br>
+      所有结果——包括失败、包括未知——都是返回值。
+    </blockquote>
+
+    <p>返回值是一组<strong>有限状态</strong>：</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>含义</th><th>调用方该做什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>SUCCESS</strong></td><td>明确成功</td><td>落账</td></tr>
+        <tr><td><strong>USERPAYING</strong></td><td>顾客正在输密码</td><td>等，或者查</td></tr>
+        <tr><td><strong>NOTPAY</strong></td><td>明确未支付</td><td>等，或者关</td></tr>
+        <tr><td><strong>CLOSED</strong></td><td>已关闭</td><td>结束</td></tr>
+        <tr><td><strong>PAYERROR</strong></td><td>明确失败（余额不足、码过期）</td><td>换方式，别重试</td></tr>
+        <tr><td><strong>UNKNOWN</strong></td><td><strong>说不清</strong></td><td><strong>用同一个单号查</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>第三列是重点：<strong>这六个状态不是为了记录，是为了决定下一步。</strong>每一个状态对应一种确定的动作，而这个动作不再依赖「后面是哪家渠道」。</p>
+
+    <h3>两套端口的对比</h3>
+
+    <table>
+      <thead>
+        <tr><th></th><th>旧端口</th><th>新端口</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>失败怎么表达</strong></td><td>异常</td><td><strong>返回值</strong></td></tr>
+        <tr><td><strong>有没有「未知」</strong></td><td>没有，只能靠注释约定</td><td><strong>有，是一个显式状态</strong></td></tr>
+        <tr><td><strong>调用方能否感知渠道</strong></td><td>能——按异常类型分支</td><td><strong>不能</strong></td></tr>
+        <tr><td><strong>支撑主扫</strong></td><td>塞不进去</td><td>有独立的 <code>precreate</code></td></tr>
+        <tr><td><strong>现在还在用吗</strong></td><td>在——mock / noop 走它</td><td>是主路径</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行值得说一句：<strong>为什么旧端口没删。</strong></p>
+
+    <p>因为它服务的是一类<strong>没有真实渠道</strong>的场景——本地演示、单测、以及渠道整体关闭时的降级。这些场景里「结果未知」根本不会发生，两态就够了。</p>
+
+    <p>而如果硬把它们并到新端口里，新端口就得多出一堆「这个渠道永远只返回成功或失败」的特例。为了统一而制造特例，是划不来的。</p>
+
+    <blockquote>
+      两套端口并存不是妥协，<br>
+      是承认这两类外部世界本来就不一样。
+    </blockquote>
+
+    <h2>三、六个方法，每个都在回答一个协议问题</h2>
+
+    <h3>channelCd()：适配器的身份</h3>
+
+    <p>它是路由键。所有适配器都被注册成 bean，启动时按 <code>channelCd()</code> 建一张 Map，请求进来按渠道码取。</p>
+
+    <p>这件事看起来微不足道，而它决定了「加一个渠道要不要改路由代码」——不需要。加一个实现类就是加一个渠道，路由那一行永远不动。</p>
+
+    <h3>pay：被扫</h3>
+
+    <p>顾客出示付款码，你拿着它去调渠道，当场出结果。<code>authCode</code> 是<strong>一次性</strong>的——用过就废，而且它本质上是一串短期凭证。</p>
+
+    <p>所以它<strong>不落库</strong>。落库会扩大泄露面，而它对你的业务也没有任何留存价值：事后的凭证是渠道交易号，不是付款码。</p>
+
+    <h3>precreate：主扫，为什么不跟 pay 合并</h3>
+
+    <p>因为它回答的<strong>不是一个问题</strong>。</p>
+
+    <p><code>pay</code> 问的是「这笔钱扣了吗」，答案是一组交易状态。而 <code>precreate</code> 问的是「这个码给我了吗」，答案是一个二维码链接——至于钱扣没扣，此刻还不知道。</p>
+
+    <p>合并成一个方法，返回值就得同时容纳「交易状态」和「二维码」两个不相干的东西，而其中总有一个是空的。</p>
+
+    <p>还有一个实际差别：<code>precreate</code> 可以被<strong>重复调用</strong>。顾客的二维码过期了，重新生成一个就行，这不算「重试一笔支付」。而 <code>pay</code> 的重试，得当成一件很严肃的事来对待。</p>
+
+    <h3>query：收敛的唯一手段</h3>
+
+    <p>这个方法是整条链路的兜底。</p>
+
+    <p>回调可能丢、可能乱序、可能压根没配；同步返回可能超时。而 <code>query</code> 是唯一一个<strong>不依赖对方主动通知</strong>的手段——你直接去问事实。</p>
+
+    <p>所以它的语义要特别清楚：<strong>它必须幂等，而且必须能回答「这笔到底存不存在」。</strong>查一个不存在的单号，要返回「不存在」，而不是抛异常——因为「不存在」本身就是一个有意义的答案。</p>
+
+    <h3>refund：钱出去</h3>
+
+    <p>和 <code>pay</code> 是对称的，但不完全对称：它可以<strong>部分</strong>，而且失败之后不能简单重试（第 25 篇会展开）。</p>
+
+    <p>这里只强调一点：<code>refund</code> 的单号必须由调用方给，不能由适配器生成。理由和支付一样——重试时必须是同一个号。</p>
+
+    <h3>close：它不是 pay 的逆操作</h3>
+
+    <p>这一条最容易被误解。</p>
+
+    <p><code>close</code> 的意思是「让这笔交易<strong>不能再付</strong>」，它<strong>不退钱</strong>。所以它和退款是两件完全不同的事，只是名字听起来像一对。</p>
+
+    <p>更微妙的是它的失败语义：<strong>关单失败，不代表支付失败。</strong></p>
+
+    <p>如果关单超时了，那这笔交易现在是什么状态？不知道。它可能已经关了，也可能还开着，顾客下一秒就可能扫进来。这时候唯一正确的动作是——<strong>记下来，下一轮再查</strong>，而不是把它判成失败。</p>
+
+    <blockquote>
+      关单的目的是「以后不能付」，<br>
+      而不是「证明它没付过」。<br>
+      所以关不掉，什么也没证明。
+    </blockquote>
+
+    <h3>那个看起来多余的 merchant 参数</h3>
+
+    <p>六个方法里有四个带着 <code>ChannelMerchantDTO</code>。为什么适配器不能自己去找配置？</p>
+
+    <p>因为<strong>每家店一套商户号</strong>。</p>
+
+    <p>这是一个多租户系统（第 9 篇），而这个特征在这里体现得最尖锐：几十上百家门店，可能分别绑在不同的商户主体下，各有一套 appId、商户号、密钥、证书。适配器如果持有配置，它就只能服务一家。</p>
+
+    <p>所以规矩是：<strong>适配器是单例的无状态翻译器，配置从外面传进来。</strong></p>
+
+    <p>这条规矩还有一个副作用是好的：适配器变成纯函数的样子，输入是协议参数，输出是协议结果——它变得容易测，也容易看出它到底做了什么。</p>
+
+    <h2>四、配置放在哪：两层，两件事</h2>
+
+    <p>渠道配置被拆成<strong>两层</strong>，因为它们管的是两件不同的事。</p>
+
+    <h3>第一层：全局开关</h3>
+
+    <pre><code>pos:
+  channel:
+    mode: noop          # noop | mock | wechat | alipay | live
+    order-expire-minutes: 5
+    sync-delay-seconds: 30
+    sync-query-interval-seconds: 10
+    sync-batch-size: 50</code></pre>
+
+    <p><code>mode</code> 是一个<strong>白名单</strong>：填了哪个渠道，哪个才真正启用；填 <code>live</code> 则全开；填 <code>noop</code> 则全关。</p>
+
+    <p>有些人会觉得这样太笨——为什么不给每个渠道一个 <code>enabled</code> 开关？</p>
+
+    <p>因为白名单和开关的方向不一样：</p>
+
+    <ul>
+      <li><strong>开关</strong>的默认是「关」，但每加一个渠道就要记得去加一个开关——加漏了也不会有人发现</li>
+      <li><strong>白名单</strong>的默认是「不开」，新适配器接进来，<strong>不改配置就不会生效</strong>——漏配的后果是「用不了」，而不是「悄悄用上了」</li>
+    </ul>
+
+    <p>而这个差别在这里特别重要：一个新渠道如果被误启用，它不是报错，是<strong>真的去扣钱</strong>。</p>
+
+    <p>默认 <code>noop</code> 还有一层考虑。<code>noop</code> 是 fail-close——渠道不可用，支付直接失败，而不是假装成功。因为「钱没收到却记成功」这件事，比「支付失败让顾客换现金」严重得多。</p>
+
+    <h3>第二层：每店的商户配置</h3>
+
+    <p>放在控制库的一张表里——注意是<strong>控制库</strong>，不是某个门店的 schema。因为它要在「还不知道是哪家店」的时候就能查（比如回调进来的时候）。</p>
+
+    <table>
+      <thead>
+        <tr><th>字段</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>hotel_cd / channel_cd</code></td><td>哪家店的哪个渠道</td></tr>
+        <tr><td><code>mode</code></td><td>直连 / 服务商模式</td></tr>
+        <tr><td><code>app_id</code></td><td>应用标识</td></tr>
+        <tr><td><code>mch_id / sub_mch_id</code></td><td>商户号 / 子商户号</td></tr>
+        <tr><td><code>merchant_serial_no</code></td><td>证书序列号</td></tr>
+        <tr><td><code>merchant_private_key_cipher</code></td><td>商户私钥（<strong>密文</strong>）</td></tr>
+        <tr><td><code>api_v3_key_cipher</code></td><td>接口密钥（<strong>密文</strong>）</td></tr>
+        <tr><td><code>platform_cert_cipher</code></td><td>平台证书 / 对方公钥（<strong>密文</strong>）</td></tr>
+        <tr><td><code>notify_url</code></td><td>回调地址</td></tr>
+        <tr><td><code>status</code></td><td>ACTIVE / DISABLED</td></tr>
+        <tr><td><code>cert_expire_at</code></td><td>证书到期时间</td></tr>
+      </tbody>
+    </table>
+
+    <h3>那个看起来多余的默认值</h3>
+
+    <p>唯一键是 <code>(channel_cd, mch_id, sub_mch_id)</code>。</p>
+
+    <p>而 <code>sub_mch_id</code> 在直连模式下<strong>根本不存在</strong>。直觉上它应该可以空着——而数据库里唯一索引对 <code>NULL</code> 的处理是「每个 NULL 都不相等」，于是「同一家店重复插两条」这件事就挡不住了。</p>
+
+    <p>所以它被定义成 <code>NOT NULL DEFAULT ''</code>：没有子商户号时存一个空串，唯一键就能正常工作。</p>
+
+    <p>这是一个很小的设计，而它值得单独说一句，因为<strong>「唯一约束在 NULL 面前会失效」是这个数据库最常见的坑之一</strong>，而它通常在被踩过一次之后才被记住。</p>
+
+    <h3>密钥只存密文</h3>
+
+    <p>三列密钥全部以 <code>_cipher</code> 结尾，存的是 AES-256-GCM 密文，主密钥来自另一个配置项，不在这张表里。</p>
+
+    <p>分层的意思很简单：<strong>拿到这张表的备份，拿不到密钥；拿到配置文件的密钥，也没有密文。</strong>两样都要，才能读出明文，而这两样在不同的地方、由不同的人管。</p>
+
+    <p>还有一条：这个 DTO 的 <code>toString()</code> 被重写过，把密钥字段剔掉了。因为最容易发生的泄露不是被人攻击，是<strong>有人顺手打了一行日志</strong>。</p>
+
+    <h3>一列两义</h3>
+
+    <p>最后说一个真实的兼容痕迹：<code>platform_cert_cipher</code> 这一列，在两个渠道里含义不同——一个是「平台证书」，一个是「对方公钥」。</p>
+
+    <p>为什么不拆成两列？因为拆列意味着 DDL 变更、数据迁移、以及两个渠道各自空着一列。而它们本质上是同一件事：<strong>「用来验证对方消息的那把材料」</strong>。</p>
+
+    <p>这是个可以接受的复用，但它必须写清楚——<strong>同一列在不同渠道下含义不同，是那种"不写注释半年后没人敢动"的设计。</strong></p>
+
+    <h2>五、四个查找方法，四种语义</h2>
+
+    <p>同一张配置表，四个查询入口。而它们对「这条配置能不能用」的判断<strong>各不相同</strong>——这是这一节真正的重点。</p>
+
+    <table>
+      <thead>
+        <tr><th>方法</th><th>用在什么地方</th><th>要求 ACTIVE 吗</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>findForPay</code></td><td>发起一笔支付</td><td><strong>必须</strong>，且密钥要完整</td></tr>
+        <tr><td><code>findForNotify</code></td><td>回调路由（带商户号）</td><td><strong>不要求</strong></td></tr>
+        <tr><td><code>findForNotifyByAppId</code></td><td>回调路由（只带应用号）</td><td><strong>不要求</strong></td></tr>
+        <tr><td><code>findByHotel</code></td><td>查单、退款</td><td><strong>不要求</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>第一行很好理解：要收钱，配置当然得是好的。</p>
+
+    <p>而下面三行为什么不要求？因为它们处理的都是<strong>已经发生的事情</strong>。</p>
+
+    <p>想想这个场景：某家店的商户号因为风控被停用了。而在停用之前，顾客刚刚付了一笔——支付成功了，回调正在路上。</p>
+
+    <p>如果回调因为这行配置是 <code>DISABLED</code> 就拒绝处理，那这笔钱就<strong>收进来了，但系统不知道</strong>。顾客的手机上显示扣款成功，而账单上这笔钱不存在。</p>
+
+    <p>退款同理：商户被停用了，那之前收的钱就不退了吗？显然不行。</p>
+
+    <blockquote>
+      <code>DISABLED</code> 拦的是<strong>新交易</strong>，<br>
+      不是<strong>已经发生的那笔钱</strong>。
+    </blockquote>
+
+    <p>这个区分很细，而它决定了「停用」这个运维动作到底安不安全。如果停用会连带让在途的钱处理不了，那运维在紧急情况下就不敢按这个按钮——而一个不敢用的开关，等于没有。</p>
+
+    <h3>还有一个细节：密钥完整性</h3>
+
+    <p><code>findForPay</code> 除了要求 ACTIVE，还要求相关密钥都在。因为缺少密钥的配置能查出来，但用到一半会失败——而在支付链路上「用到一半失败」，通常意味着已经调了外部接口。</p>
+
+    <p>所以宁可<strong>在调外部之前就失败</strong>。这是整条链路上反复出现的一条：<strong>能提前挡住的，不要在中间挡。</strong></p>
+
+    <h2>六、适配器只做翻译</h2>
+
+    <p>回到这一篇的核心论点。适配器到底做什么？</p>
+
+    <p>三件事，只有三件。</p>
+
+    <h3>一，状态码翻译</h3>
+
+    <p>渠道给你一个状态，你把它翻成端口里的六个之一。</p>
+
+    <p>听起来简单，实际最难的是<strong>「哪些码算未知」</strong>。而这个判断有明确的原则：<strong>只有确定没扣款的，才算失败；其余一律未知。</strong></p>
+
+    <p>比如一个「系统繁忙」的返回，它可能意味着「没处理」，也可能意味着「处理了但回包失败」。这种码，翻成 <code>UNKNOWN</code>。而「余额不足」「付款码已过期」这种，是可以确定的——翻成 <code>PAYERROR</code>。</p>
+
+    <p>翻错的后果是不对称的：把成功翻成未知，最多多查几次；把未知翻成失败，可能重试后扣两次钱。</p>
+
+    <h3>二，字段映射</h3>
+
+    <p>各个渠道的字段名、结构、嵌套层级都不一样。这一层是纯体力活，而它的价值在于：<strong>把「不一样」关在一个类里。</strong></p>
+
+    <p>如果这层没做，那这些差异会散到业务代码里——然后每接一个渠道，业务代码就要改一次。</p>
+
+    <h3>三，单位与时区换算</h3>
+
+    <p>这一类差异最隐蔽，也最容易出事故。</p>
+
+    <ul>
+      <li><strong>金额单位</strong>：一个渠道要「分」（整数），另一个要「元」（两位小数的字符串）</li>
+      <li><strong>时间格式</strong>：一个是带时区的标准时间串，另一个是不带时区的「墙上时间」</li>
+    </ul>
+
+    <p>换算的规矩是<strong>不做四舍五入</strong>：转成分时如果出现三位小数，直接抛错。</p>
+
+    <p>为什么这么严？因为「多出三位小数」说明上游算错了。四舍五入会把这个错误抹平，然后这笔钱就以一个「看起来正常」的数额被扣掉了。</p>
+
+    <p>时区同理：不带时区的时间，必须先按对方的时区解释，再换算到服务器时区。而如果容器跑在 UTC 上，这里少一步就是<strong>八小时的偏差</strong>——足够让一笔「今天」的单子变成「昨天」。</p>
+
+    <h3>还有一样：单号怎么来</h3>
+
+    <p>渠道单号不是随机生成的，是<strong>从 requestId 派生</strong>出来的：</p>
+
+    <pre><code>outTradeNo = 渠道前缀 + sha256(requestId).substring(0, 30)</code></pre>
+
+    <p>为什么要派生，不直接拼一个时间戳加随机数？</p>
+
+    <p>因为<strong>同一个 requestId 必须永远落到同一个渠道单号上</strong>。</p>
+
+    <p>想想重试的场景：第一次调超时了，你不知道结果；重试时必须让渠道认出来「这是同一笔」。而渠道认的依据就是单号——单号变了，在渠道眼里这就是一笔新的支付。</p>
+
+    <p>而如果直接拿 requestId 当单号呢？也行，但 requestId 可能包含渠道不接受的字符，或者超长。所以走一遍哈希，长度固定、字符集安全，而<strong>确定性不变</strong>。</p>
+
+    <blockquote>
+      重试能安全进行的前提，<br>
+      是「第二次和第一次长得一模一样」。
+    </blockquote>
+
+    <h2>七、新增一个渠道，要动十一个地方</h2>
+
+    <p>把前面这些收起来，接一个新渠道要做的事是这样一张清单：</p>
+
+    <ol>
+      <li>实现 <code>PaymentGateway</code>：六个方法</li>
+      <li>SDK 装配工厂：按商户缓存客户端，缓存键里要含密钥指纹</li>
+      <li>协议翻译类：状态码、字段、金额单位、时区</li>
+      <li><code>mode</code> 白名单加一个分支——不加就永远不启用</li>
+      <li>证书到期检查的已知渠道列表</li>
+      <li>单号前缀</li>
+      <li>异步回调：Controller + Service，且路径<strong>不能放在租户拦截器覆盖的范围内</strong></li>
+      <li>商户配置的「必需密钥」判定（不同渠道要的材料不一样）</li>
+      <li>控制库里插一行配置：商户号、密钥密文、回调地址、证书到期时间</li>
+      <li>前端支付方式下拉加一项</li>
+      <li>测试：状态码翻译的边界、金额单位的边界</li>
+    </ol>
+
+    <p>十一步，听起来不少。而它真正的价值在于<strong>这个清单里没有一条是「改业务代码」</strong>。</p>
+
+    <p>没有一步是「改支付服务」，没有一步是「改账单」，没有一步是「改状态机」。这就是端口划对了的样子——<strong>扩展点集中在适配器一侧，业务一侧不动。</strong></p>
+
+    <p>反过来，如果接第三个渠道的时候发现要改业务代码，那说明端口漏了。而漏的地方通常很具体：某个「只有这家渠道才有」的场景，被硬塞进了一个通用参数里。</p>
+
+    <h3>最后一步值得单说：回调的路径</h3>
+
+    <p>第 7 步那个括号里的话，是这条清单上唯一一个<strong>会让人踩坑</strong>的地方。</p>
+
+    <p>常规接口都在租户拦截器覆盖的路径下——请求头带门店标识，拦截器据此切库。而回调是渠道发来的，它<strong>不知道你有什么门店</strong>，也不会带那个请求头。</p>
+
+    <p>所以回调必须走另一条路径，绕开拦截器。而绕开之后，租户上下文得<strong>自己设</strong>——从商户配置里反查出这家店，然后手工设进去。</p>
+
+    <p>这个顺序有讲究，下一篇展开。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>端口和配置讲完了，下一件事是：钱进来的时候，状态是怎么被推着往前走的。</p>
+
+    <p>下一篇讲订单先行——为什么必须先建一张单，再去调渠道；为什么渠道调用必须在事务外；以及为什么整个系统里只有<strong>一个地方</strong>能把一笔钱记成「已收」。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
