@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>深分页与存储演进：offset 463ms、游标 5ms，以及一年后 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="翻页的性能问题，本质是「跳过」的代价——OFFSET n 的语义就是扫 n 行再丢掉 n 行。而存储演进要问的是另一件事：你的瓶颈在平均店还是头部店。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>深分页与存储演进——offset 463ms、游标 5ms，以及一年后</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 34 篇</div>
+
+    <div class="takeaway">
+      <p>翻页的性能问题，本质是<strong>「跳过」的代价</strong>——<code>OFFSET n</code> 的语义不是「跳到第 n 行」，是「扫 n 行，然后丢掉」。</p>
+      <p>而存储演进要回答的是另一个问题：<strong>你的瓶颈在平均店，还是在头部店</strong>。这两个答案完全不同。</p>
+      <p>所以这一篇是两件事：一个<strong>必答的技术题</strong>，和一个<strong>不该早答的判断题</strong>。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先把两个数字摆出来</h2>
+
+    <p>同一张账单表，同样的每页 20 条，两种分页方式：</p>
+
+    <table>
+      <thead>
+        <tr><th>请求</th><th>耗时</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>offset 第 1 页</td><td><strong>61 ms</strong></td></tr>
+        <tr><td>offset 第 1,000 页</td><td>68 ms</td></tr>
+        <tr><td>offset 第 5,000 页</td><td><strong>384 ms</strong></td></tr>
+        <tr><td>offset 第 9,000 页</td><td><strong>463 ms</strong></td></tr>
+        <tr><td><strong>游标分页</strong></td><td><strong>4.7 ms</strong>（与页深无关）</td></tr>
+      </tbody>
+    </table>
+
+    <p>环境是 18 万账单、90 万条明细。上表全部来自同一轮压测、同一个数据集、同样的每页 20 条。</p>
+
+    <p>最后两行放在一起看：<strong>近百倍</strong>。而它们查的是同一张表，返回的是同样 20 条。</p>
+
+    <p>所以问题不在数据量，也不在索引——在<strong>页深</strong>。</p>
+
+    <h2>二、OFFSET 的语义就是「扫了再丢」</h2>
+
+    <p>先看这句 SQL：</p>
+
+    <pre><code>SELECT * FROM pos_bill
+ WHERE outlet_cd = ?
+ ORDER BY biz_date DESC, id DESC
+ LIMIT 20 OFFSET 180000</code></pre>
+
+    <p>它的字面意思不是「跳到第 180,000 行」。而是：</p>
+
+    <blockquote>
+      取出 <strong>180,020</strong> 行，<br>
+      然后丢掉前 <strong>180,000</strong> 行，<br>
+      把剩下的 20 行给你。
+    </blockquote>
+
+    <p>所以页越深，扫得越多。<strong>这是一条线性关系，不是常数。</strong></p>
+
+    <h3>实测曲线也是这么走的</h3>
+
+    <figure>
+      <svg viewBox="0 0 960 320" role="img" aria-label="页深与耗时的关系：offset 线性恶化，游标恒定">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">横轴是页深，纵轴是耗时——一条往上爬，一条贴着地</text>
+
+        <line x1="110" y1="260" x2="790" y2="260" stroke="#c9cfd8" stroke-width="1.2"/>
+        <line x1="110" y1="260" x2="110" y2="56" stroke="#c9cfd8" stroke-width="1.2"/>
+
+        <text x="96" y="264" text-anchor="end" font-size="8" fill="#8a9199">0</text>
+        <text x="96" y="226" text-anchor="end" font-size="8" fill="#8a9199">100</text>
+        <text x="96" y="188" text-anchor="end" font-size="8" fill="#8a9199">200</text>
+        <text x="96" y="150" text-anchor="end" font-size="8" fill="#8a9199">300</text>
+        <text x="96" y="112" text-anchor="end" font-size="8" fill="#8a9199">400</text>
+        <text x="96" y="74" text-anchor="end" font-size="8" fill="#8a9199">500</text>
+        <text x="72" y="150" font-size="8" fill="#8a9199">ms</text>
+
+        <line x1="105" y1="222" x2="790" y2="222" stroke="#eef0f3"/>
+        <line x1="105" y1="184" x2="790" y2="184" stroke="#eef0f3"/>
+        <line x1="105" y1="146" x2="790" y2="146" stroke="#eef0f3"/>
+        <line x1="105" y1="108" x2="790" y2="108" stroke="#eef0f3"/>
+
+        <text x="180" y="282" text-anchor="middle" font-size="8" fill="#8a9199">第 1 页</text>
+        <text x="340" y="282" text-anchor="middle" font-size="8" fill="#8a9199">第 1000 页</text>
+        <text x="500" y="282" text-anchor="middle" font-size="8" fill="#8a9199">第 5000 页</text>
+        <text x="660" y="282" text-anchor="middle" font-size="8" fill="#8a9199">第 9000 页</text>
+
+        <polyline points="180,237 340,234 500,114 660,84" fill="none" stroke="#d98b8b" stroke-width="2"/>
+        <circle cx="180" cy="237" r="4" fill="#d98b8b"/>
+        <circle cx="340" cy="234" r="4" fill="#d98b8b"/>
+        <circle cx="500" cy="114" r="4" fill="#d98b8b"/>
+        <circle cx="660" cy="84" r="4" fill="#d98b8b"/>
+        <text x="672" y="80" font-size="8" fill="#b06a6a">463ms</text>
+        <text x="512" y="110" font-size="8" fill="#b06a6a">384ms</text>
+
+        <polyline points="180,258 660,258" fill="none" stroke="#3f9a63" stroke-width="2"/>
+        <circle cx="180" cy="258" r="3.5" fill="#3f9a63"/>
+        <circle cx="660" cy="258" r="3.5" fill="#3f9a63"/>
+        <text x="672" y="256" font-size="8" fill="#3f9a63">4.7ms（恒定）</text>
+
+        <text x="700" y="140" font-size="11" fill="#b06a6a">近 100 倍</text>
+        <text x="700" y="158" font-size="8" fill="#8a9199">而两者返回的都是 20 条</text>
+
+        <text x="40" y="308" font-size="10" fill="#8a9199">前一千页几乎没变化——因为那时候「跳过」的代价还小于别的东西；之后陡然上升。</text>
+
+        <defs></defs>
+      </svg>
+      <figcaption>offset 的代价随页深线性增长，游标的代价与页深无关</figcaption>
+    </figure>
+
+    <p>注意曲线的形状：<strong>前一千页几乎没变化</strong>（61 → 68），然后陡然上升。</p>
+
+    <p>而这个形状正是它危险的地方——前一千页看不出问题，于是没人会担心；等到有人翻到第 5000 页，才发现它慢得离谱。</p>
+
+    <h3>那前一千页为什么是平的</h3>
+
+    <p>因为那一段里，「跳过」的代价还小于另一笔固定成本——下一节那个数总数的查询。</p>
+
+    <p>第一页 61 毫秒里，54 毫秒是数总数，真正的翻页只花了 7 毫秒。翻到第 1000 页时，跳过两万行的代价也就十几毫秒——两件事量级相当，所以曲线看起来几乎是平的。</p>
+
+    <p>而到了第 5000 页，跳过十万行的代价涨到三百多毫秒，就把固定成本远远甩在了后面。</p>
+
+    <blockquote>
+      一条性能曲线在某个区间「看起来很平」，<br>
+      可能只是因为它下面还压着一笔更贵的固定成本。
+    </blockquote>
+
+    <h3>执行计划说明了为什么</h3>
+
+    <pre><code>offset 版：
+  type=ref   key=idx_bill_outlet_date   rows=93707   Using filesort
+
+游标版：
+  type=range key=PRIMARY                Backward index scan</code></pre>
+
+    <ul>
+      <li>offset 版扫了 <strong>93,707 行</strong>，还做了排序</li>
+      <li>游标版是主键定位 + 反向索引扫描，<strong>不排序、不扫中间</strong></li>
+    </ul>
+
+    <p>「跳过」在数据库里不是一个免费的动作——它必须<strong>先取出来，才能丢掉</strong>。</p>
+
+    <p>而这两条执行计划的关键差别，不是「走没走索引」——两条都走了。差别是<strong>走了多少</strong>。</p>
+
+    <h2>三、更隐蔽的一半：COUNT(*)</h2>
+
+    <p>分页接口几乎都有一个固定动作：查总条数，好在页面上显示「共 12,345 条，第 3 页 / 共 618 页」。</p>
+
+    <p>而这次实测里，那个 COUNT 查询是 <strong>54 毫秒</strong>。</p>
+
+    <p>于是 offset 版<strong>第 1 页就要 61 毫秒</strong>——其中 54 是数总数，真正的翻页只花了 7 毫秒。</p>
+
+    <p>而游标版只要 4.7 毫秒，因为它压根不数。</p>
+
+    <blockquote>
+      总页数这个东西，<br>
+      本质是<strong>「先数一遍，再丢掉」</strong>——<br>
+      和 OFFSET 是同一个动作，只不过丢的是结果。
+    </blockquote>
+
+    <h3>一条判据</h3>
+
+    <p>「还有没有下一页」和「一共有多少页」，是两个完全不同的问题。</p>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>怎么答</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>还有没有下一页</td><td>多取一条就够了</td><td><strong>几乎为零</strong></td></tr>
+        <tr><td>一共有多少页</td><td>得数一遍</td><td>全量索引扫描</td></tr>
+      </tbody>
+    </table>
+
+    <p>而前端绝大多数时候只需要第一个答案——「下一页」按钮能不能点。</p>
+
+    <p>至于「共 12,345 条」这行字，是产品需求还是习惯？这值得问一次。</p>
+
+    <h3>那「共多少条」还要不要给</h3>
+
+    <p>三个办法，按代价排：</p>
+
+    <ul>
+      <li><strong>不给</strong>——大部分场景其实不需要具体数字</li>
+      <li><strong>给估算值</strong>——用索引的统计信息，误差可以接受，代价接近零</li>
+      <li><strong>异步算</strong>——先返回第一页，总数随后补上</li>
+    </ul>
+
+    <p>三者都优于「每翻一页数一遍」。</p>
+
+    <h2>四、游标为什么与页深无关</h2>
+
+    <p>游标分页（也叫 keyset）的写法是这样：</p>
+
+    <pre><code>SELECT * FROM pos_bill
+ WHERE outlet_cd = ?
+   AND (biz_date, id) &lt; (?, ?)
+ ORDER BY biz_date DESC, id DESC
+ LIMIT 20</code></pre>
+
+    <p>而请求里带的不是「第几页」，是<strong>「上一页最后一条是哪一行」</strong>。</p>
+
+    <h3>为什么它恒定</h3>
+
+    <p>因为它的定位方式不一样：</p>
+
+    <ul>
+      <li>offset 是「从第 1 行数到第 180,000 行」</li>
+      <li>游标是「从 (biz_date, id) 这个点往后数 20 行」</li>
+    </ul>
+
+    <p>后者是一次<strong>索引范围扫描</strong>——起点由参数直接给出，不需要经过前面的行。</p>
+
+    <p>所以它的代价只和每页大小有关，和页深完全无关。</p>
+
+    <h3>而它的代价在另一头</h3>
+
+    <p>游标不能跳到第 N 页。因为你手里只有「上次读到哪」，没有「第 9000 页从哪开始」。</p>
+
+    <p>想要跳页，就得先知道目标页的锚点——而那就需要把前面数一遍，绕回去了。</p>
+
+    <blockquote>
+      游标把所有「跳过」的代价都省掉了，<br>
+      代价是<strong>「跳过」这个能力也没了</strong>。
+    </blockquote>
+
+    <h2>五、「跳到第 N 页」到底是不是需求</h2>
+
+    <p>这是这一篇第一个需要判断的地方。</p>
+
+    <p>三条路，按代价排：</p>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>做法</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>限制最大页深</strong></td>
+          <td>比如只给前 100 页，再深就让用户缩小范围</td>
+          <td>最简单，但要说服业务</td>
+        </tr>
+        <tr>
+          <td>游标 + 跳页锚点</td>
+          <td>缓存若干「每 N 页的起点」</td>
+          <td>用复杂度换灵活性</td>
+        </tr>
+        <tr>
+          <td><strong>挪出去</strong></td>
+          <td>翻历史、查账走报表或导出</td>
+          <td>要另建一条路</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>判据</h3>
+
+    <p>问一句：<strong>谁会真的翻到第 9000 页？</strong></p>
+
+    <ul>
+      <li><strong>收银员不会</strong>——他只看今天的单</li>
+      <li>店长偶尔翻几天前的</li>
+      <li>翻到第 9000 页的，是<strong>财务对账、找一张旧单、做历史统计</strong></li>
+    </ul>
+
+    <p>而这三件事，没有一件应该由交易库来承担。</p>
+
+    <blockquote>
+      「不支持跳页」不是功能缺失，<br>
+      是一次<strong>把负载挪到正确地方</strong>的机会。
+    </blockquote>
+
+    <p>而且用户其实也不真的需要「跳到第 9000 页」——他翻到那里，也不知道自己在找什么。真正能定位的检索，是按单号、按日期、按桌号。</p>
+
+    <p>那个需求不是「翻页」，是「搜索」。而搜索该用搜索的方式做，不是用翻页硬凑。</p>
+
+    <p>所以这里的结论不是「游标更好」，是：<strong>交易库只服务「最近的数据 + 顺序翻页」，深度的历史查询走另一条路。</strong></p>
+
+    <p>而这套系统里，那条路是报表与导出——它们跑在只读副本或者数仓上，不在交易库上做全表扫描。</p>
+
+    <h3>历史查询具体该走哪</h3>
+
+    <ul>
+      <li><strong>聚合统计</strong>走只读副本或数仓——不在主库做全表聚合</li>
+      <li><strong>模糊检索</strong>走搜索引擎——不在交易库做 <code>LIKE '%…%'</code></li>
+      <li><strong>导出</strong>走异步任务——不占在线请求的连接</li>
+    </ul>
+
+    <p>三条的共同点是：<strong>把「不要求实时」的负载从交易库移走。</strong></p>
+
+    <p>移完之后的交易库只回答两类问题：<strong>今天的数据</strong>，和<strong>按顺序翻页的数据</strong>。而这两类都能用索引直接命中。</p>
+
+    <h2>六、存储演进：先问是哪种店</h2>
+
+    <p>现在换一个问题：账单表一直长下去怎么办。</p>
+
+    <p>而这个问题最常见的错误，是直接开始讨论「分表还是分区」——因为答案取决于一个更前面的事实。</p>
+
+    <h3>先问：你的瓶颈在哪种店</h3>
+
+    <table>
+      <thead>
+        <tr><th>店铺类型</th><th>日均订单</th><th>年增行数</th><th>结论</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>平均店</strong></td>
+          <td>24~80 单</td>
+          <td>4~13 万行</td>
+          <td>单表几十年都到不了千万行，<strong>分表不是刚需</strong></td>
+        </tr>
+        <tr>
+          <td><strong>头部度假/宴会店</strong></td>
+          <td>约 1,000 单</td>
+          <td>约 <strong>160 万行</strong></td>
+          <td>3~4 年触及 300~500 万行阈值</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>两者差了两个数量级。</p>
+
+    <p>所以「要不要分表」不是一个是非题，而是一个<strong>分布题</strong>：</p>
+
+    <blockquote>
+      1000 家店里，<br>
+      真正决定架构的是那几十家头部店。
+    </blockquote>
+
+    <p>而这个判断会影响后面所有的决策：</p>
+
+    <ul>
+      <li>如果头部店只占 3% 的营收，那为它们改架构可能不划算——不如给它们单独一个实例</li>
+      <li>如果它们占 30%，那就值得为它们做分区</li>
+    </ul>
+
+    <p>所以存储演进的第一步不是选技术，是<strong>看数据怎么分布</strong>。</p>
+
+    <h3>顺带一个反直觉的数字：实例承载量从 100 降到了 50</h3>
+
+    <p>原设计是一个数据库实例放 100 家店的库。后来改成了 50。</p>
+
+    <p>而从「容量」角度看，100 绰绰有余——写压力摊平之后极低。</p>
+
+    <p>改的原因是<strong>故障半径</strong>：一个实例挂了，影响的是它上面所有的店。100 家的意思是「一次事故影响 100 家」，50 家就是「影响 50 家」。</p>
+
+    <blockquote>
+      在容量远未饱和的时候，<br>
+      决定实例数的不是「能装多少」，<br>
+      是「挂了影响多少」。
+    </blockquote>
+
+    <p>这和第 9 篇那个「隔离做在哪一层」是同一个问题的另一面。</p>
+
+    <h3>一条容易混用的口径</h3>
+
+    <p>存储评估用的模型，和容量基线用的模型，假设可能不一样——单店日单量、每单明细数、峰值系数，每一项都可能不同。</p>
+
+    <p>于是两个模型算出来的数字，<strong>不能拿来互相比较</strong>。</p>
+
+    <p>而现实里最常见的错误，就是把两套假设下的数字放进同一张表，然后得出一个既不属于这套、也不属于那套的结论。</p>
+
+    <p>所以报告里每个数字都要带一句「按哪套假设算的」——这比数字本身重要。</p>
+
+    <h3>而这也解释了另一个问题</h3>
+
+    <p>为什么「在线 TPS 不是瓶颈」？因为按这个分布，1000 家店的写压力摊平之后极低。</p>
+
+    <p>真正的压力来自<strong>单店的时序膨胀</strong>——一家店自己的数据越来越多，而不是所有人的请求越来越多。</p>
+
+    <blockquote>
+      横向的问题靠加机器，<br>
+      纵向的问题靠切时间。
+    </blockquote>
+
+    <h2>七、演进顺序：先分区，再归档</h2>
+
+    <p>如果要动，按什么顺序动？</p>
+
+    <p>结论是：<strong>先分区，再归档。本期都不做。</strong></p>
+
+    <h3>七个决策</h3>
+
+    <table>
+      <thead>
+        <tr><th>决策</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>租户层继续<strong>一店一库</strong></td>
+          <td>物理隔离不能破（第 9 篇）</td>
+        </tr>
+        <tr>
+          <td>单店膨胀优先<strong>库内按月 RANGE 分区</strong></td>
+          <td>零业务侵入，不需要路由表和映射</td>
+        </tr>
+        <tr>
+          <td><strong>先分区、再归档</strong></td>
+          <td>分区让归档变成 <code>DROP PARTITION</code></td>
+        </tr>
+        <tr>
+          <td>按月，不按天也不按周</td>
+          <td>365 个分区的元数据压力太大</td>
+        </tr>
+        <tr>
+          <td>分区键选<strong>营业日</strong></td>
+          <td>高频核心查询几乎全部带时间范围</td>
+        </tr>
+        <tr>
+          <td>不做<strong>全局哈希分片</strong></td>
+          <td>会把不同门店的数据混在一起，破坏隔离</td>
+        </tr>
+        <tr>
+          <td>手工分表只作兜底</td>
+          <td>分区能力受限时才用，代价是路由 + 映射表</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>「先分区再归档」是这一节的重点</h3>
+
+    <p>因为很多人会想：等表真的大了，直接归档不就行了？</p>
+
+    <p>而有分区和没分区，归档是两件完全不同的事：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>有分区</th><th>没分区</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>归档导出</strong></td>
+          <td>整分区导出，边界清晰</td>
+          <td>按时间区间导 + 删，还要保证两者一致</td>
+        </tr>
+        <tr>
+          <td><strong>加字段</strong></td>
+          <td>新分区用新结构，老分区不动</td>
+          <td>全表 <code>ALTER</code>，行数越大窗口越长</td>
+        </tr>
+        <tr>
+          <td><strong>删历史</strong></td>
+          <td>秒级 <code>DROP PARTITION</code></td>
+          <td>大事务 <code>DELETE</code>，还可能锁表</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <blockquote>
+      分区不是为了「现在快」，<br>
+      是为了让将来的三件事都变简单：<br>
+      归档、加字段、删数据。
+    </blockquote>
+
+    <h3>为什么分区键选营业日</h3>
+
+    <p>因为先盘点了一遍查询场景，结论是：<strong>高频核心查询几乎全部带时间范围</strong>。</p>
+
+    <ul>
+      <li>日结 —— 按营业日</li>
+      <li>交班 —— 按营业日</li>
+      <li>与 PMS 对账 —— 按营业日</li>
+      <li>当日订单列表 —— 按营业日</li>
+    </ul>
+
+    <p>只有一个场景不带时间：<strong>按单号查一张具体的单</strong>。</p>
+
+    <p>而它也不需要路由表——因为<strong>单号本身就内置了门店和营业日</strong>，解析出来就能定位到单个分区。</p>
+
+    <blockquote>
+      如果「按 ID 查」是高频场景，<br>
+      那就让 ID 自己带上路由信息。
+    </blockquote>
+
+    <h3>为什么不按天分区</h3>
+
+    <p>因为分区的代价不在「切」，在「管」。</p>
+
+    <p>按月，一年 12 个分区，十年 120 个，都在可接受范围。按天，一年 365 个——优化器要处理的分区元数据、每次查询的分区裁剪、DDL 的影响范围，全部乘以 30。</p>
+
+    <p>而收益是什么？更细的归档粒度。但归档是按年、按季度做的，用不上日级。</p>
+
+    <blockquote>
+      分区的粒度，<br>
+      应该匹配<strong>归档的粒度</strong>，<br>
+      而不是匹配数据的产生速度。
+    </blockquote>
+
+    <h3>那为什么不干脆手工分表</h3>
+
+    <p>按月建表在能力上能做到和分区一样的事。而它多出三笔开销：</p>
+
+    <ul>
+      <li><strong>路由</strong>——应用得知道去哪张表查</li>
+      <li><strong>映射</strong>——跨月查询要 UNION，或者维护一张月份索引</li>
+      <li><strong>漂移</strong>——路由规则在代码里，表结构在库里，两边会慢慢对不上</li>
+    </ul>
+
+    <p>而分区是<strong>数据库自己的事</strong>：SQL 不用改，优化器自动裁剪。</p>
+
+    <p>所以顺序是：先看数据库的能力够不够，不够再自己动手。</p>
+
+    <p>这一条比任何映射表都可靠——因为映射表本身是另一份要维护的真相（第 28 篇）。</p>
+
+    <h3>分区之后，哪些查询会变成禁区</h3>
+
+    <p>分区不是没有代价的。有几种查询，分区之后会变得很贵：</p>
+
+    <ul>
+      <li>不带任何时间范围的<strong>全表聚合</strong>——它会扫遍所有分区</li>
+      <li>跨很多个月的<strong>范围统计</strong>——跨得越多越慢</li>
+      <li><strong>模糊匹配</strong>——索引帮不上忙，分区也帮不上</li>
+    </ul>
+
+    <p>所以分区这件事，必须和「不许这样查」一起落地。而这套系统的做法是：把这三类需求直接划到别处（报表、搜索、数仓），而不是让它们跑在交易库上。</p>
+
+    <blockquote>
+      任何分区方案，<br>
+      都隐含着一张<strong>「不许这样查」</strong>的清单。
+    </blockquote>
+
+    <p>而这张清单如果没写下来，分区上线的那天就是下一次事故的开始。</p>
+
+    <h2>八、本期什么都不做，但要写清楚「什么时候做」</h2>
+
+    <p>最后说清楚：为什么现在什么都不做。</p>
+
+    <p>因为头部店 5 年大约 820 万行，<strong>仍在单表承受范围内</strong>。</p>
+
+    <p>这个数不是猜的——是按「日均 1000 单、每单 4.5 行」推出来的。而 820 万行对一张有合理索引的表来说，慢查询还可以控。</p>
+
+    <h3>但「以后再说」不是依据</h3>
+
+    <p>「不做」必须写成<strong>可被检验的触发条件</strong>，否则它就只是一个 todo。</p>
+
+    <table>
+      <thead>
+        <tr><th>触发条件</th><th>阈值</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>单表行数</td><td>300~500 万行</td></tr>
+        <tr><td>日结耗时</td><td>超过约定的时间上限</td></tr>
+        <tr><td>DDL / 备份窗口</td><td>超过约定时长</td></tr>
+      </tbody>
+    </table>
+
+    <p>三条任一触发，才进入分区实施。</p>
+
+    <p>而在此之前，每一次容量评审都要重新算一遍——因为业务在变。</p>
+
+    <h3>为什么不是「先做着，反正没坏处」</h3>
+
+    <p>因为分区本身有成本，而且是长期成本：</p>
+
+    <ul>
+      <li>唯一键必须包含分区键——这会影响现有的表结构设计</li>
+      <li>某些 DDL 写法在分区表上受限</li>
+      <li>每个月要<strong>预建下个月的分区</strong>——漏了就会写失败</li>
+    </ul>
+
+    <p>最后一条最容易出事：预建脚本是定时跑的，而它失败的时候，往往就在下个月一号的凌晨。</p>
+
+    <p>所以「提前做」不是免费的——它买来的是一套需要长期维护的东西，而它换来的收益，现在还用不上。</p>
+
+    <blockquote>
+      「不做」和「忘了做」的区别，<br>
+      不在于结果，<br>
+      在于<strong>有没有一条会响的线</strong>。
+    </blockquote>
+
+    <h2>九、下一篇</h2>
+
+    <p>下一篇讲最后一件工程上的事，也是这一整段里最日常的一件事：</p>
+
+    <p>你改了一个参数，重启了服务，指标却没变。而排障的固定顺序是——先确认改动真的生效，再看现象，最后才怀疑代码。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
