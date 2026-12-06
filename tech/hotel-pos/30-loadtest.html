@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>压测先把自己证明清楚：客户端自证三件套 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="压不上去的时候，第一个要怀疑的是压测机本身。前两个信号只是提示，只有「同 QPS 分片复测」能定论。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>压测先把自己证明清楚——客户端自证三件套</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 30 篇</div>
+
+    <div class="takeaway">
+      <p>压测最常见的错误，是<strong>测出来的数是假的</strong>，而不是「优化不到位」。</p>
+      <p>而假数字有两个来源：<strong>压测机自己先到顶了</strong>，和<strong>采样方式把数据算错了</strong>。</p>
+      <p>所以这一篇的产出不该是一个 QPS 数字，而是一套<strong>能证明这个数字可信</strong>的方法。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先说三次数不对</h2>
+
+    <p>这次压测跑完之后，最值钱的不是那个 QPS 数字。</p>
+
+    <p>因为回过头看，有<strong>三次结论被后来推翻了</strong>——而那三次的原因，全部在压测端。</p>
+
+    <p>不是因为应用变快了，也不是因为代码改了。是原来那个测量，本身就不对。</p>
+
+    <p>这并不罕见。有句话总结得很准：</p>
+
+    <blockquote>
+      压测自身的坑，<br>
+      占了一半工作量。
+    </blockquote>
+
+    <p>而它的隐蔽之处在于：<strong>错的数字和对的数字，长得一模一样。</strong>你不会看到「测量失败」，你只会看到一个 75 毫秒的延迟，然后开始怀疑自己的代码。</p>
+
+    <h3>所以顺序必须反过来</h3>
+
+    <p>正常的顺序是：压 → 发现慢 → 优化 → 再压。</p>
+
+    <p>而正确的顺序是：</p>
+
+    <blockquote>
+      先证明<strong>尺子</strong>没问题，<br>
+      再量<strong>东西</strong>。
+    </blockquote>
+
+    <p>这一篇讲的就是「怎么证明尺子没问题」。它分成两层：<strong>压测机有没有到顶</strong>，和<strong>采样有没有算错</strong>。</p>
+
+    <h2>二、客户端自证三件套</h2>
+
+    <p>先讲第一层：怎么知道压力根本没发出去。</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>看什么</th><th>说明什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>①</strong></td>
+          <td><code>dropped_iterations</code></td>
+          <td>压测工具<strong>丢弃的迭代数</strong>。大于 0，说明它自己在排队</td>
+        </tr>
+        <tr>
+          <td><strong>②</strong></td>
+          <td><strong>两端 CPU</strong></td>
+          <td>压测机和服务端，谁先打满。只信「服务端被打满」那一侧的数字</td>
+        </tr>
+        <tr>
+          <td><strong>③</strong></td>
+          <td><strong>同 QPS 分片复测</strong></td>
+          <td>两台机器各跑一半、合计同样的 QPS，看延迟降不降</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>而这三件套有一个明确的层级关系：</p>
+
+    <blockquote>
+      前两条只是<strong>提示</strong>，<br>
+      只有第三条能<strong>定论</strong>。
+    </blockquote>
+
+    <h3>为什么 ① 只是提示</h3>
+
+    <p><code>dropped_iterations</code> 是压测工具自己吐出来的——它想发的请求发不出去。</p>
+
+    <p>大于 0，那基本可以确定压测端已经饱和，这时候测到的延迟里混着「排队等发」的时间。</p>
+
+    <p>而<strong>等于 0 并不代表没问题</strong>。它没丢请求，可能是因为：</p>
+
+    <ul>
+      <li>线程数配得很保守，压根没跑满，所以不排队</li>
+      <li>卡在网络上（带宽满了，但工具不知道）</li>
+      <li>卡在连接建立上（每次新建连接，开销在客户端）</li>
+    </ul>
+
+    <p>这三种情况下 <code>dropped</code> 都是 0，而压测机早就成了瓶颈。</p>
+
+    <h3>为什么 ② 也只是提示</h3>
+
+    <p>看两端 CPU：如果压测机先打满，那它给出的延迟就不可信。</p>
+
+    <p>这个信号比 ① 强，因为它是从机器外部观测的——工具骗不了操作系统。</p>
+
+    <p>而它也有盲区：<strong>CPU 没打满，也可能是压测机的瓶颈</strong>。比如网卡带宽满了、比如单机连接数受限、比如工具是单线程收响应。</p>
+
+    <p>这些情况下 CPU 都还有余量。</p>
+
+    <h3>为什么 ③ 能定论</h3>
+
+    <p>因为它做的是一个<strong>对照实验</strong>：</p>
+
+    <ul>
+      <li>同样的负载</li>
+      <li>同样的合计 QPS</li>
+      <li>同样的服务端</li>
+      <li><strong>唯一的不同：这些请求从几台机器发出来</strong></li>
+    </ul>
+
+    <p>如果延迟掉下来了，那说明原来的延迟跟压测机的数量有关——也就是跟应用无关。</p>
+
+    <p>这就是对照组的意义：<strong>改变一个变量，看结果怎么动。</strong></p>
+
+    <h3>分片复测怎么做才算数</h3>
+
+    <p>它有一个容易做错的细节：<strong>要对齐的是 QPS，不是线程数。</strong></p>
+
+    <p>常见的错误做法是「两台机器，各配一半线程」。而线程数和 QPS 不是线性关系——同样的线程数，在不同的机器上、面对不同的响应时间，发出的 QPS 可能差很远。</p>
+
+    <p>所以正确的做法是：每台各自压到目标值的一半，然后确认两边的<strong>合计</strong>等于原来那个数。</p>
+
+    <p>如果对不齐——比如服务端在两台合计 16k 时就撑不住了，根本到不了 32k——那这个对照实验不成立，得先降到能对齐的量级再试。</p>
+
+    <p>还有一条：分片之后看延迟，<strong>不能把两台的数字相加，也不该简单平均</strong>。要按请求合并之后重算分位。实践中两台配置对称、负载对称，各自的 p95 会很接近，取较大那个作保守值即可。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 430" role="img" aria-label="客户端自证的三步判定流程">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">三步判定：前两步只能否决，第三步才能定论</text>
+
+        <rect x="330" y="40" width="300" height="44" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="67" text-anchor="middle" font-size="10" fill="#5a6068">出现「高 QPS 下延迟劣化」</text>
+
+        <path d="M480,84 L480,108" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#q1)"/>
+
+        <rect x="310" y="112" width="340" height="48" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="141" text-anchor="middle" font-size="9" fill="#2c3e50">① dropped_iterations &gt; 0 ?</text>
+        <path d="M650,136 L696,136" stroke="#d98b8b" stroke-width="1.3" marker-end="url(#q2)"/>
+        <text x="672" y="128" text-anchor="middle" font-size="8" fill="#b06a6a">是</text>
+        <rect x="700" y="112" width="235" height="48" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="817" y="134" text-anchor="middle" font-size="9" fill="#b06a6a">压测端在排队</text>
+        <text x="817" y="150" text-anchor="middle" font-size="8" fill="#8a9199">这个数字作废</text>
+
+        <path d="M480,160 L480,196" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#q1)"/>
+        <text x="492" y="184" font-size="8" fill="#8a9199">否——但只是提示</text>
+
+        <rect x="310" y="200" width="340" height="48" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="229" text-anchor="middle" font-size="9" fill="#2c3e50">② 两端 CPU：谁先打满？</text>
+        <path d="M650,224 L696,224" stroke="#d98b8b" stroke-width="1.3" marker-end="url(#q2)"/>
+        <text x="672" y="216" text-anchor="middle" font-size="8" fill="#b06a6a">压测机</text>
+        <rect x="700" y="200" width="235" height="48" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="817" y="222" text-anchor="middle" font-size="9" fill="#b06a6a">客户端先到顶</text>
+        <text x="817" y="238" text-anchor="middle" font-size="8" fill="#8a9199">这个数字作废</text>
+
+        <path d="M480,248 L480,284" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#q1)"/>
+        <text x="492" y="272" font-size="8" fill="#8a9199">服务端先满</text>
+
+        <rect x="310" y="288" width="340" height="48" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="317" text-anchor="middle" font-size="9" fill="#2c3e50">③ 同 QPS 分片复测</text>
+        <path d="M650,312 L696,312" stroke="#d98b8b" stroke-width="1.3" marker-end="url(#q2)"/>
+        <text x="672" y="304" text-anchor="middle" font-size="8" fill="#b06a6a">延迟下降</text>
+        <rect x="700" y="288" width="235" height="48" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="817" y="310" text-anchor="middle" font-size="9" fill="#b06a6a">原数字是客户端造的</text>
+        <text x="817" y="326" text-anchor="middle" font-size="8" fill="#8a9199">对照组证明了这一点</text>
+
+        <path d="M480,336 L480,368" stroke="#3f9a63" stroke-width="1.4" marker-end="url(#q3)"/>
+        <text x="492" y="358" font-size="8" fill="#3f9a63">延迟不变</text>
+
+        <rect x="340" y="372" width="280" height="44" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.5"/>
+        <text x="480" y="399" text-anchor="middle" font-size="10" fill="#3f9a63">这才是应用自己的瓶颈</text>
+
+        <defs>
+          <marker id="q1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="q2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#d98b8b"/>
+          </marker>
+          <marker id="q3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>前两步只负责「排除」，第三步才负责「认定」</figcaption>
+    </figure>
+
+    <h2>三、那个 50 倍</h2>
+
+    <p>举一个具体的例子。</p>
+
+    <p>某次压测，一个读接口单机自压到 32,000 QPS 时，p95 到了 <strong>75.78 毫秒</strong>。</p>
+
+    <p>这个数字看着像「应用在这个量级撑不住了」——于是很自然地去怀疑序列化、怀疑线程池、怀疑 GC。</p>
+
+    <p>而分片复测之后：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>单机自压</th><th>两台各一半</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>合计 QPS</strong></td><td>32,000</td><td>32,000</td></tr>
+        <tr><td><strong>p95</strong></td><td><strong>75.78 ms</strong></td><td><strong>1.47 ms</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>同样的 QPS，同样的服务端，同样的代码。<strong>差了大约 50 倍。</strong></p>
+
+    <p>唯一的差别是：这些请求从一台机器发出来，还是从两台各发一半。</p>
+
+    <p>所以那个 75 毫秒里，绝大部分时间花在<strong>压测机自己的队列</strong>上——请求还没来得及发出去。</p>
+
+    <h3>一条可以带走的规矩</h3>
+
+    <blockquote>
+      凡是「高 QPS 下延迟劣化」，<br>
+      第一件事是<strong>分片复测</strong>。
+    </blockquote>
+
+    <p>而不是去翻代码。</p>
+
+    <p>因为「高 QPS」这个词本身就带着嫌疑：它同时意味着「服务端压力大」和「压测端压力大」。而后者更容易先到顶——毕竟压测机往往是一台普通机器，而它要模拟的是整个机房。</p>
+
+    <h3>一个类比</h3>
+
+    <p>这就像用一把会弯的尺子量长度：</p>
+
+    <ul>
+      <li>量短的东西，尺子不弯，读数准</li>
+      <li>量长的东西，尺子弯了，读数偏小</li>
+      <li>而你不知道尺子会弯，于是得出「这个东西越量越短」</li>
+    </ul>
+
+    <p>压测机就是那把尺子。而它的「弯」，是它自己的 CPU、网络、线程调度。</p>
+
+    <h2>四、观测三视角</h2>
+
+    <p>尺子证明完了，接下来是第二层：怎么读那个数字。</p>
+
+    <p>只从一个角度看，一定会误判。所以要三个视角同时看。</p>
+
+    <table>
+      <thead>
+        <tr><th>视角</th><th>看什么</th><th>缺了会怎样</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>接口分位</strong></td>
+          <td>p50 / p95 / p99</td>
+          <td>只看均值，会漏掉长尾和卡死</td>
+        </tr>
+        <tr>
+          <td><strong>进程级资源</strong></td>
+          <td>CPU、GC、线程数、连接池 pending</td>
+          <td>只看接口，不知道慢在哪一层</td>
+        </tr>
+        <tr>
+          <td><strong>中间件状态</strong></td>
+          <td>连接数、慢查询、缓存 ops</td>
+          <td>只看应用，会把中间件问题算在应用头上</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>为什么均值骗人</h3>
+
+    <p>一个接口 99% 的请求 5 毫秒返回，1% 的请求 10 秒返回。均值大约是 105 毫秒。</p>
+
+    <p>而线上用户感受到的，是那 1%——因为那 1% 会在收银员面前放大成「系统卡住了」。</p>
+
+    <p>所以看分位，不看均值。<strong>p99 才是那个会让人投诉的数。</strong></p>
+
+    <h3>一个具体的例子</h3>
+
+    <p>有一次压测，接口的 p95 崩了，而进程 CPU 只有 <strong>1.6 核</strong>（机器有多得多的核）。</p>
+
+    <p>如果只看接口，结论会是「服务端扛不住了」——而实际上它连一半的算力都没用上。</p>
+
+    <p>这时候该看的是<strong>锁等待</strong>，而不是扩容。</p>
+
+    <blockquote>
+      延迟是<strong>结果</strong>指标，<br>
+      CPU 是<strong>原因</strong>指标。<br>
+      两个都要看，缺一个就会把结论引向错误的方向。
+    </blockquote>
+
+    <h3>第三个视角为什么不能省</h3>
+
+    <p>因为有一类问题，表现完全在应用身上，根源却在中间件。</p>
+
+    <p>比如连接池 pending 一直是 0，而接口变慢了——这时候你会在应用里找，而实际上可能是缓存那台机器的带宽满了。</p>
+
+    <p>所以三个视角不是「更全面」，是<strong>「互相证伪」</strong>：任何一个视角的结论，都要被另外两个检验一次。</p>
+
+    <h2>五、五个采样陷阱</h2>
+
+    <p>这一节讲的是最容易被忽略的一类错误：<strong>数据是对的，但你算错了。</strong></p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>陷阱</th><th>机制</th><th>规避</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>①</strong></td>
+          <td><strong>累计值</strong></td>
+          <td>计数器从进程启动就开始累加，取平均会把历史上所有阶段洗进来</td>
+          <td>每档开始前<strong>清空</strong></td>
+        </tr>
+        <tr>
+          <td><strong>②</strong></td>
+          <td><code>ps %cpu</code></td>
+          <td>它是<strong>进程生命周期</strong>的平均值，不是瞬时值</td>
+          <td>看瞬时采样，别看这个字段</td>
+        </tr>
+        <tr>
+          <td><strong>③</strong></td>
+          <td><strong>首档暖机</strong></td>
+          <td>第一档含着 JIT 编译、连接池建立、缓存冷启动</td>
+          <td>首档丢掉，或者先跑一轮预热</td>
+        </tr>
+        <tr>
+          <td><strong>④</strong></td>
+          <td><strong>窗口未覆盖稳态</strong></td>
+          <td>采样窗口落在爬坡段或抖动段，没覆盖平台段</td>
+          <td>窗口要落在曲线走平的地方</td>
+        </tr>
+        <tr>
+          <td><strong>⑤</strong></td>
+          <td><strong>窗口不独立</strong></td>
+          <td>多次采样共用同一状态（缓存已热、连接已建）</td>
+          <td>每次重启被压服务</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>它们的共同点</h3>
+
+    <p>五个陷阱有一个共性：</p>
+
+    <blockquote>
+      它们都不会报错，<br>
+      只会给你一个<strong>看起来合理的错数</strong>。
+    </blockquote>
+
+    <p>而其中最危险的是 ③ 和 ⑤。</p>
+
+    <p>因为这两个会让数据看起来「<strong>越来越好</strong>」——第二档比第一档快，第三档比第二档快。</p>
+
+    <p>而「越来越好」在人的直觉里，等于「优化生效了」。</p>
+
+    <p>实际上是：JIT 编译完了、连接池建立好了、缓存热了。而你的代码一行都没改。</p>
+
+    <h3>第一条最容易犯</h3>
+
+    <p>累计值这一条，几乎每个人第一次做压测都会踩。</p>
+
+    <p>压测工具会把「总请求数」「总耗时」这些计数器一直加下去。而如果你在跑完第三档之后直接读它、除以总数——那算出来的是<strong>三档混在一起的平均</strong>。</p>
+
+    <p>而三档的 QPS 差了好几倍，于是这个平均值谁也不是。</p>
+
+    <p>规矩很简单：<strong>每档开始前清零，每档结束后立刻采一次。</strong></p>
+
+    <h3>第二条是个工具本身的坑</h3>
+
+    <p><code>ps</code> 命令里的 <code>%CPU</code>，是进程从启动到现在的平均 CPU 使用率。</p>
+
+    <p>所以一个进程如果前十分钟空转、后一分钟打满，你看到的 <code>%CPU</code> 仍然是个很小的数。</p>
+
+    <p>而压测恰恰是「先空转、后打满」的典型形态——预热、爬坡、然后才到平台。</p>
+
+    <p>所以这个字段在压测场景里基本没用。要看瞬时值，去看 <code>/proc</code> 里的计数，或者看监控系统的采样。</p>
+
+    <h3>一次采样该怎么设计</h3>
+
+    <p>把前面五条收成一份清单，每轮压测之前对照一遍：</p>
+
+    <table>
+      <thead>
+        <tr><th>步骤</th><th>做什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>① 预热</strong></td><td>先跑一轮低负载，让 JIT、连接池、缓存都到位</td></tr>
+        <tr><td><strong>② 清零</strong></td><td>正式计时之前，把计数器全部清空</td></tr>
+        <tr><td><strong>③ 爬坡</strong></td><td>逐步加压，直到目标 QPS 站住</td></tr>
+        <tr><td><strong>④ 等稳态</strong></td><td>等曲线走平，再开始采样</td></tr>
+        <tr><td><strong>⑤ 采样</strong></td><td>窗口覆盖完整的一段平台期</td></tr>
+        <tr><td><strong>⑥ 复位</strong></td><td>下一档之前，重启被压的服务</td></tr>
+      </tbody>
+    </table>
+
+    <p>六步里，最容易省掉的是 <strong>①</strong> 和 <strong>⑥</strong>——因为它们看起来「不产生数据」。</p>
+
+    <p>而它们恰恰决定了那些数据有没有意义。</p>
+
+    <h2>六、工作负载自己造的热点</h2>
+
+    <p>前两节讲的是「尺子」和「读数」。这一节讲另一个更隐蔽的东西：<strong>你压的那个对象，是不是你以为的那个对象。</strong></p>
+
+    <p>两个例子，都很典型。</p>
+
+    <h3>只有 10 张桌台</h3>
+
+    <table>
+      <thead>
+        <tr><th>桌台数</th><th>结果</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>10 张</strong></td>
+          <td>目标 800 单/秒，实际<strong>拒绝 27%</strong>，吞吐卡在 1,908 QPS</td>
+        </tr>
+        <tr>
+          <td><strong>200 张</strong></td>
+          <td>3,161 QPS</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>10 张桌台，意味着所有并发的开台、点菜、落单请求都在抢那 10 个对象。</p>
+
+    <p>于是「一行一锁」变成了「全局一把锁」——请求被迫串行。</p>
+
+    <p>而这时候看到的「拒绝率高」，不是系统容量不够，是<strong>测试数据造出了一个全局热点</strong>。</p>
+
+    <h3>只有 1 个菜品</h3>
+
+    <table>
+      <thead>
+        <tr><th>菜品数</th><th>行锁等待</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>1 个</strong></td><td><strong>22,743 次</strong>，累计 2,947 秒</td></tr>
+        <tr><td><strong>20 个</strong></td><td>累计 104.5 秒</td></tr>
+      </tbody>
+    </table>
+
+    <p>同样的机制：所有请求都在更新同一行库存。</p>
+
+    <p>而这时候 CPU 只有 1.6 核——因为大家都在等锁，没人算东西。</p>
+
+    <h3>一条判据</h3>
+
+    <blockquote>
+      压测里出现「拒绝率高」或者「锁等待高」，<br>
+      先问：<strong>这是不是我自己的数据造出来的？</strong>
+    </blockquote>
+
+    <p>而规避的方法也很简单：把关键的数据分布做成参数——桌台数、菜品数、每单行数。</p>
+
+    <p>因为这三个参数决定了你测的是<strong>「系统容量」</strong>还是<strong>「单行争用」</strong>。而它们对应的优化手段完全不同。</p>
+
+    <h3>还有一半：请求本身的形状</h3>
+
+    <p>数据分布之外，还有一样东西决定你测出来的是什么：<strong>单个请求访问了多少行</strong>。</p>
+
+    <p>同样是「落单」，一次提交 3 行明细和一次提交 30 行，事务持锁的时间差一个数量级。而如果压测里全是 3 行的小单，那么生产上偶尔出现的那种大单——宴会、团餐——所暴露的问题，压测永远看不到。</p>
+
+    <p>所以除了数据分布，请求的<strong>形状</strong>也要能配：每单几行、读写比例多少、有没有批量操作。否则你测的是一个「正常的下午」，而不是「难的那一天」。</p>
+
+    <h2>七、配置不一样时，你优化的是自己的错</h2>
+
+    <p>还有一类，看起来是性能问题，实际上是配置问题。</p>
+
+    <h3>DEBUG 日志</h3>
+
+    <p>有一次压测，容量凭空少了一半。</p>
+
+    <p>查了半天，发现压测环境的日志级别是 DEBUG——而生产是 INFO。</p>
+
+    <p>那行日志在生产根本不会打出来，而它在压测里成了最大的开销。</p>
+
+    <p>所以那个「提升」，优化的其实是你自己配错的地方。</p>
+
+    <h3>连接池加到三倍，收益为零</h3>
+
+    <p>另一次：接口慢了，怀疑连接池不够，把池从 32 调到 96。</p>
+
+    <p>结果<strong>收益为零</strong>。</p>
+
+    <p>因为瓶颈压根不在池里——连接一直是够的，慢在别处。</p>
+
+    <p>而这次调整唯一的产出，是把数据库的连接数占得更多了。</p>
+
+    <blockquote>
+      加资源是最容易做的「优化」，<br>
+      也是最容易做错的那一个——<br>
+      因为它不需要你先知道瓶颈在哪。
+    </blockquote>
+
+    <h3>环境本身也不是生产</h3>
+
+    <p>这次压测的环境：混部、aarch64、单实例 MySQL。</p>
+
+    <p>所以它给出的数字要分两层看：</p>
+
+    <ul>
+      <li><strong>相对提升可信</strong>——同一个环境里，A 方案比 B 方案快多少，这个结论是稳的</li>
+      <li><strong>绝对值要外推</strong>——那个 QPS 数字不能直接搬进生产容量规划</li>
+    </ul>
+
+    <p>而这两层一旦混在一起，就会得出「我们在生产上能扛 X」这种说过头的结论。</p>
+
+    <h2>八、哪些话不能说</h2>
+
+    <p>最后，把结论按<strong>可信度</strong>分档。</p>
+
+    <table>
+      <thead>
+        <tr><th>容易说出口的</th><th>实际情况</th><th>该怎么说</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>「单机能扛 47.6k」</td>
+          <td>压测端先到顶</td>
+          <td>「<strong>读</strong>接口实测 <strong>≥</strong>47,600 QPS，这是<strong>下界</strong>」</td>
+        </tr>
+        <tr>
+          <td>「十万 QPS 我们做到了」</td>
+          <td>读侧外推，写侧未验证</td>
+          <td>「读侧外推可行；写侧实测约 641 单/秒」</td>
+        </tr>
+        <tr>
+          <td>「多实例线性扩展验证过」</td>
+          <td>只验证了压测端分片</td>
+          <td>「未实测，是外推」</td>
+        </tr>
+        <tr>
+          <td>「JVM 调优提升了性能」</td>
+          <td>没调过</td>
+          <td>「Full GC 0 次、停顿 5.4ms，<strong>判据说明不该调</strong>」</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>三个词要分清</h3>
+
+    <table>
+      <thead>
+        <tr><th>词</th><th>含义</th><th>能不能进容量规划</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>实测</strong></td><td>压出来的，且客户端已证伪</td><td>能</td></tr>
+        <tr><td><strong>下界</strong></td><td>实测到了，但压测端先到顶，真实值更高</td><td>能，但要标「至少」</td></tr>
+        <tr><td><strong>外推</strong></td><td>按线性或按比例算出来的</td><td><strong>不能</strong>，只能当假设</td></tr>
+      </tbody>
+    </table>
+
+    <p>而这三个词的区别，决定了这个数字能不能被写进容量规划——也决定了它能不能被拿去支撑一个架构决策。</p>
+
+    <h3>最后一条</h3>
+
+    <p>这套方法论里最反直觉的一句，放在最后：</p>
+
+    <blockquote>
+      压测的产出不是一个 QPS 数字，<br>
+      是一套<strong>能证明这个数字可信</strong>的方法。
+    </blockquote>
+
+    <p>因为数字会过期——机器换了、版本换了、数据分布换了，数字就变了。</p>
+
+    <p>而方法不会。它会一直告诉你：这个数字，该不该信。</p>
+
+    <h2>九、下一篇</h2>
+
+    <p>下一篇换到归因：数字可信了之后，怎么从一堆指标里定位到那个真正的瓶颈。</p>
+
+    <p>以及六种会让归因失效的情形——其中一种，让那次排查走了四十五分钟错路，而正确的方法只花了十二分钟。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
