@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>订单先行：状态机与落账收口 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="先建单再调渠道，不是为了记录，是为了让这笔钱在最坏的情况下还能被找回来。而整条链路上，「把钱记成已收」只能有一个入口。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>订单先行——状态机与落账收口</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 21 篇</div>
+
+    <div class="takeaway">
+      <p>「先建单、再调渠道」听起来像一句流程说明，而它其实是一条<strong>故障模型</strong>上的判断。</p>
+      <p>因为最坏的事故不是「记错了」，是<strong>根本没记</strong>——顾客扣了钱，而你这边一条记录都没有，连对账都生不出差异。</p>
+      <p>而钱最终被记成「已收」的那一刻，全链路只能有<strong>一个入口</strong>。因为只有在一个地方，四件事才能保证一起发生。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先问一个问题：钱扣了，而订单没建成</h2>
+
+    <p>从一个更符合直觉的顺序说起：</p>
+
+    <pre><code>① 调用支付渠道
+② 渠道返回成功
+③ 建订单
+④ 落账</code></pre>
+
+    <p>这个顺序在绝大多数情况下都能跑通。而在剩下那些情况里，它有一个洞。</p>
+
+    <p>洞有多大？只有一个瞬间：<strong>渠道返回成功的那一刻，和本地写下第一行记录之前。</strong></p>
+
+    <p>如果进程在这个瞬间没了——节点被驱逐、发布重启、内存打满——那么结果是这样的：</p>
+
+    <ul>
+      <li>顾客的手机上：扣款成功</li>
+      <li>渠道的账上：这笔钱在</li>
+      <li>而这套系统里：<strong>什么都没有</strong></li>
+    </ul>
+
+    <p>不是「状态不对」，是<strong>根本不存在</strong>。没有任何一条记录指向这笔交易：订单表里没有，支付流水里没有，账单还是未结。</p>
+
+    <p>而更麻烦的是——<strong>对账也发现不了它</strong>。</p>
+
+    <p>对账的前提是两边都有记录，然后比。这边是零条，它连一个「差异」都生不出来。差异表是空的，报表是平的，系统看起来一切正常。</p>
+
+    <blockquote>
+      最坏的事故不是「记错了」，<br>
+      是「没记」——<br>
+      因为错了的东西还能被比对出来。
+    </blockquote>
+
+    <h3>把顺序反过来</h3>
+
+    <p>先建单，再调渠道。同样崩在同一个瞬间，结果变成了：</p>
+
+    <p>订单表里躺着一条 <code>CREATED</code> 的记录，带着渠道单号、金额、账单号、创建时间。</p>
+
+    <p>这条记录说明不了「钱扣没扣」。它只说明一件事：<strong>我们打算收这笔钱。</strong></p>
+
+    <p>而这已经是决定性的差别了：</p>
+
+    <ul>
+      <li>它会被定时任务扫到——因为它不是终态</li>
+      <li>它的渠道单号可以拿去问渠道</li>
+      <li>问出来「付了」，就补记；问出来「没付」，就关掉</li>
+    </ul>
+
+    <p>两种结局都不需要人回忆、不需要顾客投诉、不需要等月底对账。</p>
+
+    <h3>所以这不是风格问题</h3>
+
+    <p>「先建单还是先调渠道」，表面上看是一个代码顺序的问题，实际上是在回答：<strong>这套系统假设自己会怎么坏。</strong></p>
+
+    <p>假设「进程不会在中间挂」——那就先调渠道，代码最短。假设「进程随时可能挂，而挂了之后必须有办法补救」——那就得先留一条记录。</p>
+
+    <p>支付这一块的整个设计，都建立在前一个假设不成立的基础上。而这套系统里，这个判断换来的东西有一个名字：</p>
+
+    <blockquote>
+      订单先行的价值不是「更清楚」，<br>
+      是<strong>可找回</strong>。<br>
+      它把「可能丢失」降级成了「可能过期」。
+    </blockquote>
+
+    <p>这两个词的严重程度差了一个数量级：丢失要靠人回忆才可能被发现，过期是一个能被程序自动处理的日常。</p>
+
+    <h2>二、一张订单表，六个状态</h2>
+
+    <p>既然要有一条能被找回的记录，它就得能表达「这笔钱现在到哪一步了」。六个状态：</p>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>含义</th><th>终态</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>CREATED</code></td><td>单建好了，还没调渠道</td><td>否</td></tr>
+        <tr><td><code>PAYING</code></td><td>渠道调用已经发出</td><td>否</td></tr>
+        <tr><td><code>UNKNOWN</code></td><td><strong>说不清</strong>——超时、5xx、对方繁忙</td><td>否</td></tr>
+        <tr><td><code>SUCCESS</code></td><td>明确成功，且金额对得上</td><td><strong>是</strong></td></tr>
+        <tr><td><code>CLOSED</code></td><td>确认未支付，且已过期</td><td><strong>是</strong></td></tr>
+        <tr><td><code>FAILED</code></td><td>明确失败——余额不足、付款码过期</td><td><strong>是</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>三个非终态的意义不同：<code>CREATED</code> 是「还没发出去」，<code>PAYING</code> 是「发出去了不知道」，<code>UNKNOWN</code> 是「确认过，但还是不知道」。</p>
+
+    <p>而三条终态的意义更值得说。</p>
+
+    <h3>FAILED 和 CLOSED 为什么要分开</h3>
+
+    <p>它们的共同点是「这笔钱不会再来了」，而它们说的是两件不同的事：</p>
+
+    <ul>
+      <li><strong>FAILED</strong>——试着收了，对方明确拒绝。顾客的卡余额不足、付款码过期了</li>
+      <li><strong>CLOSED</strong>——压根没收到，我们主动把它作废了。顾客扫了码但没付，等超时了</li>
+    </ul>
+
+    <p>这个区别在两个地方要用到。</p>
+
+    <p><strong>一是排查。</strong>「这个收银台一小时失败了五十笔」和「这个收银台一小时过期了五十笔」，指向的原因完全不同——一个是渠道或顾客的问题，一个是流程或网络的问题。</p>
+
+    <p><strong>二是重试的判断。</strong><code>FAILED</code> 说明这笔交易在渠道那边已经结束了，顾客要付就必须发起一笔<strong>新的</strong>交易；而 <code>CLOSED</code> 之后同样要新起一笔，但原因不同——前者是「被拒了」，后者是「没人来」。</p>
+
+    <p>合并成一个状态也不会立刻出错，但所有需要区分它们的判断都会变成猜测。</p>
+
+    <h3>UNKNOWN 为什么不是终态</h3>
+
+    <p>这是整张表里最重要的一个设计决定。</p>
+
+    <p>如果把 <code>UNKNOWN</code> 设成终态，那它就变成了一个「不知道」的垃圾桶——记录进去了，再也没人管。</p>
+
+    <p>而当它不是终态时，它就变成了一条<strong>待办</strong>：所有扫「非终态」的流程都会把它捞出来，逼着它往前走。</p>
+
+    <p>下一篇会讲这套收敛机制。这里只需要记住一句话：</p>
+
+    <blockquote>
+      一个状态如果允许长期存在，<br>
+      它就会长期存在。
+    </blockquote>
+
+    <h3>状态只能被条件更新推进</h3>
+
+    <p>六个状态之间的迁移，全部用条件更新表达（第 15 篇）。</p>
+
+    <p>而这里的 WHERE 有一个特点：<strong>它写的是「从哪些状态可以过来」，而不是「当前状态是什么」</strong>。</p>
+
+    <pre><code>-- 成功落账
+UPDATE pos_channel_order
+   SET status = 'SUCCESS', channel_trade_no = ?, paid_at = ?, version = version + 1
+ WHERE out_trade_no = ?
+   AND amount = ?
+   AND status IN ('CREATED', 'PAYING', 'UNKNOWN')</code></pre>
+
+    <p>最后那一行是关键：三个来源状态并列。<strong>为什么不是 <code>status = 'PAYING'</code>？</strong></p>
+
+    <p>因为成功的通知可能从三条不同的路来（下一篇展开），而它们到达时订单处在哪个状态，是<strong>不确定的</strong>：</p>
+
+    <ul>
+      <li>同步返回成功——通常在 <code>PAYING</code></li>
+      <li>回调先到——可能还停在 <code>CREATED</code>，<code>PAYING</code> 还没写进去</li>
+      <li>查单查出来——通常在 <code>UNKNOWN</code></li>
+    </ul>
+
+    <p>如果只允许从 <code>PAYING</code> 成功，那第二种情况就会<strong>被拒绝</strong>——而它是真的成功了。</p>
+
+    <p>所以「哪些状态能转到哪」这件事，得按<strong>业务上允许的来源</strong>来写，而不是按「正常路径的顺序」来写。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 320" role="img" aria-label="渠道订单的状态迁移">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">三条路能走向成功，一条路只能走向未知</text>
+
+        <rect x="40" y="150" width="130" height="44" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="105" y="177" text-anchor="middle" font-size="10" fill="#5a6068">CREATED</text>
+
+        <rect x="230" y="150" width="130" height="44" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="295" y="177" text-anchor="middle" font-size="10" fill="#2c3e50">PAYING</text>
+
+        <rect x="430" y="30" width="150" height="44" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="505" y="57" text-anchor="middle" font-size="10" fill="#3f9a63">SUCCESS</text>
+
+        <rect x="430" y="150" width="150" height="44" rx="6" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="505" y="177" text-anchor="middle" font-size="10" fill="#b06a6a">FAILED</text>
+
+        <rect x="430" y="250" width="150" height="44" rx="6" fill="#fffaf2" stroke="#e0b877" stroke-width="1.4"/>
+        <text x="505" y="277" text-anchor="middle" font-size="10" fill="#c5851a">UNKNOWN</text>
+
+        <rect x="680" y="250" width="130" height="44" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="745" y="277" text-anchor="middle" font-size="10" fill="#5a6068">CLOSED</text>
+
+        <path d="M170,172 L226,172" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#s1)"/>
+        <text x="175" y="164" font-size="8" fill="#8a9199">调渠道前</text>
+
+        <path d="M360,164 L424,60" stroke="#3f9a63" stroke-width="1.3" marker-end="url(#s2)"/>
+        <text x="372" y="96" font-size="8" fill="#3f9a63">明确成功</text>
+
+        <path d="M360,172 L424,172" stroke="#d98b8b" stroke-width="1.3" marker-end="url(#s3)"/>
+        <text x="366" y="164" font-size="8" fill="#b06a6a">明确失败</text>
+
+        <path d="M360,182 L424,266" stroke="#e0b877" stroke-width="1.3" marker-end="url(#s4)"/>
+        <text x="366" y="238" font-size="8" fill="#c5851a">超时 / 5xx</text>
+
+        <path d="M170,196 C170,290 380,290 424,276" stroke="#e0b877" stroke-width="1.2" fill="none" marker-end="url(#s4)"/>
+        <text x="222" y="306" font-size="8" fill="#c5851a">回调先到，PAYING 还没写进去</text>
+
+        <path d="M586,266 C640,266 640,70 586,52" stroke="#3f9a63" stroke-width="1.3" fill="none" stroke-dasharray="5 4" marker-end="url(#s2)"/>
+        <text x="616" y="150" font-size="8" fill="#3f9a63">查单收敛</text>
+
+        <path d="M586,272 L674,272" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#s1)"/>
+        <text x="600" y="290" font-size="8" fill="#8a9199">未付且过期</text>
+
+        <text x="40" y="306" font-size="11" fill="#2c3e50">UNKNOWN 只出不进不了终态——它是待办，不是结局。</text>
+
+        <defs>
+          <marker id="s1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="s2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+          <marker id="s3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#d98b8b"/>
+          </marker>
+          <marker id="s4" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#e0b877"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>灰、绿、红、琥珀是四种结局，而琥珀那个还在等着被推进</figcaption>
+    </figure>
+
+    <h2>三、两种产品形态，一条链路</h2>
+
+    <p>渠道支付有两种形态，而它们的「时序」天生不同。</p>
+
+    <h3>被扫：顾客出示付款码</h3>
+
+    <p>收银员扫一下顾客手机上的码，系统拿着这个码去调渠道。</p>
+
+    <p>这一个接口调用里，可能发生三件事：</p>
+
+    <ul>
+      <li>顾客开了小额免密——当场出结果，成功</li>
+      <li>顾客需要输密码——渠道返回「处理中」</li>
+      <li>顾客余额不足——当场拒绝</li>
+    </ul>
+
+    <p>所以「接口调通了」和「钱收到了」是两件事。而第一件和第二件之间，隔着一个人输密码的动作。</p>
+
+    <h3>主扫：系统生成二维码</h3>
+
+    <p>顾客扫柜台上的码，自己在手机上付款。这时候系统连「顾客什么时候扫」都不知道。</p>
+
+    <p>所以它天然是异步的：先预下单拿到二维码，然后等。而「拿到二维码」这件事，本身也是一次状态迁移。</p>
+
+    <pre><code>-- 预下单成功，回填二维码
+UPDATE pos_channel_order
+   SET status = 'PAYING', code_url = ?, version = version + 1
+ WHERE out_trade_no = ? AND status IN ('CREATED', 'UNKNOWN')</code></pre>
+
+    <p>注意来源状态里的 <code>UNKNOWN</code>：如果上一次预下单超时了，这次是重试，而它可能其实已经成功了。所以「从 <code>UNKNOWN</code> 重新预下单」是合法的——前提是先确认没付过款。</p>
+
+    <h3>它们的共同点比差别更重要</h3>
+
+    <p>两种形态，最后都落到<strong>同一张订单表、同一套状态、同一个收敛流程</strong>上。</p>
+
+    <p>而这一点是设计出来的，不是碰巧：形态的差别（谁扫谁）是<strong>协议细节</strong>，它属于适配器；而「钱到哪一步了」是<strong>业务事实</strong>，它属于状态机。</p>
+
+    <p>把协议细节关进适配器之后，收敛逻辑就只需要写一遍——它可以不关心这笔钱是被扫来的还是主扫来的。</p>
+
+    <blockquote>
+      差异关在适配器里，<br>
+      共性才能被写一次。
+    </blockquote>
+
+    <h2>四、为什么渠道调用必须在事务外</h2>
+
+    <p>这是整条链路上最容易做错的一个决定，而它做错的时候，代码看起来完全正常。</p>
+
+    <p>自然的写法是这样的：</p>
+
+    <pre><code>@Transactional
+public void pay(...) {
+    orderDao.insert(order);        // CREATED
+    orderDao.markPaying(...);      // PAYING
+    Result r = gateway.pay(...);   // ← 外部 HTTP，3 秒超时
+    ...
+}</code></pre>
+
+    <p>它看起来还挺整齐：建单、标记、调用，一整个事务。</p>
+
+    <p>而它有三个问题，一个比一个严重。</p>
+
+    <h3>一，事务时长不受你控制</h3>
+
+    <p>事务的长度，本来是你能决定的——几条 SQL 而已，几十毫秒。</p>
+
+    <p>而一旦里面有一次外部调用，事务长度就变成了<strong>对方的响应时间</strong>。对方今天慢，你的事务今天就长。而对方超时配置是 3 秒，你的事务最长就是 3 秒。</p>
+
+    <p>这个数字在平时无所谓。而在午市高峰，它意味着每个支付请求都占着资源三秒。</p>
+
+    <h3>二，连接被占住</h3>
+
+    <p>事务期间，那个数据库连接是不会还回池里的（第 11 篇）。</p>
+
+    <p>于是「等外部接口」这件事，会转化成「连接池被占用」——而这个转化很隐蔽：你在监控上看到的是「拿不到连接」，而真正的根因在一个 HTTP 调用上。</p>
+
+    <p>这套系统里有一个真实的形状：一条没有索引的慢查询，最终表现为「连接池耗尽」（第 32 篇）。这里的机制一模一样。</p>
+
+    <h3>三，锁的租期会被打破</h3>
+
+    <p>第 16 篇那条不等式是：<strong>锁的租期 &gt; 事务超时</strong>。</p>
+
+    <p>而如果事务里有一次最长 3 秒的外部调用，这个不等式就很难成立了——除非你把锁的租期提到十几秒，而那又会带来新的问题。</p>
+
+    <p>老系统里有一个更极端的版本：外部接口被包在事务里，锁持有 90 秒。那 90 秒里，第二个请求拿不到锁，于是走了另一条路——它直接执行了。</p>
+
+    <h3>拆开之后，代价是什么</h3>
+
+    <p>把外部调用挪出事务之后，代码变成了两段：</p>
+
+    <pre><code>// 事务一：建单
+tx.run(() -&gt; orderDao.insert(order));        // CREATED
+
+// 事务外：调渠道
+orderDao.markPaying(outTradeNo);             // PAYING
+Result r = gateway.pay(...);
+
+// 事务二：按结果落账
+tx.run(() -&gt; completeOrder(...));</code></pre>
+
+    <p>代价很直接：<strong>中间多了一个可以被中断的位置</strong>。进程可能死在 <code>PAYING</code> 之后、落账之前。</p>
+
+    <p>而这正是订单表存在的第二个理由——第一个理由是「先建单」，第二个是「中间状态必须能被持久化」。</p>
+
+    <p>换句话说：<strong>拆事务不是把一个安全的设计变危险了，而是把一个隐藏的危险变成一个显式的状态。</strong></p>
+
+    <blockquote>
+      事务里的外部调用，<br>
+      不会消失——<br>
+      它只是变成了一个没人记录的中断点。
+    </blockquote>
+
+    <h3>事务边界的一览</h3>
+
+    <table>
+      <thead>
+        <tr><th>步骤</th><th>在事务内吗</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>建订单（<code>CREATED</code>）</td><td><strong>是</strong></td><td>一次插入，不能等外部</td></tr>
+        <tr><td>标记 <code>PAYING</code></td><td>否</td><td>单条条件更新，自己就是原子的</td></tr>
+        <tr><td>调用渠道（支付 / 查单 / 关单）</td><td><strong>否</strong></td><td>时长不可控</td></tr>
+        <tr><td>订单转 <code>SUCCESS</code></td><td><strong>是</strong></td><td>要和下面两件一起发生</td></tr>
+        <tr><td>插支付流水</td><td><strong>是</strong></td><td>同上</td></tr>
+        <tr><td>累加账单已付</td><td><strong>是</strong></td><td>同上</td></tr>
+        <tr><td>写补偿台账</td><td>否，尽力而为</td><td>写失败不能反过来毁掉主流程</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行值得说一句：它是这套系统里唯一一处「故意不保证」的地方。理由是——它记录的是<strong>别人的失败</strong>，如果它自己再失败一次就抛出去，那主流程会被一个次要的事拖死。</p>
+
+    <p>而这个缺口由对账来兜（第 27 篇）。这就是「不保证」和「不管」的区别。</p>
+
+    <h2>五、唯一收口：四件事必须一起发生</h2>
+
+    <p>现在到了这一篇的核心。</p>
+
+    <p><code>PAYING</code> 之后，结果从三条路回来（下一篇展开）。而不管从哪条路来，最后都要经过同一个方法。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="四条入站路径汇聚到唯一的落账收口">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">四条入站路径，一个收口</text>
+
+        <rect x="30" y="48" width="200" height="34" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="130" y="69" text-anchor="middle" font-size="9" fill="#5a6068">同步返回 SUCCESS</text>
+
+        <rect x="30" y="92" width="200" height="34" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="130" y="113" text-anchor="middle" font-size="9" fill="#5a6068">渠道回调</text>
+
+        <rect x="30" y="136" width="200" height="34" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="130" y="157" text-anchor="middle" font-size="9" fill="#5a6068">定时查单</text>
+
+        <rect x="30" y="180" width="200" height="34" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="130" y="201" text-anchor="middle" font-size="9" fill="#5a6068">主扫轮询</text>
+
+        <path d="M230,65 L266,65 L266,124" stroke="#c9cfd8" stroke-width="1.1" fill="none"/>
+        <path d="M230,109 L266,109 L266,124" stroke="#c9cfd8" stroke-width="1.1" fill="none"/>
+        <path d="M230,153 L266,153 L266,140" stroke="#c9cfd8" stroke-width="1.1" fill="none"/>
+        <path d="M230,197 L266,197 L266,156" stroke="#c9cfd8" stroke-width="1.1" fill="none"/>
+        <path d="M266,140 L288,140" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#f1)"/>
+
+        <rect x="292" y="105" width="180" height="70" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="382" y="132" text-anchor="middle" font-size="9" fill="#2c3e50">金额校验</text>
+        <text x="382" y="150" text-anchor="middle" font-size="8" fill="#8a9199">订单金额 ≠ 回执金额</text>
+        <text x="382" y="164" text-anchor="middle" font-size="8" fill="#b06a6a">→ 不落账，落差异</text>
+
+        <path d="M472,140 L514,140" stroke="#3f9a63" stroke-width="1.4" marker-end="url(#f2)"/>
+
+        <rect x="518" y="88" width="200" height="104" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.6"/>
+        <text x="618" y="110" text-anchor="middle" font-size="10" fill="#3f9a63">completeOrder</text>
+        <text x="618" y="130" text-anchor="middle" font-size="8" fill="#5a6068">① 订单 → SUCCESS（条件更新）</text>
+        <text x="618" y="146" text-anchor="middle" font-size="8" fill="#5a6068">② 插支付流水</text>
+        <text x="618" y="162" text-anchor="middle" font-size="8" fill="#5a6068">③ 累加账单已付（条件更新）</text>
+        <text x="618" y="180" text-anchor="middle" font-size="8" fill="#3f9a63">同一个本地事务</text>
+
+        <path d="M718,140 L760,140" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#f1)"/>
+
+        <rect x="764" y="118" width="150" height="44" rx="6" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="839" y="145" text-anchor="middle" font-size="9" fill="#5a6068">账单：已收 +268.00</text>
+
+        <text x="40" y="252" font-size="11" fill="#2c3e50">四条路各自不同，但「记成已收」这件事，只有这一个入口。</text>
+        <text x="40" y="274" font-size="10" fill="#8a9199">而正因为只有一个入口，它才敢把三件事绑在一起——改的只有一处。</text>
+
+        <defs>
+          <marker id="f1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="f2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>入口收窄，是这一整套设计的目的，不是结果</figcaption>
+    </figure>
+
+    <h3>四件事</h3>
+
+    <pre><code>tx.run(() -&gt; {
+    // ① 已经落过账了？
+    if (paymentDao.findByRequestId(order.requestId) != null) return ALREADY_COMPLETED;
+
+    // ② 订单推进到 SUCCESS（金额比较写在 WHERE 里）
+    int rows = orderDao.complete(outTradeNo, order.amount, channelTradeNo, paidAt);
+    if (rows == 0) return classify(outTradeNo);
+
+    // ③ 插一条支付流水
+    paymentDao.insert(buildPayment(order, channelTradeNo, paidAt));
+
+    // ④ 账单已付累加（超额判断写在 WHERE 里）
+    billService.addPaidAmount(order.billId, order.amount);
+
+    return COMPLETED;
+});</code></pre>
+
+    <p>这四步必须在<strong>同一个本地事务</strong>里，因为任意两步之间断开，都会留下一个「能对上但不对」的状态：</p>
+
+    <table>
+      <thead>
+        <tr><th>断在哪</th><th>留下的状态</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>② 之后、③ 之前</td><td>订单说成功了，支付流水里没有这一笔</td></tr>
+        <tr><td>③ 之后、④ 之前</td><td>支付流水有了，账单还是未结</td></tr>
+        <tr><td>④ 之后重跑 ③</td><td><strong>钱被加了两遍</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>三行的严重程度递增，而第三行是唯一会<strong>直接丢失金额</strong>的。所以这一整段只能一次成、或者一次都不成。</p>
+
+    <h3>两个「其实已经完成」的入口</h3>
+
+    <p>第 ① 步和第 ② 步各自挡住一类重复，而它们的语义都是「已经做完了」，不是「失败了」。</p>
+
+    <p><strong>第 ① 步</strong>：按 requestId 查到支付流水，说明上一次已经落过账了。直接返回，不报错。</p>
+
+    <p><strong>第 ② 步的 0 行</strong>：这里要小心，0 行<strong>有两种完全不同的意思</strong>——</p>
+
+    <ul>
+      <li>订单已经是 <code>SUCCESS</code> 了 → 和 ① 一样，已经完成</li>
+      <li>订单是 <code>CLOSED</code> 或 <code>FAILED</code> 了，而渠道说成功了 → <strong>终态冲突</strong>，这是个真问题</li>
+    </ul>
+
+    <p>第二种不能当成「重复」忽略掉。它意味着「我们以为这笔交易结束了，而它其实成功了」——通常发生在关单和支付几乎同时的时候。</p>
+
+    <p>所以 0 行之后要<strong>再看一眼当前状态</strong>，然后分两类处理（第 15 篇那条：0 行不是结论，是一个需要被解释的信号）。</p>
+
+    <h3>还有一个隐形的入口：唯一键冲突</h3>
+
+    <p>如果两条线程几乎同时跑到第 ③ 步，一条会成功，另一条会撞上 <code>request_id</code> 的唯一索引。</p>
+
+    <p>而撞了唯一键<strong>不是错误</strong>——它是「别人已经做完了」的另一种说法。所以这个异常被捕获，转成 <code>ALREADY_COMPLETED</code>。</p>
+
+    <p>注意这里的顺序：<strong>唯一键是最后一道，不是第一道。</strong>它挡的是前两步检查之后、插入之前的那几毫秒窗口。而这个窗口只能靠数据库关掉。</p>
+
+    <h3>为什么金额比较要写在 WHERE 里</h3>
+
+    <p>看第 ② 步的 SQL：</p>
+
+    <pre><code>WHERE out_trade_no = ? AND amount = ? AND status IN (...)</code></pre>
+
+    <p>那个 <code>amount = ?</code> 用的是<strong>订单上的金额</strong>，而传进来的参数是<strong>渠道回执的金额</strong>。</p>
+
+    <p>为什么不在 Java 里写一句 <code>if (channelAmount != orderAmount) return;</code>？</p>
+
+    <p>因为那样就有了一个「读出来、比一下、再写」的窗口。而这个窗口在支付链路上出现得特别不是时候——它正好落在两条回调可能同时到达的地方。</p>
+
+    <p>写进 WHERE 之后，比对和写入是一次原子操作：<strong>金额不对，就更新不到任何一行</strong>。0 行，然后走诊断。</p>
+
+    <p>这和 15 篇那个「把判断放进 WHERE」是同一条，只是这里比的是金额而不是状态。</p>
+
+    <h2>六、金额在哪里对</h2>
+
+    <p>顺着上面这一句，把金额这件事说清楚。</p>
+
+    <p>一笔渠道支付里有<strong>两个金额</strong>：</p>
+
+    <ul>
+      <li><strong>订单金额</strong>——发起时写下的，代表「我们打算收多少」</li>
+      <li><strong>回执金额</strong>——渠道告诉你的，代表「实际扣了多少」</li>
+    </ul>
+
+    <p>这两个数必须相等，否则不落账。</p>
+
+    <h3>为什么不能「以渠道为准」</h3>
+
+    <p>遇到不一致时，最省事的做法是：既然钱已经扣了，那就把订单金额改成回执金额，然后落账。</p>
+
+    <p>这个做法会让数据看起来一致，而它抹掉了<strong>最重要的一条信息</strong>：两个数本来不一样。</p>
+
+    <p>订单金额是发起时的意图。一旦被覆盖，「当初想收多少」就永远查不到了——而这恰恰是排查时第一个要看的东西：是顾客点了别的菜，还是收银员输错了金额，还是渠道那边出了问题？</p>
+
+    <p>所以这里的处理是：<strong>不落账，写一条差异记录</strong>，把订单号、两个金额、时间都留在里面。</p>
+
+    <p>然后这笔钱的状态保持在 <code>UNKNOWN</code> 附近，由人去判断。</p>
+
+    <blockquote>
+      对不上的时候，<br>
+      正确的动作不是「让它对上」，<br>
+      是「让这件事被看见」。
+    </blockquote>
+
+    <p>这条原则在整篇文章里出现过好几次了（第 18、19 篇），而它在支付里最不容易坚持——因为那里有一个很强的诱惑：钱已经收到了，先把账记上再说。</p>
+
+    <h3>单位换算放在哪</h3>
+
+    <p>第 20 篇说过，不同渠道的金额单位不一样：有的要分，有的要元。换算发生在<strong>适配器里</strong>，而比对发生在这里。</p>
+
+    <p>顺序是：适配器把回执金额换成统一单位 → 传进 <code>completeOrder</code> → 和订单金额比。</p>
+
+    <p>如果把比对放到适配器里，那每个适配器都要实现一遍「和订单比」的逻辑，而它们各自的对象还不一样。所以比对必须在收口处做一次，而换算必须在适配器做一次——<strong>两件事分开，各自只做一遍。</strong></p>
+
+    <h2>七、落账之后还有三条尾巴</h2>
+
+    <p>收口讲完了，而收口之后还有三件事要处理。它们各自有专门的篇幅，这里只说清楚「它们分别是什么」。</p>
+
+    <h3>一，重复</h3>
+
+    <p>同一个 requestId 第二次进来，会走到哪一步？</p>
+
+    <p>答案是：它会在<strong>很靠前</strong>的地方就被挡住——甚至在建订单之前。因为订单表上 <code>request_id</code> 也是唯一的，查到就直接返回原订单的状态。</p>
+
+    <p>而如果连订单都没查到、但支付流水有呢？那就是 <code>completeOrder</code> 的第 ① 步在挡。</p>
+
+    <p>三层，从外到内：订单唯一键、支付唯一键、订单状态条件更新。任何一层挡住都算成功（第 17 篇）。</p>
+
+    <h3>二，并发</h3>
+
+    <p>两条回调几乎同时到达，会怎么样？</p>
+
+    <p>它们都会走到第 ② 步，而条件更新只会让一条更新到 1 行。另一条拿到 0 行，再看一眼——发现订单已经是 <code>SUCCESS</code>，于是返回「已经完成」。</p>
+
+    <p>这里不需要锁。因为「谁先到」这件事不需要被安排，只需要被<strong>裁决</strong>——而条件更新就是那个裁决。</p>
+
+    <h3>三，本地失败</h3>
+
+    <p>这是一个真的缺口，而它值得被明确说出来。</p>
+
+    <p>如果渠道已经扣款成功，而 <code>completeOrder</code> 的事务失败了——数据库连接断了、表空间满了——那么这笔钱在渠道那边存在，在这边不存在。</p>
+
+    <p>这时候订单停在 <code>PAYING</code> 或 <code>UNKNOWN</code>，而它<strong>不是终态</strong>。所以它会被下一轮的查单捞起来，重新走一遍落账。</p>
+
+    <p>这就是「订单先行」在这一刻兑现的地方：<strong>它保证了这个失败是可重试的。</strong>因为订单还在，渠道单号还在，所以「再来一次」是有依据的。</p>
+
+    <p>而如果连订单都没有，这个重试就无从谈起——你连该重试什么都不知道。</p>
+
+    <h2>八、下一篇</h2>
+
+    <p>这一篇讲的是「钱怎么被记成已收」。而它有一个前提：<strong>你已经知道结果了。</strong></p>
+
+    <p>而现实中大量的时候，你不知道。</p>
+
+    <p>下一篇讲 <code>UNKNOWN</code>：这个状态是谁造出来的、三条互不相干的路径怎么收敛到同一个结果上、以及为什么关单之前必须先查一次。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
