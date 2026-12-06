@@ -141,9 +141,9 @@
           <p class="desc">全系统只有少数几个地方用分布式锁：key 只用业务主键、租期必须大于事务超时、拿不到一律拒绝。对比之下，老系统有三十一处锁注解。</p>
           <p class="highlight">👉 核心观点：锁的数量，是并发设计好坏的一个直接指标</p>
         </div>
-        <div class="article-item disabled">
-          <h3><a>第 17 篇：幂等——requestId、唯一键、意图校验</a></h3>
-          <div class="meta">筹备中</div>
+        <div class="article-item">
+          <h3><a href="17-idempotency.html">第 17 篇：幂等——「三秒内不许重复提交」不叫幂等</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">同一个请求重放会发生什么。同键同参返回成功、同键异参直接拒绝；以及为什么「三秒内不许重复提交」不叫幂等。</p>
           <p class="highlight">👉 核心观点：幂等和防抖是两件事，混了就会重复扣款</p>
         </div>
