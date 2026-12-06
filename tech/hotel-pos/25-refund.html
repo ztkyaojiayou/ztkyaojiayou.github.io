@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>退款：钱怎么出去 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="支付是「先记后动」，退款是「先动后记」。这个相反的顺序不是失误——动作之前该记的是载体，动作之后该记的是结果。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>退款——钱怎么出去</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 25 篇</div>
+
+    <div class="takeaway">
+      <p>第 19 篇讲的是「哪些情况允许退」。这一篇讲<strong>钱怎么真的出去</strong>——而它和收钱有一个相反的顺序。</p>
+      <p>支付是<strong>先记后动</strong>：建订单、调渠道、落账。退款是<strong>先动后记</strong>：调渠道、写退款单。</p>
+      <p>这个相反不是失误。因为<strong>动作之前该记的是「载体」，动作之后该记的是「结果」</strong>——订单表能被重试驱动，而退款单写完就已是终点。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、退款和撤销：两条路，不是一个动作</h2>
+
+    <p>先解决一个命名上的混淆。这套系统里，把一笔收过的钱弄回去，有两个动作，而它们的分界点只有一个：</p>
+
+    <blockquote>
+      <strong>账单结没结。</strong>
+    </blockquote>
+
+    <table>
+      <thead>
+        <tr><th></th><th>撤销</th><th>退款</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>什么时候用</strong></td><td>账单还是未结</td><td>账单已经结账</td></tr>
+        <tr><td><strong>做什么</strong></td><td>支付标记为已撤销，<strong>已付减回去</strong></td><td>另起一条记录，<strong>已付不动</strong></td></tr>
+        <tr><td><strong>账单还能改吗</strong></td><td>能</td><td>不能，单据已经封了</td></tr>
+        <tr><td><strong>外部要动吗</strong></td><td>已过账的必须冲正</td><td>必须</td></tr>
+      </tbody>
+    </table>
+
+    <h3>为什么分界在「结没结」</h3>
+
+    <p>因为结账之前，这笔钱还在<strong>账单内部</strong>——它只是“已收”这个数的一部分。收错了？把这个数减回去就行，账单一秒钟前和之后都还是那张单。</p>
+
+    <p>而结账之后，这张单已经是一个<strong>既定事实</strong>了。它被打印过、被日报统计过、被顾客确认过。这时候你不能再去改它的“已收”，只能另起一件事。</p>
+
+    <p>所以这两个动作的性质不同：</p>
+
+    <ul>
+      <li><strong>撤销</strong>是对账单的一次<strong>修正</strong></li>
+      <li><strong>退款</strong>是对资金的一次<strong>追加动作</strong></li>
+    </ul>
+
+    <h3>一个推论</h3>
+
+    <p>顺着这条线，能推出第 19 篇那条看起来有点奇怪的规则：<strong>有退款记录的账单不能反结账。</strong></p>
+
+    <p>因为反结账会把已付吐回去——它假设“这笔钱还在账单里”。而如果这期间已经退过一笔，那笔钱已经出去了，再吐一次就是重复。</p>
+
+    <p>所以「无退款记录」是反结账的前置条件之一。它不是一个额外的规则，是这条分界线的必然结果。</p>
+
+    <h2>二、退款要先过五道门</h2>
+
+    <p>一次退款请求进来，在动任何外部系统之前，要过五道检查。</p>
+
+    <table>
+      <thead>
+        <tr><th>门</th><th>检查什么</th><th>挡的是</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>①</strong></td><td>原支付存在，且属于这张账单</td><td>拿别的单的支付来退</td></tr>
+        <tr><td><strong>②</strong></td><td>原支付没被撤销过</td><td>撤销之后再退款 = 退两次</td></tr>
+        <tr><td><strong>③</strong></td><td>落账状态是「仅本地」或「已过账」</td><td>已撤销、已失败的不能退</td></tr>
+        <tr><td><strong>④</strong></td><td>账单<strong>已结账</strong></td><td>没结账该走撤销</td></tr>
+        <tr><td><strong>⑤</strong></td><td>累计退款 + 本次 ≤ 原支付金额</td><td>退超</td></tr>
+      </tbody>
+    </table>
+
+    <h3>② 和 ③ 看起来重叠，其实不是</h3>
+
+    <p>第 ② 门说的是<strong>动作层面</strong>：这笔支付有没有被人撤销过。撤销是一个明确的业务动作，它一定会留下痕迹。</p>
+
+    <p>第 ③ 门说的是<strong>状态层面</strong>：这笔支付现在处在什么落账状态。</p>
+
+    <p>它们大部分时候一致，而差异恰恰是排查时最要看的东西：一笔“状态是已撤销、但没有撤销动作记录”的支付，说明它是被别的路径改掉的——那是一个真问题。</p>
+
+    <h3>第 ④ 门是两篇的交界</h3>
+
+    <p>它把「未结账」的情况挡在退款之外，导向撤销。</p>
+
+    <p>而这条检查放在这儿，还有一个实际的好处：它让「退款」这个动作<strong>只可能发生在一张封了口的账单上</strong>。于是后面所有的逻辑，都可以假设“账单不会再变了”。</p>
+
+    <blockquote>
+      把前置条件卡在最前面，<br>
+      后面就少一半的分支。
+    </blockquote>
+
+    <h3>第 ⑤ 门为什么不在这一层做</h3>
+
+    <p>第 ⑤ 门在这里只是“预检”。真正管住它的是后面那条 SQL（第五节）——因为这里查出来的余额，到真正写入时可能已经变了。</p>
+
+    <p>预检的作用是<strong>让大部分超额请求在动外部之前就失败</strong>，而不是“保证不超额”。保证，只能靠数据库。</p>
+
+    <h2>三、外部先动，本地后记——为什么和支付相反</h2>
+
+    <p>现在讲这一篇的核心。</p>
+
+    <p>支付这条链路的顺序是：</p>
+
+    <pre><code>建订单 → 调渠道 → 落账</code></pre>
+
+    <p>而退款的顺序是：</p>
+
+    <pre><code>调渠道 → 写退款单</code></pre>
+
+    <p>反过来了。为什么？</p>
+
+    <h3>先看两种顺序各自会留下什么</h3>
+
+    <p>假设这笔操作在中间断了。</p>
+
+    <table>
+      <thead>
+        <tr><th>顺序</th><th>断在中间留下的状态</th><th>能自愈吗</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>先本地记录，后调外部</td>
+          <td>系统说「退了」，<strong>钱没出去</strong></td>
+          <td><strong>不能</strong>——顾客没收到钱，而系统认为退过了</td>
+        </tr>
+        <tr>
+          <td><strong>先调外部，后写本地</strong></td>
+          <td>钱出去了，系统<strong>没记</strong></td>
+          <td><strong>能</strong>——拿同一个请求号重试整笔，外部幂等返回「已退」，本地补写</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第二行那种，为什么能自愈？</p>
+
+    <p>因为整个退款操作是<strong>可以重放的</strong>：本地查一遍退款单（没有），再调一次外部（对方幂等，返回“这个号我退过了”），再写本地。</p>
+
+    <p>而这个“重放是安全的”，前提是<strong>请求号是调用方给的、而且外部认它</strong>——第 20 篇那条规矩在这里兑现。</p>
+
+    <h3>那支付为什么不也这样</h3>
+
+    <p>好问题。支付如果能“先调渠道、后建单”，就省掉了一张订单表。</p>
+
+    <p>而它不行，因为<strong>支付断了之后，你连“该重试什么”都不知道</strong>。</p>
+
+    <p>退款的重试是自足的：请求号在，金额在，原支付在——这些信息都在你手里。而支付的重试需要知道“这笔钱对应哪张单、什么渠道、多少金额”，而这些信息<strong>本来是要靠那条记录带下来的</strong>。记录不在，你就成了无头苍蝇。</p>
+
+    <h3>更深的一层：载体和结果</h3>
+
+    <p>把这两种顺序抽象一下，会看到一条更普通的规律：</p>
+
+    <blockquote>
+      动作之前记下来的，是<strong>载体</strong>；<br>
+      动作之后记下来的，是<strong>结果</strong>。
+    </blockquote>
+
+    <ul>
+      <li><strong>订单表是载体</strong>——它承载一个“未完成”的状态，存在的意义就是<strong>能被重试驱动</strong>。所以它必须在动作之前就在</li>
+      <li><strong>退款单是结果</strong>——它写完就是终点，没有“再来一次”的位置。所以它只能在动作之后写</li>
+    </ul>
+
+    <p>这个区分解释了很多事情。比如为什么支付的状态机有六个状态，而退款单只有一个状态字段、写完就不动——因为载体要表达过程，结果只需要表达结论。</p>
+
+    <p>也回答了那个看起来矛盾的问题：<strong>为什么同样是“先记”或者“后记”，这边对了那边就错。</strong></p>
+
+    <p>因为它从来不是“先记还是后记”的选择，是<strong>“你要记的那样东西，是过程还是结论”</strong>。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 380" role="img" aria-label="撤销与退款的分界，以及四条出账路径">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">先看账单结没结，再看原支付走的是哪条路</text>
+
+        <rect x="370" y="40" width="220" height="40" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="65" text-anchor="middle" font-size="10" fill="#5a6068">一笔已收的钱要弄回去</text>
+
+        <path d="M480,80 L480,96 L260,96 L260,110" stroke="#9aa4b2" stroke-width="1.1" fill="none" marker-end="url(#r1)"/>
+        <path d="M480,80 L480,96 L700,96 L700,110" stroke="#9aa4b2" stroke-width="1.1" fill="none" marker-end="url(#r1)"/>
+
+        <rect x="90" y="112" width="340" height="56" rx="6" fill="#fafbfc" stroke="#e5e8ec"/>
+        <text x="260" y="134" text-anchor="middle" font-size="9" fill="#5a6068">账单未结 → 撤销</text>
+        <text x="260" y="152" text-anchor="middle" font-size="8" fill="#8a9199">支付标记已撤销，已付减回去</text>
+
+        <rect x="530" y="112" width="340" height="56" rx="6" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="700" y="134" text-anchor="middle" font-size="9" fill="#2c3e50">账单已结 → 退款</text>
+        <text x="700" y="152" text-anchor="middle" font-size="8" fill="#8a9199">另起一条记录，已付不动</text>
+
+        <path d="M700,168 L700,196" stroke="#667eea" stroke-width="1.3" marker-end="url(#r2)"/>
+        <text x="712" y="190" font-size="8" fill="#667eea">走哪条，由原支付方式定</text>
+
+        <line x1="130" y1="205" x2="835" y2="205" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M130,205 L130,226" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+        <path d="M365,205 L365,226" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+        <path d="M600,205 L600,226" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+        <path d="M832,205 L832,226" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r1)"/>
+
+        <rect x="30" y="232" width="200" height="94" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="130" y="256" text-anchor="middle" font-size="9" fill="#5a6068">现金</text>
+        <text x="130" y="276" text-anchor="middle" font-size="8" fill="#8a9199">本地记一条</text>
+        <text x="130" y="302" text-anchor="middle" font-size="8" fill="#3f9a63">可以部分</text>
+
+        <rect x="265" y="232" width="200" height="94" rx="6" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="365" y="256" text-anchor="middle" font-size="9" fill="#3f9a63">三方渠道</text>
+        <text x="365" y="276" text-anchor="middle" font-size="8" fill="#8a9199">原路退款</text>
+        <text x="365" y="302" text-anchor="middle" font-size="8" fill="#3f9a63">可以部分</text>
+
+        <rect x="500" y="232" width="200" height="94" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="600" y="256" text-anchor="middle" font-size="9" fill="#c5851a">客房挂账</text>
+        <text x="600" y="276" text-anchor="middle" font-size="8" fill="#8a9199">PMS 冲正</text>
+        <text x="600" y="302" text-anchor="middle" font-size="8" fill="#b06a6a">只能整笔</text>
+
+        <rect x="735" y="232" width="195" height="94" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="832" y="256" text-anchor="middle" font-size="9" fill="#c5851a">团队挂账</text>
+        <text x="832" y="276" text-anchor="middle" font-size="8" fill="#8a9199">应收冲正</text>
+        <text x="832" y="302" text-anchor="middle" font-size="8" fill="#b06a6a">只能整笔</text>
+
+        <text x="40" y="356" font-size="11" fill="#2c3e50">后两条的「只能整笔」不是取舍，是对方接口只有「按请求号整笔冲正」这一个能力。</text>
+
+        <defs>
+          <marker id="r1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+          <marker id="r2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#667eea"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>第一个岔口决定「这叫撤销还是退款」，第二个岔口决定「钱从哪条路回去」</figcaption>
+    </figure>
+
+    <h2>四、三个单号前缀</h2>
+
+    <p>退款这条线上有三个动作，而它们各自有一个单号前缀。</p>
+
+    <table>
+      <thead>
+        <tr><th>前缀</th><th>动作</th><th>单号从哪来</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>WD:</code></td><td>撤销一笔支付</td><td>原支付的请求号</td></tr>
+        <tr><td><code>RF:</code></td><td>一笔正常退款</td><td>本次退款的请求号</td></tr>
+        <tr><td><code>CMP:</code></td><td>补偿——本地落账失败后的撤销</td><td>原支付的请求号</td></tr>
+      </tbody>
+    </table>
+
+    <p>为什么不能共用一个前缀？因为它们<strong>可能指向同一笔支付</strong>。</p>
+
+    <p>一笔支付可能经历的完整剧情：</p>
+
+    <ol>
+      <li>付款成功，落账成功</li>
+      <li>收银员发现收错了，撤销——调外部退一次（<code>WD:</code>）</li>
+      <li>撤销的本地事务失败了，触发补偿——再调外部退一次（<code>CMP:</code>）</li>
+      <li>账单结账之后顾客要求退款——再退一次（<code>RF:</code>）</li>
+    </ol>
+
+    <p>如果这三个动作共用一个幂等键，那么第 2 步做过之后，第 3 步在渠道眼里就是「这个号我处理过了」——于是它返回上一次的结果，而你什么也做不了。</p>
+
+    <p>更要命的是，如果第 2 步失败了，那个失败也会被记住。第 4 步的正经退款，会拿到一个「已失败」的应答。</p>
+
+    <blockquote>
+      幂等键的作用域，<br>
+      要跟<strong>动作</strong>走，不要跟<strong>对象</strong>走。
+    </blockquote>
+
+    <p>「同一笔支付」是对象，「一次撤销」是动作。它们不是一回事。</p>
+
+    <h3>那为什么 CMP 用原支付的请求号</h3>
+
+    <p>因为它<strong>就是同一个动作的重做</strong>——补偿要做的事，和撤销要做的事，在外部看来是同一件：把这笔钱退回去。</p>
+
+    <p>区别只是“谁在什么情况下发起的”。而这件事，前缀已经表达了。</p>
+
+    <h2>五、金额上限写在 WHERE 里</h2>
+
+    <p>退款最后要写本地，而本地这一下，靠的是一条条件更新：</p>
+
+    <pre><code>UPDATE pos_bill_payment
+   SET refunded_amount = refunded_amount + ?
+ WHERE id = ?
+   AND posting_status IN ('LOCAL_ONLY', 'POSTED')
+   AND refunded_amount + ? &lt;= amount</code></pre>
+
+    <p>三个谓词，各挡一件事：</p>
+
+    <ul>
+      <li><code>posting_status IN (...)</code> —— 这笔支付还有效（没被撤销、没失败）</li>
+      <li><code>refunded_amount + ? &lt;= amount</code> —— 累计退款不超原额</li>
+      <li><code>id = ?</code> —— 记录得在</li>
+    </ul>
+
+    <p>而它为什么必须是<strong>一条语句</strong>，第 15 篇已经讲过：先查再改有一个窗口，而那个窗口在“两个收银员同时发起部分退款”的时候会被撞上。</p>
+
+    <p>而它在这个场景里比在别处更危险：因为错误的后果是<strong>退超</strong>。退超之后，你退出去的钱比收进来的多——而这笔差额没有任何地方能找回来。</p>
+
+    <h3>0 行的处理</h3>
+
+    <p>如果这条更新返回 0 行，说明上面三个条件至少有一个不满足。</p>
+
+    <p>而这一层不猜原因——它直接抛错，让整个事务回滚。为什么？</p>
+
+    <p>因为退款这个动作，<strong>“不知道为什么不满足”就已经足够构成拒绝理由了</strong>。你不需要知道是超了还是被撤销了，才决定要不要停——先停，再诊断。</p>
+
+    <p>这一点和别的场景不太一样。第 15 篇说“0 行要分四种、分别给一句人话”，而这里的第一反应是“先回滚”。</p>
+
+    <p>差别在于：<strong>这里是退钱</strong>。钱出去之前，宁可多失败一次。</p>
+
+    <h2>六、挂账只能全额——这是一条能力边界</h2>
+
+    <p>看第一节那张图的下半部分：四条出账路径，前两条可以部分退，后两条只能整笔退。</p>
+
+    <table>
+      <thead>
+        <tr><th>支付方式</th><th>能部分退吗</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>现金</td><td><strong>能</strong></td><td>本地记账，没有外部</td></tr>
+        <tr><td>三方渠道</td><td><strong>能</strong></td><td>渠道的退款接口支持按金额退</td></tr>
+        <tr><td>客房挂账</td><td><strong>不能</strong></td><td>PMS 只有「按请求号整笔冲正」</td></tr>
+        <tr><td>团队挂账</td><td><strong>不能</strong></td><td>同上</td></tr>
+      </tbody>
+    </table>
+
+    <p>后两行不是设计取舍，是<strong>对方接口的能力上限</strong>。</p>
+
+    <p>你能控制的是自己的代码，控制不了“对方提供不提供部分冲正”。而当一个能力不存在时，唯一正确的做法是<strong>把它报出来</strong>。</p>
+
+    <h3>三条不能走的路</h3>
+
+    <p><strong>一，假装支持。</strong>UI 上让用户填个金额，后端忽略它、整笔退掉。用户以为退了一半，实际全退了。</p>
+
+    <p><strong>二，悄悄降级。</strong>用户填了部分金额，后端默默按整笔处理，然后回一个成功。这和第一条只是说法不同。</p>
+
+    <p><strong>三，拆成多次。</strong>“退两次一半不就行了？”不行——因为对方只有“整笔冲正”，冲一次就结束了，第二次冲不了。</p>
+
+    <p>所以正确的做法是：<strong>校验金额必须等于原支付金额</strong>，不等就直接拒绝，并且告诉用户“这笔挂账只能整笔冲正”。</p>
+
+    <blockquote>
+      能力边界要报出来，<br>
+      不能悄悄降级——<br>
+      因为用户会按你说的那个版本去理解现实。
+    </blockquote>
+
+    <p>这句话和第 15 篇那句「一句含糊的错误提示，会让用户做出完全错误的下一步」是同一件事。只不过那里含糊的是错误原因，这里含糊的是<strong>能力范围</strong>。</p>
+
+    <h2>七、停用之后仍然必须能退</h2>
+
+    <p>第 20 篇讲配置的时候提过一句：查商户配置有四个方法，它们的“能不能用”判断各不相同。</p>
+
+    <p>退款用的是<strong>不检查启用状态</strong>的那个。</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>要求配置是 ACTIVE 吗</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>发起一笔新支付</td><td><strong>必须</strong></td></tr>
+        <tr><td>处理回调</td><td>不要求</td></tr>
+        <tr><td><strong>发起退款</strong></td><td><strong>不要求</strong></td></tr>
+        <tr><td>主动查单</td><td>不要求</td></tr>
+      </tbody>
+    </table>
+
+    <p>理由只有一句：<strong>停用拦的是新交易，不是已经收的钱。</strong></p>
+
+    <p>而这一条在退款场景里比在别处更尖锐。因为停用往往发生在什么时候？</p>
+
+    <ul>
+      <li>商户号被风控了</li>
+      <li>密钥泄露了，运维紧急关掉</li>
+      <li>对方系统出问题了</li>
+    </ul>
+
+    <p>这三个时刻，恰恰是<strong>最需要退款</strong>的时刻。如果停用会连带让已收的钱退不掉，那这个开关就成了一个“不敢按”的开关。</p>
+
+    <blockquote>
+      一个在紧急情况下不敢按的开关，<br>
+      等于没有。
+    </blockquote>
+
+    <p>这句话在第 16 篇（fail-close）和第 20 篇（查找语义）都出现过。它其实是同一个判断在不同位置的三次落地：<strong>安全开关的半径，要小于它想保护的东西。</strong></p>
+
+    <h2>八、回执四态，三种处理</h2>
+
+    <p>退款调出去之后，渠道回的东西也是四态，而这四态的处理不一样。</p>
+
+    <table>
+      <thead>
+        <tr><th>渠道说</th><th>落什么</th><th>为什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>成功</strong></td><td>已过账</td><td>明确成功</td></tr>
+        <tr><td><strong>处理中</strong></td><td><strong>也落已过账</strong></td><td>见下</td></tr>
+        <tr><td><strong>失败</strong></td><td>抛参数错误，<strong>400</strong></td><td>明确拒绝，重试无意义</td></tr>
+        <tr><td><strong>未知</strong></td><td>抛服务不可用，<strong>503</strong></td><td>用同一个请求号重试</td></tr>
+      </tbody>
+    </table>
+
+    <h3>第二行是唯一一个“看起来不对但选了它”的决定</h3>
+
+    <p>「处理中」落成「已过账」，本地就认为这笔钱已经退出去了。而它可能最终失败。</p>
+
+    <p>为什么不按“未完成”落？</p>
+
+    <p>因为如果落成“未完成”，这笔退款就<strong>悬空</strong>了：它不占退款额度（于是可能被重复发起），它也不出现在“已退款”的统计里（于是报表是错的），而它还需要一套新的状态去表达。</p>
+
+    <p>而按“已过账”落，代价是明确的：<strong>本地认为退了，而渠道可能最终失败。</strong></p>
+
+    <p>这个代价由谁来兜？对账。</p>
+
+    <p>对账会发现「本地有一笔退款，渠道那边没有」——于是它变成一条差异，交给人。</p>
+
+    <blockquote>
+      当一个决定没有正确答案时，<br>
+      选那个<strong>「错了能被发现」</strong>的。
+    </blockquote>
+
+    <p>这条判据在整篇文章里反复出现。它的反面是“选那个看起来最对的”——而“看起来最对”通常意味着“错了也不明显”。</p>
+
+    <h3>第三行与第四行的差别</h3>
+
+    <p>它们是“明确拒绝”和“说不清”的区别，和收钱那边一模一样（第 24 篇）。</p>
+
+    <p>失败 → 400，告诉调用方“这个请求本身有问题，别再发了”。</p>
+
+    <p>未知 → 503，告诉调用方“我这边没搞定，用同一个号再来”。</p>
+
+    <p>而这两句话的接收者，通常是<strong>收银员</strong>。所以他看到的应该是两句不同的话：</p>
+
+    <ul>
+      <li>「这笔退款不被允许，请联系领班」</li>
+      <li>「退款处理中，请稍后确认」</li>
+    </ul>
+
+    <p>而不是统一的「退款失败」。</p>
+
+    <h2>九、退款不回写已付</h2>
+
+    <p>最后一个反直觉的点：退款成功之后，账单上的「已收金额」<strong>不变</strong>。</p>
+
+    <p>为什么？</p>
+
+    <p>因为「已收」记录的是<strong>结账那一刻收到多少</strong>——一个不可变的历史事实。</p>
+
+    <p>如果退款去减这个数，那么「这张单当时收了多少」就查不到了。而这个是排查时第一个要问的问题：是收错了，还是退多了？</p>
+
+    <p>所以退款是<strong>另一条线</strong>：它记在退款单上，和账单的已收并列。</p>
+
+    <h3>于是报表要算两个数</h3>
+
+    <p>「今天收了多少」和「今天退了多少」，是两个独立的数。</p>
+
+    <p>而「净收」是它们相减——但它是一个<strong>算出来的值</strong>，不是任何一张表里的字段。</p>
+
+    <p>这和金额那一篇（第 18 篇）是同一个道理：</p>
+
+    <blockquote>
+      事实各自成行，<br>
+      汇总永远是算的。
+    </blockquote>
+
+    <p>只不过那里的事实是「调整行」，这里的事实是「一笔支付」和「一笔退款」——它们是并列的两种资金事件，谁也不覆盖谁。</p>
+
+    <h3>这条约束的另一个后果</h3>
+
+    <p>因为已收不变，所以退款金额的约束只能落在<strong>原支付</strong>上（第五节那条 SQL 里的 <code>refunded_amount</code>），而不是落在账单上。</p>
+
+    <p>于是有一个约束是<strong>算不出来</strong>的：一张单收了 100、退了 60，又收了 50、又退了 40——每一笔支付各自都没超额，而这张单的整体退款情况，只能靠把多笔支付加总。</p>
+
+    <p>这不是缺陷，是“事实各自成行”的必然代价：<strong>你不存汇总，就要在需要的时候算。</strong></p>
+
+    <h2>十、下一篇</h2>
+
+    <p>支付段到这里结束。六篇：接入、建单、收敛、回调、失败、退款。</p>
+
+    <p>而这一路都建立在一个前提上：<strong>那个外部系统是另一个公司</strong>——它的规则你只能适配，不能改。</p>
+
+    <p>下一篇开始换一个前提：对方是<strong>你隔壁的另一个系统</strong>。它同样是独立的数据库、独立的事务，但你可以和它的负责人坐下来谈——于是问题变成了另一种：<strong>两个没有事务的系统之间，一致性靠什么维持。</strong></p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
