@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>厨打任务：没有 MQ 时，数据库就是队列 - SaaS 酒店点餐系统</title>
+  <meta name="description" content="这条消息的终点不在你的网络里——在门店柜台旁边的一台打印机。所以问题的形态是「中心到边缘」，而能稳定到边缘的，是一张能被主动拉取的表。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>厨打任务——没有 MQ 时，数据库就是队列</h1>
+    <div class="post-meta">SaaS 酒店点餐系统 · 第 29 篇</div>
+
+    <div class="takeaway">
+      <p>落单之后，厨房得知道要做什么。而这条消息的终点不在你的网络里——它在门店柜台旁边的一台打印机上。</p>
+      <p>所以问题的形态是<strong>「中心到边缘」</strong>：中间必须有一台门店代理，而能稳定到达边缘的，是一张贴在业务事务里的表。</p>
+      <p>但这不是「没有 MQ 所以凑合」。<strong>用 MQ 也绕不开一张表</strong>——这是这一篇要讲清楚的事。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先问：这条消息送到哪</h2>
+
+    <p>收银员点了「落单」，屏幕上一秒之后就有了反馈。而厨房怎么知道？</p>
+
+    <p>先看这条消息要去的终点。</p>
+
+    <p>它不是另一个微服务，不是另一台云主机——它是<strong>门店柜台旁边的一台热敏打印机</strong>。这台机器在酒店的内网里，可能连的是 USB，可能是串口，可能是一个固定的内网 IP。</p>
+
+    <p>所以链路必然是：</p>
+
+    <pre><code>云端 POS 服务  ──?──▶  门店代理（柜台/后厨的一台常驻进程）  ──▶  物理打印机</code></pre>
+
+    <p>云端到不了的，只是最后那一跳。而<strong>到门店代理这一段，四种方式都能到</strong>：</p>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>门店代理要做什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>MQTT / WebSocket</td><td>连上来，订阅本店的主题</td></tr>
+        <tr><td>MQ 消费组</td><td>连上来，消费本店的队列</td></tr>
+        <tr><td>HTTP 长轮询</td><td>挂一个请求等着</td></tr>
+        <tr><td><strong>HTTP 短轮询</strong></td><td>定时问一句「有新任务吗」</td></tr>
+      </tbody>
+    </table>
+
+    <p>所以问题从来不是「能不能到」，是<strong>「推送还是拉取」</strong>。</p>
+
+    <p>主流确实是推送——MQTT 尤其适合「几千个边缘设备连中心」这种形态。而这一篇要讲的是：为什么这里选了最后一行，以及它付出了什么代价。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="落单事务、任务表、门店代理与打印机之间的链路">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">任务和业务同生共死，代理自己来取，断网也不影响</text>
+
+        <rect x="30" y="56" width="220" height="120" rx="8" fill="#fafbfc" stroke="#e5e8ec" stroke-dasharray="5 4"/>
+        <text x="140" y="78" text-anchor="middle" font-size="9" fill="#8a9199">一个本地事务</text>
+        <rect x="45" y="88" width="190" height="34" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="140" y="110" text-anchor="middle" font-size="9" fill="#5a6068">明细标记为已落单</text>
+        <rect x="45" y="130" width="190" height="34" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="140" y="152" text-anchor="middle" font-size="9" fill="#3f9a63">插入打印任务</text>
+
+        <rect x="310" y="66" width="200" height="100" rx="6" fill="#f2f4ff" stroke="#667eea" stroke-width="1.4"/>
+        <text x="410" y="90" text-anchor="middle" font-size="10" fill="#2c3e50">pos_print_task</text>
+        <text x="410" y="112" text-anchor="middle" font-size="8" fill="#5a6068">PENDING · PRINTED</text>
+        <text x="410" y="130" text-anchor="middle" font-size="8" fill="#5a6068">· CANCELED</text>
+        <text x="410" y="152" text-anchor="middle" font-size="8" fill="#8a9199">uk_task 防重 · idx_pull 拉取</text>
+
+        <path d="M250,120 L304,120" stroke="#3f9a63" stroke-width="1.5" marker-end="url(#p1)"/>
+        <text x="277" y="112" text-anchor="middle" font-size="8" fill="#3f9a63">同事务</text>
+
+        <rect x="570" y="66" width="160" height="100" rx="6" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="650" y="94" text-anchor="middle" font-size="10" fill="#c5851a">门店代理</text>
+        <text x="650" y="116" text-anchor="middle" font-size="8" fill="#8a9199">常驻进程</text>
+        <text x="650" y="136" text-anchor="middle" font-size="8" fill="#8a9199">定时来问一句</text>
+        <text x="650" y="154" text-anchor="middle" font-size="8" fill="#8a9199">打完回报</text>
+
+        <path d="M566,96 L514,96" stroke="#667eea" stroke-width="1.4" marker-end="url(#p2)"/>
+        <text x="540" y="88" text-anchor="middle" font-size="8" fill="#667eea">拉取</text>
+        <path d="M514,140 L566,140" stroke="#9aa4b2" stroke-width="1.4" marker-end="url(#p3)"/>
+        <text x="540" y="156" text-anchor="middle" font-size="8" fill="#8a9199">ack</text>
+
+        <rect x="790" y="86" width="140" height="60" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="860" y="112" text-anchor="middle" font-size="9" fill="#5a6068">物理打印机</text>
+        <text x="860" y="130" text-anchor="middle" font-size="8" fill="#8a9199">酒店内网</text>
+
+        <path d="M730,116 L786,116" stroke="#9aa4b2" stroke-width="1.4" marker-end="url(#p3)"/>
+
+        <text x="40" y="216" font-size="11" fill="#2c3e50">表的左边是事务，右边是网络——而这两者之间没有共享的失败域。</text>
+        <text x="40" y="240" font-size="10" fill="#8a9199">代理断网时，任务躺在表里等它；代理恢复后，从上次的游标继续，不跳过也不重取。</text>
+        <text x="40" y="264" font-size="10" fill="#8a9199">而如果换成推送，断网期间消息堆在中心——能用，但要多维护一个常连接的基础设施。</text>
+
+        <defs>
+          <marker id="p1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/>
+          </marker>
+          <marker id="p2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#667eea"/>
+          </marker>
+          <marker id="p3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>推送和拉取都能到，差别在「谁维护那条连接」</figcaption>
+    </figure>
+
+    <h2>二、为什么「发一条消息就完事」走不通</h2>
+
+    <p>假设选推送。那么「什么时候发」这个问题，有且只有三个答案。</p>
+
+    <h3>方案一：事务提交前发</h3>
+
+    <p>在落单的事务里，直接发一条消息出去。</p>
+
+    <p>问题：<strong>消息发出去了，事务还没提交。</strong>消费端拿到的可能是<strong>未提交的旧值</strong>——它去查这张单，查到的还是落单前的样子，甚至可能压根查不到（如果这一单还没写进去）。</p>
+
+    <p>而如果事务最后回滚了呢？消息已经发出去了，厨房照样做菜。</p>
+
+    <h3>方案二：事务提交后发</h3>
+
+    <p>注册一个「提交之后」的回调，在回调里发消息。</p>
+
+    <p>这看起来解决了问题——消息发出时，数据一定已经落库了。</p>
+
+    <p>而它有一个更小的窗口：<strong>提交成功，回调还没执行，进程崩了。</strong></p>
+
+    <p>数据在库里，消息永远发不出去。而系统里没有任何地方记录「这里少发了一条」——因为这条消息从来没有存在过。</p>
+
+    <blockquote>
+      方案一把窗口开在「事务内」，<br>
+      方案二把窗口缩到「提交与发送之间」。<br>
+      而只要窗口存在，它就会在某个下午被撞上。
+    </blockquote>
+
+    <h3>方案三：把它写进同一个事务</h3>
+
+    <p>不发消息，<strong>写一条任务记录</strong>。而这条写入和业务数据在同一个事务里。</p>
+
+    <p>于是：</p>
+
+    <ul>
+      <li>事务提交 → 任务一定在</li>
+      <li>事务回滚 → 任务一定不在</li>
+      <li>不存在「数据在、任务没发」的时刻</li>
+    </ul>
+
+    <p>这是唯一没有窗口的形态。</p>
+
+    <h3>而它有个名字</h3>
+
+    <p>这个模式在分布式系统里叫 <strong>outbox</strong>：业务数据和「待发消息」写在同一张库的事务里，再由一个投递器把它搬出去。</p>
+
+    <p>这套系统做的是它的<strong>后半段省略版</strong>——没有投递器，因为消费端自己会来取。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="三种发送时机的窗口对比">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">前两条各有一个窗口，第三条把两个动作压成了一个</text>
+
+        <rect x="30" y="46" width="890" height="74" rx="6" fill="#fdf3f3" stroke="#f2dede"/>
+        <text x="52" y="78" font-size="9" fill="#b06a6a">① 提交前发</text>
+        <text x="52" y="98" font-size="8" fill="#8a9199">事务还没结束</text>
+        <line x1="250" y1="86" x2="620" y2="86" stroke="#d98b8b" stroke-width="1.3"/>
+        <circle cx="300" cy="86" r="5" fill="#b06a6a"/>
+        <text x="300" y="70" text-anchor="middle" font-size="8" fill="#b06a6a">发消息</text>
+        <circle cx="540" cy="86" r="5" fill="#5a6068"/>
+        <text x="540" y="70" text-anchor="middle" font-size="8" fill="#5a6068">提交</text>
+        <rect x="300" y="80" width="240" height="12" fill="#f7dede"/>
+        <text x="675" y="80" font-size="8.5" fill="#b06a6a">消费端可能读到</text>
+        <text x="675" y="98" font-size="8.5" fill="#b06a6a">未提交的旧值</text>
+
+        <rect x="30" y="132" width="890" height="74" rx="6" fill="#fffaf2" stroke="#f0e2c8"/>
+        <text x="52" y="164" font-size="9" fill="#c5851a">② 提交后发</text>
+        <text x="52" y="184" font-size="8" fill="#8a9199">提交回调里发</text>
+        <line x1="250" y1="172" x2="620" y2="172" stroke="#e0b877" stroke-width="1.3"/>
+        <circle cx="330" cy="172" r="5" fill="#5a6068"/>
+        <text x="330" y="156" text-anchor="middle" font-size="8" fill="#5a6068">提交</text>
+        <circle cx="560" cy="172" r="5" fill="#c5851a"/>
+        <text x="560" y="156" text-anchor="middle" font-size="8" fill="#c5851a">发消息</text>
+        <rect x="330" y="166" width="230" height="12" fill="#f8e9cc"/>
+        <text x="620" y="172" font-size="8" fill="#c5851a">← 崩在这里就丢了</text>
+        <text x="675" y="180" font-size="8.5" fill="#c5851a">数据在库里，</text>
+        <text x="675" y="198" font-size="8.5" fill="#c5851a">消息永远不存在</text>
+
+        <rect x="30" y="218" width="890" height="74" rx="6" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="52" y="250" font-size="9" fill="#3f9a63">③ 同事务落表</text>
+        <text x="52" y="270" font-size="8" fill="#8a9199">不发消息，写一条记录</text>
+        <line x1="250" y1="258" x2="620" y2="258" stroke="#3f9a63" stroke-width="1.3"/>
+        <circle cx="440" cy="258" r="6" fill="#3f9a63"/>
+        <text x="440" y="240" text-anchor="middle" font-size="8" fill="#3f9a63">提交 = 任务落库</text>
+        <text x="675" y="254" font-size="8.5" fill="#3f9a63">没有窗口</text>
+        <text x="675" y="272" font-size="8.5" fill="#8a9199">两个动作压成了一个</text>
+
+        <text x="40" y="322" font-size="10" fill="#8a9199">注意第三条的重点不是「落表」，是「同一个事务」——分开写两次，窗口就又回来了。</text>
+
+        <defs></defs>
+      </svg>
+      <figcaption>窗口不会消失，只会被压缩；能压到零的只有「和业务同生共死」</figcaption>
+    </figure>
+
+    <h2>三、那为什么不选 MQ</h2>
+
+    <p>到这里有个很自然的问题：既然第三条这么好，那<strong>用 MQ 不行吗</strong>？</p>
+
+    <p>能。而且主流确实是这么做的——RocketMQ 那样的系统还专门提供了「事务消息」，就是为了解决上面那个窗口。</p>
+
+    <p>而这里没有选它，有三个理由。</p>
+
+    <h3>① 实时性在这里不值钱</h3>
+
+    <p>推送换来的是毫秒级延迟。而厨打票晚 5 秒出，业务上无感——菜本来就要做，锅里不会因为小票晚来五秒就变凉。</p>
+
+    <p>这一点和第 21 篇的支付刚好相反。支付要秒级响应，因为顾客站在柜台前等；厨打不要，因为等待它的是厨师，而厨师手里有别的事。</p>
+
+    <blockquote>
+      同一个「异步」，<br>
+      在收银台和在后厨，<br>
+      值钱的不是同一个东西。
+    </blockquote>
+
+    <h3>② 用 MQ 也绕不开一张表</h3>
+
+    <p>这是最关键的一条。</p>
+
+    <p><strong>MQ 做不到「和业务同事务」。</strong>所以你要么：</p>
+
+    <ul>
+      <li>用<strong>事务消息</strong>——半消息、回查、绑定特定 MQ 的实现，复杂度和耦合度都上去了</li>
+      <li>用 <strong>outbox</strong>——业务表旁边加一张消息表，再由一个投递器把它转给 MQ</li>
+    </ul>
+
+    <p>而第二种，也就是大多数「我们上了 MQ」的系统在做的事，本质上是：</p>
+
+    <pre><code>业务事务 → 写 outbox 表 → 投递器 → MQ → 消费端</code></pre>
+
+    <p>对比现在的：</p>
+
+    <pre><code>业务事务 → 写任务表 ← 消费端来拉</code></pre>
+
+    <p>前者多了一环，而不是少了一环。而多出来的那一环（投递器）自己也需要幂等、需要监控、需要处理「投递失败」。</p>
+
+    <p>换句话说：<strong>用 MQ 不会让你少写一张表，只会让你多写一个组件。</strong></p>
+
+    <h3>③ 少一个中间件</h3>
+
+    <p>第 6 篇那条边界的直接后果：多一个 MQ，就多一套部署、监控、容量规划、故障演练、版本升级。</p>
+
+    <p>对一套已经在跑的系统，这是实打实的负担。而这套系统里，需要「消息」的地方只有一处——就是这里。</p>
+
+    <p>一个只为一条链路引入的中间件，维护成本会被它服务的那条链路摊薄到很薄。</p>
+
+    <h3>但要承认：MQ 确实更强</h3>
+
+    <p>上面三个理由都是「不需要」，不是「更好」。而 MQ 有三样东西，是这张表现在没有的：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>表 + 轮询</th><th>MQ</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>并发抢占</strong></td><td>没有租约，靠部署假设</td><td>消费组天然只投一次</td></tr>
+        <tr><td><strong>死信与退避</strong></td><td>没有</td><td>原生支持</td></tr>
+        <tr><td><strong>积压可观测</strong></td><td>没有指标</td><td>broker 自带</td></tr>
+      </tbody>
+    </table>
+
+    <p>这三条会在第九节展开——它们是这套实现的真实代价。</p>
+
+    <p>所以准确的结论是：</p>
+
+    <blockquote>
+      这是一个<strong>取舍</strong>，<br>
+      不是能力限制。
+    </blockquote>
+
+    <h2>四、一张表，三个字段决定成败</h2>
+
+    <p>现在看这张表本身。</p>
+
+    <table>
+      <thead>
+        <tr><th>字段</th><th>是什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>outlet_cd</code></td><td>哪个销售点（哪家店）</td></tr>
+        <tr><td><code>bill_id / bill_no</code></td><td>哪张单，以及单号快照</td></tr>
+        <tr><td><code>task_type</code></td><td>落单 / 退菜 / 催菜（结账小票预留但未启用）</td></tr>
+        <tr><td><code>seq</code></td><td>同一张单、同一类型里的第几张票</td></tr>
+        <tr><td><code>station</code></td><td>打到哪个档口（打印站快照）</td></tr>
+        <tr><td><code>payload</code></td><td><strong>打印内容快照</strong>，JSON</td></tr>
+        <tr><td><code>status</code></td><td>待打印 / 已打印 / 已取消</td></tr>
+        <tr><td><code>printed_by</code></td><td>哪个代理打的</td></tr>
+      </tbody>
+    </table>
+
+    <h3>三个关键设计</h3>
+
+    <p><strong>一，唯一键：<code>(bill_id, task_type, seq)</code></strong></p>
+
+    <p>同一张单、同一类任务、同一张票，只能有一次。这条约束挡住的是「同一个落单动作被做了两次」。</p>
+
+    <p><strong>二，拉取索引：<code>(outlet_cd, status, id)</code></strong></p>
+
+    <p>它精确对应代理的那一条查询：某家店的、还待打印的、id 比上次大的。三个字段的顺序不是随手排的——第一个是等值，第二个是等值，第三个是范围。</p>
+
+    <p><strong>三，主键从自增改成了雪花</strong></p>
+
+    <p>这个演进值得说一句。最初是自增主键，后来去掉了自增、改用分布式 ID——因为它要做游标用，而自增在多节点写入时会成为瓶颈。</p>
+
+    <p>而雪花 ID 是<strong>趋势递增</strong>，不是严格单调——这在第六节会成为一个需要注意的坑。</p>
+
+    <h2>五、入队：同事务 + 先冻结再判断</h2>
+
+    <p>落单这一步，代码不长，但顺序很讲究。</p>
+
+    <pre><code>tx.run(() -&gt; {
+    Bill bill = requireOpenBill(billId);
+    List&lt;BillItem&gt; toSave = billDao.listUnsavedItemsForUpdate(billId);  // ① 冻结
+    if (toSave.isEmpty()) return;                                        // ② 已全部落单
+    int saved = billDao.markItemsSavedByIds(billId, idsOf(toSave));      // ③ 精标
+    if (saved &gt; 0) {
+        printTaskService.enqueueKitchen(bill, toSave, stations);         // ④ 入队
+    }
+});</code></pre>
+
+    <h3>为什么第一步是「冻结」</h3>
+
+    <p>把「未落单的明细」用行锁读出来（<code>SELECT ... FOR UPDATE</code>）。</p>
+
+    <p>没有这一步会发生什么？</p>
+
+    <p>两个收银员几乎同时点了落单——可能是一台机器双击，可能是两个人都在操作这张桌。两个请求各自查出一批「未落单」的行——<strong>查到的是同一批</strong>。然后各自标记、各自入队。</p>
+
+    <p>结果是<strong>两张票</strong>：厨房做了两遍。</p>
+
+    <p>而这里比第 15 篇那个例子更糟——那里是数据算重了，这里是<strong>菜真的多做了</strong>。</p>
+
+    <blockquote>
+      数据库里的重复，<br>
+      在厨房里是一盘多出来的菜。
+    </blockquote>
+
+    <h3>为什么第二步是「按 id 精标」</h3>
+
+    <p>读出来的那批行，带着它们的 id。标记的时候用<strong>这批 id</strong>，而不是「这张单下所有未落单的行」。</p>
+
+    <p>因为第二次读可能已经不一样了。锁定的是「我这一波要处理的那些行」，不是「凡是还没落单的行」。这两者的差别，在并发下就是「漏打」和「错打」。</p>
+
+    <h3>那一行 <code>saved &gt; 0</code> 是干什么的</h3>
+
+    <p>它是并发下的第二道闸。</p>
+
+    <p>如果第一个请求已经把这批行标完了，第二个请求在行锁上排队，等它拿到锁时再读——<strong>读出来是空的</strong>，于是 <code>toSave.isEmpty()</code> 直接返回。</p>
+
+    <p>而如果两个请求读到了重叠但不完全相同的行，标记时会有一部分影响 0 行。这时候 <code>saved</code> 的数量决定了要不要入队。</p>
+
+    <p>这个判断很重要：<strong>入队的条件是「我确实改动了行」，不是「我进入这个方法了」。</strong></p>
+
+    <h3><code>seq</code> 怎么算</h3>
+
+    <p>同一张单可能有多次落单（先点一波，后面加菜）。所以每张票要有个序号。</p>
+
+    <p>算法是「这一单这一类型现有的最大 seq + 1」。而并发下两个请求可能算出同一个值——于是撞唯一键。</p>
+
+    <p>处理是：<strong>撞了就重算，重试最多三次</strong>；还冲突就整笔失败（<code>BILL_CHANGED</code>）。</p>
+
+    <p>为什么不是「一直重试到成功」？因为连续冲突说明这张单正在被频繁修改，继续重试只会让两个操作打架（第 15 篇那条：重试解决偶发冲突，不解决持续冲突）。</p>
+
+    <h3>落单写了两张表</h3>
+
+    <p><code>pos_bill_item</code>（标记已落单）和 <code>pos_print_task</code>（插入任务）。</p>
+
+    <p>它们必须同生共死——这正是第二节方案三的具体形态。</p>
+
+    <h2>六、出队：游标而不是偏移量</h2>
+
+    <p>代理来取任务，只有一条查询：</p>
+
+    <pre><code>SELECT * FROM pos_print_task
+ WHERE outlet_cd = ? AND status = 'PENDING' AND id &gt; ?
+ ORDER BY id ASC LIMIT ?</code></pre>
+
+    <h3>为什么是 <code>id &gt;</code> 而不是 <code>OFFSET</code></h3>
+
+    <p>因为<strong>翻页会漏</strong>。</p>
+
+    <p>假设代理用「第 1 页、第 2 页」的方式取。而在它翻页的过程中，前面的任务被 ack 了——状态从「待打印」变成了「已打印」，于是从结果集里消失了。整个列表往前挪了一位。</p>
+
+    <p>代理再取「第 2 页」，就会跳过一条本来该打的任务。</p>
+
+    <p>而游标没有这个问题：它记的是「我上次读到哪个 id」，而不是「我读到第几个」。前面怎么变，都不影响我从哪里继续。</p>
+
+    <blockquote>
+      偏移量记的是<strong>位置</strong>，<br>
+      游标记的是<strong>边界</strong>。<br>
+      而位置会因为前面的东西消失而漂移。
+    </blockquote>
+
+    <h3>代理崩了怎么办</h3>
+
+    <p>如果代理打到第 50 条时崩了，重启后它带着的 <code>afterId</code> 还是「上一次确认过的最大值」。</p>
+
+    <p>于是它会重新取到那 50 条里还没 ack 的部分。已经 ack 过的不会再来——因为它们的状态已经不是「待打印」了。</p>
+
+    <p>所以这个游标加上状态过滤，同时解决了两件事：<strong>不跳过</strong>（崩溃重来的部分会补上）、<strong>不重复取已完成的</strong>。</p>
+
+    <h3>分页上限和「还有没有」</h3>
+
+    <p>单次最多取 200 条，默认 100。而这个上限是为了让一个积压严重的店不会一次吃掉太多。</p>
+
+    <p>至于「还有没有下一页」，用的办法是<strong>多取一条</strong>：要 100 条，实际查 101 条。查回来 101 条就说明还有，只返回前 100 条。</p>
+
+    <p>为什么不用总数？因为总数要多一次查询，而代理其实并不关心「一共有多少」，它只关心「要不要再来一次」。</p>
+
+    <h3>雪花 ID 当游标的坑</h3>
+
+    <p>第五节提到主键是雪花。而雪花是<strong>趋势递增</strong>，不是严格单调——在极端情况下（时钟回拨、或者多节点并发的毫秒内），后生成的 ID 可能比先生成的小。</p>
+
+    <p>如果一条任务的 ID 比代理的 <code>afterId</code> 小，它就会被跳过——永远。</p>
+
+    <p>这个概率很低，但它是真实的。所以这里的取舍是：<strong>接受它，而不是加一层排序</strong>——因为加排序（比如按 created_at）会让游标无法用索引。</p>
+
+    <p>而如果真的要解决，标准做法是留一个「兜底扫描」：定期把「创建超过 N 分钟仍是待打印」的任务捞出来。而这套系统没做——第八节会讲。</p>
+
+    <h2>七、ack：一条 CAS 就是全部</h2>
+
+    <p>代理打完，回一句「打好了」：</p>
+
+    <pre><code>UPDATE pos_print_task
+   SET status = 'PRINTED', printed_at = NOW(), printed_by = ?
+ WHERE id = ? AND status = 'PENDING'</code></pre>
+
+    <p>就这一条。</p>
+
+    <h3>影响 0 行按成功处理</h3>
+
+    <p>如果返回 0 行，说明这条任务已经不是「待打印」了——大概率是别人先 ack 了。</p>
+
+    <p>这时候<strong>不报错，按成功返回</strong>。</p>
+
+    <p>因为对代理来说，「这条任务已经被确认过了」和「我确认成功了」是同一件事的两种到达顺序，而它要的结果是一样的：不用再打了。</p>
+
+    <h3>为什么不能先查状态再改</h3>
+
+    <p>两个代理几乎同时取到同一条任务（第六节说了，拉取没有互斥），都去查状态——「还是待打印」，于是都打了一张。</p>
+
+    <p>CAS 把「判断」和「修改」压成了一条语句，中间没有窗口（第 15 篇）。</p>
+
+    <h3>但要说清楚它保证不了什么</h3>
+
+    <p>这一条很重要：</p>
+
+    <blockquote>
+      CAS 保证<strong>「状态只被改一次」</strong>，<br>
+      保证不了<strong>「纸只出一张」</strong>。
+    </blockquote>
+
+    <p>因为两个代理都已经打印了，只是第二个 ack 的时候拿到 0 行。</p>
+
+    <p>所以这套系统是 <strong>at-least-once</strong> 语义：一条任务至少被打一次，可能被打两次。</p>
+
+    <p>而它目前靠一条<strong>部署假设</strong>来回避这个问题：<strong>一个销售点只跑一个代理</strong>。</p>
+
+    <p>这条假设没有写在代码里，也没有被检查——它是运维层面的约定。这就是第八节的第一个缺口。</p>
+
+    <h2>八、快照：为什么任务里要存内容</h2>
+
+    <p>任务里的 <code>payload</code> 是一段 JSON，存的是<strong>打印内容本身</strong>：</p>
+
+    <pre><code>[{"name":"宫保鸡丁","portion":"M","qty":2,
+  "cookery":"微辣","notice":"免葱"}]</code></pre>
+
+    <p>而代理打印时，<strong>不回查账单</strong>。</p>
+
+    <h3>为什么不回查</h3>
+
+    <p>因为账单会变。</p>
+
+    <ul>
+      <li>入队之后，这桌又加了一道菜——但那属于下一张票</li>
+      <li>入队之后，某道菜被退了——那会打一张作废票，而不是改这张票</li>
+      <li>入队之后，菜名改了、价格改了——厨房拿到的那张纸不该跟着变</li>
+    </ul>
+
+    <p>所以快照的作用是<strong>固定「那一刻厨房应该看到什么」</strong>。</p>
+
+    <p>这和账单里的价格快照（第 18 篇）是同一个思路：<strong>已经发生的事，不该被后来的配置改写。</strong></p>
+
+    <h3>模板不在服务端</h3>
+
+    <p>服务端只给结构化数据，格式由打印代理决定。</p>
+
+    <p>这个划分很关键：不同品牌的热敏打印机、不同宽度的纸、不同的排版习惯——这些都归代理。而服务端只保证「数据是对的」。</p>
+
+    <p>如果把排版也放进服务端，那么每接一种打印机就要改一次云端代码。</p>
+
+    <h3>一个诚实的细节：桌号没进快照</h3>
+
+    <p>快照里有单号，但没有桌号。</p>
+
+    <p>所以如果小票上要显示「A01 桌」，代理得自己回查——或者干脆不显示。</p>
+
+    <p>这不是设计得漂亮的地方，而是一个真实的小缺口。它不影响正确性（单号足够定位），但影响使用体验。</p>
+
+    <h3>超长直接抛错</h3>
+
+    <p>如果 payload 超过上限，直接抛参数错误，让整个落单事务回滚。</p>
+
+    <p>为什么不是「截断后继续」？因为截断意味着厨房看到的是不完整的一张票——而它不知道自己看到的不完整。</p>
+
+    <blockquote>
+      宁可让落单失败得可见，<br>
+      不可让任务丢得安静。
+    </blockquote>
+
+    <h2>九、这套实现没做的四件事</h2>
+
+    <p>第三节留了个尾巴，这里展开。</p>
+
+    <h3>① 没有租约——多代理会重复打印</h3>
+
+    <p>拉取是一条普通查询，没有 <code>FOR UPDATE</code>，没有 <code>SKIP LOCKED</code>，也没有「谁取走了」的标记列。</p>
+
+    <p>所以在数据库看来，<strong>「取走」这个概念不存在</strong>——两个代理可以同时读到同一批。</p>
+
+    <p>标准补法是加两列：<code>claimed_by</code> 和 <code>claimed_at</code>，拉取时用条件更新抢占，超时自动释放。</p>
+
+    <p>而现在没做，靠的是「一店一代理」的部署约定。</p>
+
+    <h3>② 没有失败态——打不出来就一直重试</h3>
+
+    <p>状态只有三个：待打印、已打印、已取消。<strong>没有「打印中」，也没有「打印失败」。</strong></p>
+
+    <p>所以打印机坏了、纸没了、代理报错——任务就永远停在「待打印」，被反复拉到，<strong>没有次数上限，也没有退避</strong>。</p>
+
+    <p>这既是缺陷也是它现在的「重试机制」：靠一直待打印，隐式地一直重试。</p>
+
+    <h3>③ 没有补偿任务——卡住的不可观测</h3>
+
+    <p>因为连「打印中」这个状态都没有，也就没有「卡住」可以扫。</p>
+
+    <p>而如果有了重试计数，就可以扫「创建超过 N 分钟、重试超过 M 次」的任务，把它们标成失败并通知人。</p>
+
+    <p>现在没有——一条卡住的任务，只能靠人去翻表发现。</p>
+
+    <h3>④ 没有多站拆单——热菜凉菜混打一张</h3>
+
+    <p>一条任务只有一个 <code>station</code> 字段，取的是「这一波里第一个配了打印站的菜」。</p>
+
+    <p>所以如果一桌同时点了热菜和凉菜，而它们该打给不同的档口——<strong>现在会打成同一张票</strong>。</p>
+
+    <p>正确做法是按 station 把行分组，每组一条任务。这是已知的缺口，已经在设计里留了口子。</p>
+
+    <h3>这四条的共同点</h3>
+
+    <p>它们不是「没想到」，是<strong>「先不做」</strong>——每一条都有明确的补法，也都在文档里记着。</p>
+
+    <p>而这正好对应第三节那张表：</p>
+
+    <table>
+      <thead>
+        <tr><th>缺的</th><th>MQ 有没有</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>并发抢占</td><td><strong>有</strong>——消费组天然只投一次</td></tr>
+        <tr><td>重试退避</td><td><strong>有</strong></td></tr>
+        <tr><td>积压可观测</td><td><strong>有</strong></td></tr>
+        <tr><td>多站拆单</td><td>没有——这个和 MQ 无关</td></tr>
+      </tbody>
+    </table>
+
+    <p>前三行说明：选了表，就要自己补这三样。而这套系统目前<strong>三样都没补</strong>，靠的是一条部署约定和「库还扛得住」。</p>
+
+    <p>这是一笔明确的欠账，而不是一个已经被解决的方案。</p>
+
+    <h2>十、小结与下一篇</h2>
+
+    <p>把这一篇收一句：</p>
+
+    <blockquote>
+      数据库不是「模拟」了一个队列，<br>
+      它在这个场景里就是一个队列——<br>
+      只不过它<strong>只实现了一半的语义</strong>。
+    </blockquote>
+
+    <p>「不丢、可重放、能确认」这一半做到了，而且做得比 MQ 还干净（因为它在业务事务里）。</p>
+
+    <p>「抢占、退避、死信、可观测」这一半没做，靠部署约定兜着。</p>
+
+    <p>而这半张地图，恰恰是判断「DB-as-queue 够不够用」的唯一依据——不是看它跑不跑得通，是看你需不需要另外那半张。</p>
+
+    <p>下一篇换到「证明」这一侧：压测之前，先证明压测工具自己没问题。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

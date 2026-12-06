@@ -216,11 +216,11 @@
           <p class="desc">重复支付、锁注解从没生效、事务里调外部接口、连接数撑爆、对账差一点、桌台图显示空闲却开不了台。每一个都对应新系统里的一处设计。</p>
           <p class="highlight">👉 核心观点：重构的价值，一半来自知道旧系统错在哪</p>
         </div>
-        <div class="article-item disabled">
-          <h3><a>第 29 篇：厨打任务——没有 MQ 时，数据库就是队列</a></h3>
-          <div class="meta">筹备中</div>
-          <p class="desc">落单要和厨打入队在同一个事务里，打印代理按游标拉取并确认。数据打快照、确认用条件更新以便重放。</p>
-          <p class="highlight">👉 核心观点：不引中间件，就要自己把这几个语义补齐</p>
+        <div class="article-item">
+          <h3><a href="29-kitchen-print.html">第 29 篇：厨打任务——没有 MQ 时，数据库就是队列</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
+          <p class="desc">落单要和打入队在同一事务里，打印代理按游标拉取、用一条条件更新确认。而更关键的是：用 MQ 也绕不开一张表，只会多一个组件。</p>
+          <p class="highlight">👉 核心观点：数据库不是模拟了队列，它只实现了队列的一半语义</p>
         </div>
         <div class="article-item disabled">
           <h3><a>第 30 篇：压测先把自己证明清楚——客户端自证三件套</a></h3>
