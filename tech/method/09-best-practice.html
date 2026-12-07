@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>最佳实践：什么时候它是错的 - 架构复盘与方法论</title>
+  <meta name="description" content="「最佳实践」可以是经验，也可以是终止讨论的话术。没有 best，只有 under constraints better。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>最佳实践——什么时候它是错的</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 9 篇</div>
+
+    <div class="takeaway">
+      <p>「最佳实践」是后端最容易被滥用的一句话。</p>
+      <p>它可以是经验，也可以是<strong>终止讨论的话术</strong>：「某某大厂都这样」「业界最佳实践」「你不懂」——这些都不是证据。</p>
+      <p>一句话结论：<strong>没有 best，只有 under constraints better。</strong>能说清问题、边界、成本、失败态的，才配叫最佳实践。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、这个词的三层误用</h2>
+
+    <h3>1. 诉诸权威</h3>
+
+    <pre><code>「某某大厂都这么做。」</code></pre>
+
+    <p><strong>大厂的约束和你不同</strong>：团队规模、流量、平台能力、预算、组织复杂度。</p>
+
+    <p>抄结论不抄约束，就是赌博。</p>
+
+    <h3>2. 形式模仿</h3>
+
+    <pre><code>抄了微服务的形式，没抄它的组织、平台与可观测能力
+抄了领域建模的目录，没抄领域建模
+抄了容器编排，没抄运维团队</code></pre>
+
+    <p>形式对了，问题没解决，复杂度却全来了。</p>
+
+    <h3>3. 终止讨论</h3>
+
+    <pre><code>「这是最佳实践，不用讨论了。」</code></pre>
+
+    <p><strong>最佳实践应该开启讨论，而不是结束讨论。</strong>至少要说清：在什么条件下、代价是什么、例外是什么。</p>
+
+    <blockquote>
+      一个不能回答「什么情况下它不成立」的实践，<br>
+      不是最佳实践，是信仰。
+    </blockquote>
+
+    <h3>一个更可用的定义</h3>
+
+    <pre><code>最佳实践 = 在特定上下文下，
+          被反复验证能以更低总代价解决某类问题的做法。</code></pre>
+
+    <p>关键词四个：<strong>特定上下文、反复验证、更低总代价、某类问题。</strong></p>
+
+    <p>缺一个，它就只是「一种做法」。</p>
+
+    <h2>二、五个条件：实践卡片</h2>
+
+    <p>一个实践要能填完这张卡，才值得进团队规范：</p>
+
+    <pre><code>问题：它解决什么症状？
+机制：为什么有效？
+边界：什么规模、团队、一致性下成立？
+成本：复杂度、性能、运维、学习？
+失败态：不做会怎样？做错或过度会怎样？</code></pre>
+
+    <h3>示例一：超时</h3>
+
+    <pre><code>问题：下游变慢，线程与连接被占满
+机制：尽早失败，释放资源，防止级联
+边界：几乎所有网络调用
+成本：几乎为零，但要设对值
+失败态：不设 → 线程池打满；设太短 → 误杀慢请求</code></pre>
+
+    <p>这张卡五行，而第五行有<strong>两个方向</strong>——不做会怎样、做过头会怎样。大多数被滥用的实践，都只写了前一个方向。</p>
+
+    <h3>示例二：微服务</h3>
+
+    <pre><code>问题：单体发布耦合、团队协作冲突、局部伸缩
+机制：独立部署、边界、技术异构
+边界：团队规模、发布频率、领域边界、平台能力
+成本：网络、分布式事务、可观测、运维、招聘
+失败态：不做 → 耦合；做错 → 分布式单体</code></pre>
+
+    <p><strong>微服务不是「最佳实践」，是「有条件的选择」。</strong></p>
+
+    <h2>三、四种类型：别再混着吵</h2>
+
+    <table>
+      <thead>
+        <tr><th>类型</th><th>例子</th><th>强度</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>硬规则</strong></td><td>密钥不入库、最小权限、备份可恢复</td><td>必须</td><td>违反要拦或审计</td></tr>
+        <tr><td><strong>强默认</strong></td><td>超时、幂等键、UTC、DECIMAL、分页</td><td>默认做</td><td>例外写理由</td></tr>
+        <tr><td><strong>有条件</strong></td><td>微服务、领域建模、CQRS、容器编排、100% 覆盖率</td><td>看约束</td><td>先问场景</td></tr>
+        <tr><td><strong>团队偏好</strong></td><td>命名、分层、目录、代码风格</td><td>统一即可</td><td>选一个，自动化</td></tr>
+      </tbody>
+    </table>
+
+    <figure>
+      <svg viewBox="0 0 960 400" role="img" aria-label="把一个实践归入四种类型的判断流程">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">三个问题，把「最佳实践」归到它该在的那一类</text>
+
+        <rect x="330" y="44" width="300" height="40" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="69" text-anchor="middle" font-size="10" fill="#5a6068">一个实践</text>
+
+        <rect x="300" y="104" width="360" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="131" text-anchor="middle" font-size="9" fill="#2c3e50">① 不做会出安全、合规或数据事故？</text>
+        <path d="M660,126 L696,126" stroke="#d98b8b" stroke-width="1.4" marker-end="url(#k1)"/>
+        <rect x="700" y="104" width="230" height="44" rx="5" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.4"/>
+        <text x="815" y="123" text-anchor="middle" font-size="9" fill="#b06a6a">硬规则</text>
+        <text x="815" y="139" text-anchor="middle" font-size="8" fill="#8a9199">必须 + 自动检查</text>
+
+        <rect x="300" y="164" width="360" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="191" text-anchor="middle" font-size="9" fill="#2c3e50">② 多数后端场景都成立？</text>
+        <path d="M660,186 L696,186" stroke="#e0b877" stroke-width="1.4" marker-end="url(#k2)"/>
+        <rect x="700" y="164" width="230" height="44" rx="5" fill="#fffaf2" stroke="#e0b877" stroke-width="1.4"/>
+        <text x="815" y="183" text-anchor="middle" font-size="9" fill="#c5851a">强默认</text>
+        <text x="815" y="199" text-anchor="middle" font-size="8" fill="#8a9199">默认做，例外写理由</text>
+
+        <rect x="300" y="224" width="360" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="251" text-anchor="middle" font-size="9" fill="#2c3e50">③ 只在特定规模或团队成立？</text>
+        <path d="M660,246 L696,246" stroke="#3f9a63" stroke-width="1.4" marker-end="url(#k3)"/>
+        <rect x="700" y="224" width="230" height="44" rx="5" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.4"/>
+        <text x="815" y="243" text-anchor="middle" font-size="9" fill="#3f9a63">有条件</text>
+        <text x="815" y="259" text-anchor="middle" font-size="8" fill="#8a9199">给边界与反例</text>
+
+        <rect x="330" y="284" width="300" height="44" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="303" text-anchor="middle" font-size="9" fill="#5a6068">剩下的 → 团队偏好</text>
+        <text x="480" y="319" text-anchor="middle" font-size="8" fill="#8a9199">选一个 + 自动化</text>
+
+        <path d="M480,84 L480,100" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k4)"/>
+        <path d="M480,148 L480,160" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k4)"/>
+        <path d="M480,208 L480,220" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k4)"/>
+        <path d="M480,268 L480,280" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#k4)"/>
+
+        <text x="40" y="366" font-size="10" fill="#8a9199">大部分争论，是把「团队偏好」当成了「硬规则」，或者把「有条件」当成了「强默认」。</text>
+
+        <defs>
+          <marker id="k1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#d98b8b"/></marker>
+          <marker id="k2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#e0b877"/></marker>
+          <marker id="k3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/></marker>
+          <marker id="k4" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/></marker>
+        </defs>
+      </svg>
+      <figcaption>分类错了，讨论就永远吵不完——因为两边在争的根本不是同一个强度</figcaption>
+    </figure>
+
+    <p><strong>大部分争论，是把「团队偏好」当成了「硬规则」，或者把「有条件」当成了「强默认」。</strong></p>
+
+    <h2>四、三层：原则 / 模式 / 战术</h2>
+
+    <table>
+      <thead>
+        <tr><th>层</th><th>例子</th><th>生命周期</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>原则</strong></td><td>最小权限、快速失败、幂等、关注点分离</td><td>很少变</td></tr>
+        <tr><td><strong>模式</strong></td><td>熔断、Outbox、Cache Aside、Saga、CQRS</td><td>会过时</td></tr>
+        <tr><td><strong>战术</strong></td><td>超时 3 秒、409、游标分页、UTC</td><td>因团队而异</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>写规范时不要把三层混成一张清单。</strong>原则讲「为什么」，模式讲「用什么招」，战术讲「具体怎么做」。</p>
+
+    <p>而三层混在一起的后果是：一条因为「原则过时」而该删的规则，会被当成「战术」一直留着。</p>
+
+    <h2>五、值不值得用：六个问题</h2>
+
+    <pre><code>① 它解决什么问题？症状是什么？
+② 不做的后果是什么？多久会出现？
+③ 适用边界是什么？我们的规模与团队满足吗？
+④ 代价是什么？复杂度、性能、运维、学习？
+⑤ 有证据吗？自己的验证，还是别人的材料？
+⑥ 可逆吗？换掉要多久？</code></pre>
+
+    <h3>两个快速测试</h3>
+
+    <p><strong>仪式测试</strong>：</p>
+
+    <pre><code>如果不做，会发生什么可观测的坏事？
+什么都观察不到 → 可能是仪式，不是实践。</code></pre>
+
+    <p><strong>成本测试</strong>：</p>
+
+    <pre><code>实践的代价 > 不做的失败成本 → 不值得。</code></pre>
+
+    <p>举个例子：五人团队上服务网格，代价是平台、学习、运维；失败成本是「服务间调用治理不足」。而后者用一个 SDK 或者网关就能覆盖——<strong>前者明显更贵</strong>。</p>
+
+    <h2>六、十六条强默认</h2>
+
+    <p>这些在多数后端系统里成立；不做，通常会在某个时刻付账。</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>实践</th><th>不做的后果</th><th>代价 / 注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>每个网络调用有超时</td><td>线程与连接被拖死</td><td>值要按 P99 设</td></tr>
+        <tr><td>2</td><td>重试有退避与抖动，只重试幂等操作</td><td>重试风暴、重复写</td><td>非幂等不要自动重试</td></tr>
+        <tr><td>3</td><td>可重试写操作带幂等键</td><td>重复下单、重复扣款</td><td>键要业务唯一</td></tr>
+        <tr><td>4</td><td>边界输入校验</td><td>注入、脏数据、越权</td><td>内部信任契约</td></tr>
+        <tr><td>5</td><td>密钥不入代码与日志，最小权限</td><td>泄露、横向移动</td><td>密钥管理、轮换</td></tr>
+        <tr><td>6</td><td>金额用 DECIMAL、时间用 UTC</td><td>精度与时区错</td><td>展示层转换</td></tr>
+        <tr><td>7</td><td>列表接口分页加上限</td><td>深分页、内存爆炸</td><td>游标优先</td></tr>
+        <tr><td>8</td><td>结构化日志加关联 ID</td><td>排障靠猜</td><td>脱敏、采样</td></tr>
+        <tr><td>9</td><td>健康检查加优雅停机</td><td>滚动发布断连接</td><td>readiness 别绑外部依赖</td></tr>
+        <tr><td>10</td><td>备份加恢复演练</td><td>备份不可用</td><td>定期演练</td></tr>
+        <tr><td>11</td><td>Schema 加列兼容旧代码</td><td>发布期间报错</td><td>expand-contract</td></tr>
+        <tr><td>12</td><td>有界队列或线程池加背压</td><td>OOM、级联失败</td><td>拒绝策略</td></tr>
+        <tr><td>13</td><td>关键路径有测试</td><td>改一处坏三处</td><td>测试金字塔</td></tr>
+        <tr><td>14</td><td>API 版本与契约兼容</td><td>客户端被打断</td><td>弃用策略</td></tr>
+        <tr><td>15</td><td>功能开关加可回滚</td><td>出事只能发版</td><td>开关治理</td></tr>
+        <tr><td>16</td><td>限流与配额</td><td>被打穿、账单失控</td><td>多维配额</td></tr>
+      </tbody>
+    </table>
+
+    <h3>这些不是「绝对」</h3>
+
+    <ul>
+      <li>超时值、重试次数、分页大小要按业务定</li>
+      <li>幂等键要业务参与</li>
+      <li>备份要演练，不是「有备份」</li>
+      <li>测试要分层，不是「覆盖率 100%」</li>
+    </ul>
+
+    <p><strong>强默认的意思是：默认做；不做要有理由；理由要写下来。</strong></p>
+
+    <h2>七、十二条「有条件」</h2>
+
+    <p>这些最容易被当成「最佳实践」硬推。</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>实践</th><th>成立条件</th><th>别用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>微服务</td><td>团队、发布、伸缩边界清晰</td><td>五人团队、单体没瓶颈</td></tr>
+        <tr><td>2</td><td>领域建模</td><td>领域复杂、边界值得建模</td><td>纯增删改查</td></tr>
+        <tr><td>3</td><td>CQRS</td><td>读写差异大、模型冲突</td><td>读写差不多</td></tr>
+        <tr><td>4</td><td>事件溯源</td><td>审计、重放、事件驱动</td><td>只想要增删改查</td></tr>
+        <tr><td>5</td><td>容器编排</td><td>多服务、有平台团队、要弹性</td><td>没运维能力、小系统</td></tr>
+        <tr><td>6</td><td>服务网格</td><td>服务多、治理要统一</td><td>服务少、团队小</td></tr>
+        <tr><td>7</td><td>100% 覆盖率</td><td>核心或安全关键代码</td><td>把覆盖率当 KPI</td></tr>
+        <tr><td>8</td><td>TDD</td><td>反馈快、需求可测</td><td>探索期、一次性脚本</td></tr>
+        <tr><td>9</td><td>DRY</td><td>真重复、抽象已稳定</td><td>过早抽象、假重复</td></tr>
+        <tr><td>10</td><td>GraphQL</td><td>多端、字段裁剪需求强</td><td>单一客户端、简单接口</td></tr>
+        <tr><td>11</td><td>NoSQL</td><td>数据模型与规模匹配</td><td>强事务、复杂关联</td></tr>
+        <tr><td>12</td><td>缓存一切</td><td>读多写少、可接受旧值</td><td>强一致、写多</td></tr>
+      </tbody>
+    </table>
+
+    <h3>正确句式</h3>
+
+    <pre><code>错：微服务是最佳实践。
+对：当团队、发布、伸缩边界满足 X 时，微服务是合理选择；否则单体更务实。</code></pre>
+
+    <p><strong>把「什么条件下」说出来，比「最佳」两个字有用得多。</strong></p>
+
+    <h2>八、一个争论：五人团队要不要微服务</h2>
+
+    <p><strong>主张</strong>：「微服务是最佳实践，方便扩展。」</p>
+
+    <p><strong>追问</strong>：</p>
+
+    <pre><code>现在单体有什么具体痛点？发布耦合？局部扩容？团队冲突？
+五人团队有没有平台、可观测、灰度、值班能力？
+拆成几个服务？边界清楚吗？
+拆完网络调用、事务、排障的成本谁承担？</code></pre>
+
+    <p><strong>结论</strong>：</p>
+
+    <ul>
+      <li>如果只是「以后可能大」，先不拆；把模块边界理清</li>
+      <li>如果发布确实互相阻塞、团队按领域分成两三组、有基础平台，再考虑拆</li>
+      <li>拆的时候也不是「一人一个服务」，而是按领域与发布节奏拆</li>
+    </ul>
+
+    <p><strong>这就是「有条件」的含义：不是反对微服务，是反对无条件微服务。</strong></p>
+
+    <h2>九、按领域的实践清单</h2>
+
+    <p>十二条领域，每条只列要点；具体做法因团队而异。</p>
+
+    <table>
+      <thead>
+        <tr><th>领域</th><th>要点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>代码与设计</strong></td><td>命名表达意图 · 函数短小 · 组合优于继承 · 依赖显式 · 不吞异常 · 注释写「为什么」 · 重复三次再抽象 · 不可变优先</td></tr>
+        <tr><td><strong>接口</strong></td><td>资源命名一致 · 版本策略 · 幂等键 · 分页过滤排序 · 统一错误模型 · 边界校验 · 契约文档 · 弃用计划</td></tr>
+        <tr><td><strong>数据</strong></td><td>主键与唯一约束 · 金额 DECIMAL · 时间 UTC · 索引按查询 · 事务边界短 · Schema expand-contract · 审计字段 · 软删除策略 · 备份恢复</td></tr>
+        <tr><td><strong>分布式</strong></td><td>超时 · 重试加退避与抖动 · 幂等 · 熔断 · 舱壁隔离 · Outbox · Saga 与补偿 · 至少一次加去重</td></tr>
+        <tr><td><strong>缓存</strong></td><td>Cache Aside · TTL · 穿透击穿雪崩 · 热 key 与大 key · 不作为唯一存储 · 失效策略</td></tr>
+        <tr><td><strong>消息</strong></td><td>消费幂等 · 顺序与分区 · 死信 · 背压 · 毒消息 · 不假设 exactly-once</td></tr>
+        <tr><td><strong>配置与密钥</strong></td><td>配置外置 · 环境隔离 · 密钥管理与轮换 · 最小权限 · 变更可回滚</td></tr>
+        <tr><td><strong>可观测</strong></td><td>结构化日志 · 关联 ID · 指标 · 链路追踪 · SLO 与告警 · 不记录个人信息</td></tr>
+        <tr><td><strong>测试</strong></td><td>金字塔有边界 · 集成与契约测试 · 测试数据可控 · flaky 治理 · 关键路径覆盖</td></tr>
+        <tr><td><strong>部署</strong></td><td>不可变制品 · 健康检查 · 优雅停机 · 灰度与回滚 · 功能开关 · 数据库迁移兼容</td></tr>
+        <tr><td><strong>安全</strong></td><td>输入校验 · 输出编码 · 认证授权 · 最小权限 · 传输加密 · 依赖扫描 · 限流</td></tr>
+        <tr><td><strong>协作</strong></td><td>代码评审 · 决策记录 · 明确的 owner · 值班 · 复盘 · 文档</td></tr>
+      </tbody>
+    </table>
+
+    <h2>十、怎么引入：别搞大爆炸</h2>
+
+    <pre><code>真实痛点 → 选一个团队或服务试点 → 定义成功指标
+→ 跑一两周 → 有效？
+   否 → 放弃或调整
+   是 → 写进团队规范 → 自动化检查 → 三到六个月复评</code></pre>
+
+    <h3>六条原则</h3>
+
+    <pre><code>从痛点开始，不从实践开始
+先试点，再推广
+有指标，不靠感觉
+能自动化，不靠自觉
+有例外，不搞一刀切
+定期复评，不做祖训</code></pre>
+
+    <h3>五种反例</h3>
+
+    <pre><code>一次性推行五十条规范
+没有试点，直接全公司
+只发文档，没有检查
+违反没有后果
+三年不复评</code></pre>
+
+    <h2>十一、团队规范怎么写</h2>
+
+    <h3>Must / Should / May</h3>
+
+    <pre><code>Must：违反要拦（密钥、权限、备份）
+Should：默认做，例外写理由（超时、幂等、分页）
+May：按场景选（微服务、领域建模、CQRS）</code></pre>
+
+    <h3>每条规范带六样</h3>
+
+    <pre><code>解决什么问题
+怎么做（示例）
+代价
+例外
+怎么检查（CI、审计、评审）
+Owner</code></pre>
+
+    <h3>数量</h3>
+
+    <pre><code>Must：10~15 条以内
+Should：20~30 条
+May：按需</code></pre>
+
+    <p><strong>Must 太多，等于没有 Must。</strong></p>
+
+    <h3>一条 Must 的写法</h3>
+
+    <pre><code>### Must-03 密钥不得写入代码或配置仓库
+
+- 问题：密钥泄露会导致数据与资金损失
+- 做法：密钥管理服务或环境变量；CI 密钥扫描
+- 检查：提交前钩子 + CI 扫描；发现即阻断
+- 例外：无
+- Owner：安全负责人
+- 复评：每年，或密钥方案变更时</code></pre>
+
+    <p><strong>规范不是口号，要能被检查、被追责、被复评。</strong></p>
+
+    <h3>能自动化的不要靠自觉</h3>
+
+    <pre><code>格式化与 lint
+密钥扫描
+依赖漏洞扫描
+架构规则检查
+策略即代码
+CI 卡点</code></pre>
+
+    <h2>十二、六种误用与反模式</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误用</th><th>表现</th><th>怎么破</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>诉诸权威</td><td>「大厂都这样」</td><td>问约束是否相同</td></tr>
+        <tr><td>2</td><td>形式模仿</td><td>抄形式不抄问题</td><td>先问解决什么</td></tr>
+        <tr><td>3</td><td>规则过载</td><td>一百条 Must</td><td>少而硬</td></tr>
+        <tr><td>4</td><td>终止讨论</td><td>「最佳实践，不用争」</td><td>要求边界、成本、例外</td></tr>
+        <tr><td>5</td><td>只看收益</td><td>不提复杂度与运维</td><td>算总成本</td></tr>
+        <tr><td>6</td><td>永不复查</td><td>三年前的规定</td><td>设复评触发</td></tr>
+      </tbody>
+    </table>
+
+    <p>再加四种：</p>
+
+    <pre><code>⑦ 用最佳实践压人
+⑧ 把流行当最佳
+⑨ 把团队偏好当硬规则
+⑩ 把有条件当强默认</code></pre>
+
+    <h2>十三、十二个常见误区</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误区</th><th>实际</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>最佳实践是普适的</td><td>有边界</td></tr>
+        <tr><td>2</td><td>大厂用的就是对的</td><td>约束不同</td></tr>
+        <tr><td>3</td><td>规则越多越规范</td><td>越多越容易被忽略</td></tr>
+        <tr><td>4</td><td>最佳实践不用解释</td><td>不解释就无法判断适用性</td></tr>
+        <tr><td>5</td><td>成本可以忽略</td><td>成本是实践的一部分</td></tr>
+        <tr><td>6</td><td>一次推行永久有效</td><td>会过时</td></tr>
+        <tr><td>7</td><td>覆盖率 100% 就是好</td><td>可能是无效测试</td></tr>
+        <tr><td>8</td><td>微服务、领域建模是默认</td><td>有条件</td></tr>
+        <tr><td>9</td><td>最佳实践能替代思考</td><td>它只是起点</td></tr>
+        <tr><td>10</td><td>违反就是态度问题</td><td>可能规范本身不适用</td></tr>
+        <tr><td>11</td><td>文档发了就落地</td><td>要检查、要自动化</td></tr>
+        <tr><td>12</td><td>没有例外</td><td>例外要写理由</td></tr>
+      </tbody>
+    </table>
+
+    <h2>十四、三个附录</h2>
+
+    <h3>附录一：实践评估二十问</h3>
+
+    <pre><code>1. 它解决什么问题？
+2. 不做的失败态是什么？
+3. 多久会出现？
+4. 适用规模与团队？
+5. 一致性要求？
+6. 代价是什么？
+7. 复杂度、运维、学习成本？
+8. 有证据吗？
+9. 自己验证过吗？
+10. 可逆吗？
+11. 换掉要多久？
+12. 有替代方案吗？
+13. 团队会维护吗？
+14. 怎么检查？
+15. 例外是什么？
+16. 和现有规范冲突吗？
+17. 安全与合规影响？
+18. 失败模式是什么？
+19. 谁 owner？
+20. 什么时候复评？</code></pre>
+
+    <h3>附录二：一句话速查</h3>
+
+    <pre><code>强默认：超时、重试退避、幂等、校验、密钥、DECIMAL 与 UTC、
+分页、结构化日志、健康检查、备份演练、兼容迁移、
+有界队列、关键测试、接口契约、开关回滚、限流。
+
+有条件：微服务、领域建模、CQRS、事件溯源、容器编排、
+服务网格、100% 覆盖率、TDD、DRY、GraphQL、NoSQL、缓存一切。
+
+别用：把流行当最佳、把偏好当硬规则、把有条件当默认、
+无边界无成本地推规范、用最佳实践压人。</code></pre>
+
+    <p>三段之间不是能力高低，是<strong>适用条件的有无</strong>。把第一段的东西当第三段用，和把第三段当第一段用，都会出事。</p>
+
+    <h3>附录三：落到 Spring 上怎么做</h3>
+
+    <table>
+      <thead>
+        <tr><th>实践</th><th>Spring 里怎么做</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>超时</td><td>HTTP 客户端的超时配置</td></tr>
+        <tr><td>重试</td><td>Retry 组件，只对幂等操作</td></tr>
+        <tr><td>幂等</td><td>业务唯一键 + 状态机或去重表</td></tr>
+        <tr><td>校验</td><td>Bean Validation + 边界 DTO</td></tr>
+        <tr><td>密钥</td><td>环境变量或密钥管理，不写进配置文件</td></tr>
+        <tr><td>UTC</td><td>用带时区的时间类型，数据库存 UTC</td></tr>
+        <tr><td>分页</td><td>分页参数带上限；深分页改游标</td></tr>
+        <tr><td>日志</td><td>MDC 放 traceId，结构化 JSON</td></tr>
+        <tr><td>健康</td><td>Actuator 的 health 与 readiness</td></tr>
+        <tr><td>优雅停机</td><td>开启 graceful shutdown</td></tr>
+        <tr><td>迁移</td><td>Flyway 或 Liquibase，expand-contract</td></tr>
+        <tr><td>有界池</td><td>线程池与连接池上限 + 拒绝策略</td></tr>
+        <tr><td>契约</td><td>OpenAPI 文档 + 版本化</td></tr>
+        <tr><td>开关</td><td>配置中心或特性开关</td></tr>
+        <tr><td>限流</td><td>网关或熔断限流组件</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>框架只是工具，别把「用了某个注解」当成实践本身。</strong></p>
+
+    <h2>十五、下一篇</h2>
+
+    <p>到这里，「工程方法与决策」这一段讲完了——从项目管理、定义、拆解、需求、评审，到判据、成本、重构与最佳实践。</p>
+
+    <p>下一篇开始换到<strong>分布式</strong>。第一站是「跨机器之后少了什么」：不是多了网络，是少了三样确定性。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
