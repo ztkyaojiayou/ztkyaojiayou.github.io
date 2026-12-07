@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>成本清单：决策的账要算到哪一年 - 架构复盘与方法论</title>
+  <meta name="description" content="「这个方案成本高」——高在哪、谁付、付几次、多久付一次？把成本从形容词变成一张有结构的表。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>成本清单——决策的账要算到哪一年</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 7 篇</div>
+
+    <div class="takeaway">
+      <p>「这个方案成本高」——<strong>高在哪、谁付、付几次、多久付一次？</strong></p>
+      <p>这一篇要做的事只有一件：<strong>把成本从形容词变成一张有结构的表</strong>。</p>
+      <p>它不是成本计算器——它告诉你该算哪几笔账、怎么折算成可比的单位；数字要你自己填。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、什么时候该打开这张表</h2>
+
+    <table>
+      <thead>
+        <tr><th>该打开</th><th>不必打开</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>一次性投入大、影响多团队</td><td>日常增删改查、改配置</td></tr>
+        <tr><td>决策发出后<strong>撤不回来</strong>（契约、协议、拆库、拆团队）</td><td>一天能撤回的改动</td></tr>
+        <tr><td>结论是「各有优劣」、拍不了板</td><td>已有基线，只需执行</td></tr>
+        <tr><td>评审被问「代价是什么」，答不上来</td><td>纯学习或试验（成本就是时间）</td></tr>
+      </tbody>
+    </table>
+
+    <blockquote>
+      一个信号：<br>
+      如果你说不出「做错了多久能撤回」，<br>
+      先别算成本，先算<strong>可逆性</strong>。
+    </blockquote>
+
+    <p>而这一条和「先算成本还是先算可逆性」是配套的：可逆的决策，用半小时算；不可逆的，用一周算。而很多团队的做法正好相反——<strong>可逆的花了一周开会，不可逆的半小时就定了</strong>。</p>
+
+    <h2>二、六条心法</h2>
+
+    <h3>1. 只比较差异项</h3>
+
+    <p>两个方案往往有 80% 的成本是共同的：都要写代码、都要测试、都要部署、都要值班。</p>
+
+    <p><strong>把这些共同项列进表，看起来严谨，实际是在稀释信号。</strong></p>
+
+    <p><strong>判据：成本表里如果有两行对 A 和 B 都成立，删掉它。</strong></p>
+
+    <p>例：单体改微服务的差异其实只有几条——多一套注册发现与运维、多一类跨进程失败、多一个发布协调。其余两边都要付。</p>
+
+    <h3>2. 成本是分布，不是总和</h3>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>为什么关键</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>谁付？</strong></td><td>决策者 / 开发 / 运维 / 用户，四者不同；付款人错位是选错方案的头号原因</td></tr>
+        <tr><td><strong>什么时候付？</strong></td><td>一次性，还是年化？两者加在一起算，必然低估</td></tr>
+        <tr><td><strong>付几次？</strong></td><td>一次，还是<strong>每改一次付一次</strong>？后者是复利</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据：每一行都必须能回答「谁付、何时付、付几次」。答不上来的行，是不完整的行。</strong></p>
+
+    <h3>3. 显性成本进预算，隐性成本进人心</h3>
+
+    <table>
+      <thead>
+        <tr><th>类型</th><th>长什么样</th><th>为什么不进表</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>认知负担</strong></td><td>新人要读 N 个仓库、N 份契约</td><td>没有发票</td></tr>
+        <tr><td><strong>变更影响面</strong></td><td>改一行要回归多少服务</td><td>每次不一样，难平均</td></tr>
+        <tr><td><strong>事故恢复时间</strong></td><td>一次请求跨多个服务，本地起不来</td><td>出事那天才被看见</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>做法：隐性成本不必精确，但必须逐条列出并标「未计价」。</strong></p>
+
+    <p><strong>判据：表里有没有至少三行标着「未计价」。全是精确数字，大概率只算了可预算的那部分。</strong></p>
+
+    <h3>4. 用可逆性给成本打折</h3>
+
+    <table>
+      <thead>
+        <tr><th></th><th>可逆</th><th>不可逆</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>例子</strong></td><td>换库、加缓存、改配置</td><td>拆库、定契约、选协议、拆团队</td></tr>
+        <tr><td><strong>该花多少时间算</strong></td><td>半小时</td><td>一周</td></tr>
+        <tr><td><strong>做错了怎么补</strong></td><td>改回来</td><td>迁移 + 双写 + 对账</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据：先问「做错了多久能撤回」。一天能撤回的不值得开会；半年撤不回的，值得把表算到每一项。</strong></p>
+
+    <p>还要注意：<strong>可逆性会随时间衰减。</strong></p>
+
+    <p>同一个决策，今天回滚成本是 X，一年后可能是 10X——因为数据和调用方已经长上去了。所以「以后再改」本身也有成本，而且是递增的。</p>
+
+    <h3>5. 一定要算「不做」和「推迟」</h3>
+
+    <pre><code>不做的成本 = 现在的痛每月付多少（故障次数 × 损失 + 人肉工时）
+推迟的成本 = 三个月后再做，那时要多跨几道坎（数据量、并发量、已绑定的代码）</code></pre>
+
+    <p><strong>判据：成本表最后一行必须是「不做 / 推迟」的代价。没有这一行，表只能证明「什么都别做」。</strong></p>
+
+    <h3>6. 表必须有「没换回来的」那一列</h3>
+
+    <table>
+      <thead>
+        <tr><th>付掉的</th><th>没换回来的</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>序列化与网络往返</td><td>故障隔离（同进程，崩还是一起崩）</td></tr>
+        <tr><td>异常退化成错误码</td><td>独立扩缩（只能整体扩）</td></tr>
+        <tr><td>多一类分布式专属故障</td><td>信任边界（同一进程里，鉴权挡谁）</td></tr>
+        <tr><td>流式响应要二次封装</td><td>跨团队独立发布</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>只有左列是报价单；加上右列，才是取舍。</strong></p>
+
+    <pre><code>右列全空 → 这个方案在它的场景里已无可替代，可以定
+左列全空 → 大概率是「免费的错觉」，或者你还没找到它的代价</code></pre>
+
+    <h3>这一节的三个误区</h3>
+
+    <ul>
+      <li>列了二十行成本，结论还是拍脑袋</li>
+      <li>只算一次性的钱，不算持续与变更</li>
+      <li>只在被追问时才提「运维成本」</li>
+    </ul>
+
+    <h2>三、四组成本维度</h2>
+
+    <p>按「何时付」分组。用得上就勾，用不上就划掉——比套模板有用。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" aria-label="四组成本随时间的分布：一次性、持续、隐性、变更复利">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">四组成本的曲线形状不一样——而最陡的那条，通常没进过架构文档</text>
+
+        <line x1="100" y1="250" x2="820" y2="250" stroke="#c9cfd8" stroke-width="1.2"/>
+        <line x1="100" y1="250" x2="100" y2="50" stroke="#c9cfd8" stroke-width="1.2"/>
+        <text x="70" y="150" font-size="8" fill="#8a9199">累计成本</text>
+
+        <text x="120" y="270" font-size="8" fill="#8a9199">决策时</text>
+        <text x="340" y="270" font-size="8" fill="#8a9199">一年</text>
+        <text x="560" y="270" font-size="8" fill="#8a9199">两年</text>
+        <text x="780" y="270" font-size="8" fill="#8a9199">三年</text>
+
+        <polyline points="120,215 340,240 560,244 780,246" fill="none" stroke="#3f9a63" stroke-width="2"/>
+        <text x="790" y="240" font-size="8" fill="#3f9a63">A 一次性</text>
+
+        <polyline points="120,248 340,205 560,162 780,120" fill="none" stroke="#e0b877" stroke-width="2"/>
+        <text x="790" y="116" font-size="8" fill="#c5851a">B 持续</text>
+
+        <polyline points="120,249 340,232 560,210 780,182" fill="none" stroke="#9aa4b2" stroke-width="2" stroke-dasharray="5 3"/>
+        <text x="790" y="178" font-size="8" fill="#8a9199">C 隐性</text>
+
+        <polyline points="120,246 340,214 560,150 780,62" fill="none" stroke="#d98b8b" stroke-width="2.4"/>
+        <text x="790" y="58" font-size="8" fill="#b06a6a">D 变更（复利）</text>
+
+        <text x="600" y="96" font-size="8" fill="#b06a6a">每周改三次的地方，三年后最贵</text>
+
+        <text x="40" y="292" font-size="10" fill="#8a9199">A 组在决策当下就见分晓，B、C 慢慢来，而 D 组要很久才显形——所以它最容易被漏掉。</text>
+
+        <defs></defs>
+      </svg>
+      <figcaption>只算 A 组的表，看起来精确，其实漏掉了增长最快的那部分</figcaption>
+    </figure>
+
+    <h3>A 组：一次性成本</h3>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>项</th><th>谁付</th><th>常被低估在哪</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>A1</td><td><strong>边界定义</strong>（拆哪、不拆哪）</td><td>架构</td><td>以为是一次会议，实际是持续数月的反复修正</td></tr>
+        <tr><td>A2</td><td><strong>基础设施</strong>：注册、配置、网关、链路、日志聚合</td><td>运维</td><td>每多一个组件，就多一个要升级、打补丁、值班的对象</td></tr>
+        <tr><td>A3</td><td><strong>契约设计与版本策略</strong></td><td>开发</td><td>契约发出去就撤不回，比代码贵</td></tr>
+        <tr><td>A4</td><td><strong>流水线 × N</strong></td><td>工程效能</td><td>N 个服务 = N 条构建 + N 套环境</td></tr>
+        <tr><td>A5</td><td><strong>数据迁移 / 双写 / 校验</strong></td><td>开发 + 数据</td><td>数据类改造的正确性验证，通常是代码本身的数倍</td></tr>
+      </tbody>
+    </table>
+
+    <h3>B 组：持续成本</h3>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>项</th><th>谁付</th><th>口径</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>B1</td><td><strong>资源</strong></td><td>财务</td><td>通常比单体多一个量级（每服务至少一套最小副本）</td></tr>
+        <tr><td>B2</td><td><strong>运维面</strong></td><td>运维</td><td>N ×（升级 / 证书 / 容量 / 补丁）</td></tr>
+        <tr><td>B3</td><td><strong>可观测性存储</strong></td><td>运维</td><td>日志与追踪随服务数增长，是长期账单</td></tr>
+        <tr><td>B4</td><td><strong>告警噪音</strong></td><td>值班人</td><td>告警多 → 值班疲劳 → <strong>真故障被忽略</strong>（最容易被漏）</td></tr>
+        <tr><td>B5</td><td><strong>交互面数量</strong></td><td>架构</td><td>N 个服务之间至少 N(N−1)/2 条潜在链路</td></tr>
+      </tbody>
+    </table>
+
+    <h3>C 组：隐性成本</h3>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>项</th><th>谁付</th><th>具体代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>C1</td><td><strong>没有分布式事务</strong></td><td>开发</td><td>只能幂等 + 补偿 + 对账，代码与测试都加量</td></tr>
+        <tr><td>C2</td><td><strong>最终一致的产品表现</strong></td><td>产品 + 客服</td><td>用户开始看到「处理中」，要新增文案与话术</td></tr>
+        <tr><td>C3</td><td><strong>调试半径</strong></td><td>开发</td><td>本地跑不起来，只能预发复现，每次排查起步几十分钟</td></tr>
+        <tr><td>C4</td><td><strong>测试与联调</strong></td><td>测试</td><td>契约测试、集成环境、跨团队排期</td></tr>
+        <tr><td>C5</td><td><strong>版本偏斜</strong></td><td>开发</td><td>灰度期两版本并存，必须回答兼容性</td></tr>
+        <tr><td>C6</td><td><strong>认知负担</strong></td><td>新人 + 团队</td><td>上手从「一天跑起来」变成「一周跑起来」</td></tr>
+        <tr><td>C7</td><td><strong>组织成本</strong></td><td>管理者</td><td>跨团队排期、接口协商、SLA 争议</td></tr>
+        <tr><td>C8</td><td><strong>对账脚本的生命周期</strong></td><td>团队</td><td>写下来往往永久存在，没人敢删</td></tr>
+      </tbody>
+    </table>
+
+    <h3>D 组：变更成本（复利）</h3>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>项</th><th>判据</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>D1</td><td><strong>改动跨几个服务</strong></td><td>一个字段要穿过几个服务才生效</td></tr>
+        <tr><td>D2</td><td><strong>回归范围</strong></td><td>改这行要重跑几套测试</td></tr>
+        <tr><td>D3</td><td><strong>发布协调</strong></td><td>能不能独立发；不能就要约一群人</td></tr>
+        <tr><td>D4</td><td><strong>回滚复杂度</strong></td><td>回滚一个服务，还是回滚整条链路</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>D 组最该重点算</strong>：A/B/C 多是一次性的账，D 是复利。</p>
+
+    <p>一个每周要改三次的地方，D1 从 1 变成 5，年化成本可能比机器贵得多——而它从不出现在架构文档里。</p>
+
+    <h2>四、走一遍：一个具体的例子</h2>
+
+    <p>拿「单体改微服务」当例子，把表填一遍。</p>
+
+    <h3>先删共同项</h3>
+
+    <p>写代码、写测试、部署、值班——两边都要付。删掉之后，真正的差异只剩三行：</p>
+
+    <table>
+      <thead>
+        <tr><th>差异项</th><th>单体</th><th>微服务</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>基础设施</strong></td><td>无</td><td>注册发现、配置中心、网关、链路追踪</td></tr>
+        <tr><td><strong>失败形态</strong></td><td>进程内，非成即败</td><td>多一类跨进程的部分失败</td></tr>
+        <tr><td><strong>发布协调</strong></td><td>一次发完</td><td>N 个服务要排顺序</td></tr>
+      </tbody>
+    </table>
+
+    <p>三行，而不是二十行。这就是「只比较差异项」的价值——<strong>表越短，结论越锐利</strong>。</p>
+
+    <h3>再问三件事</h3>
+
+    <table>
+      <thead>
+        <tr><th>差异项</th><th>谁付</th><th>何时付</th><th>付几次</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>基础设施</td><td>运维</td><td>上线前 + 每年</td><td>建一次，之后年年</td></tr>
+        <tr><td>失败形态</td><td>开发 + 值班</td><td>每次故障</td><td><strong>每改一次都可能再付</strong></td></tr>
+        <tr><td>发布协调</td><td>所有人</td><td>每次发布</td><td><strong>每次发布都付</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>第三行是最容易被低估的：发布协调不是「一次性的迁移成本」，而是<strong>把「一次发布」变成了「N 次协调」</strong>——而协调这件事，会一直跟着你。</p>
+
+    <h3>最后看收益的条件</h3>
+
+    <p>「独立扩缩」这一条，在什么条件下成立？</p>
+
+    <p>只在<strong>某个服务确实有热点</strong>时成立。如果没有热点，拆开之后每个服务都得按峰值配一套最小副本，资源反而变多——<strong>收益为 0，成本为正</strong>。</p>
+
+    <p>「故障隔离」也一样：只在<strong>服务间故障相关性低</strong>时才成立。如果它们本来就依赖同一个数据库、同一套缓存，那拆开之后还是「一起挂」，只是从「一个进程挂」变成了「N 个进程一起挂」。</p>
+
+    <blockquote>
+      拆分的收益不是自动获得的，<br>
+      是<strong>满足条件后才获得的</strong>。
+    </blockquote>
+
+    <h2>五、收益侧：同样细度，写清条件</h2>
+
+    <p>只算成本，结论永远是「什么都别拆」。收益也要按同样维度列，<strong>且每行写清「什么条件下才成立」</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>收益</th><th>什么条件下成立</th><th>折算口径</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>独立扩缩</strong></td><td>某个服务确实有热点</td><td>省下的实例数 × 单价；无热点时收益为 <strong>0</strong></td></tr>
+        <tr><td><strong>故障隔离</strong></td><td>服务间故障相关性低</td><td>历史「一次全挂」的损失与频率 − 新形态下的损失</td></tr>
+        <tr><td><strong>发布速度</strong></td><td>团队数 ≥ 2</td><td>部署频次 / 前置时间</td></tr>
+        <tr><td><strong>团队并行度</strong></td><td>人数超过单个团队的沟通上限（经验上约 8 人）</td><td>阻塞等待时长</td></tr>
+        <tr><td><strong>技术异构</strong></td><td>真的需要换语言或框架</td><td>否则为 <strong>0</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据：收益行如果写不出「什么条件下成立」，它就是愿景，不能进表。</strong></p>
+
+    <blockquote>
+      大多数微服务收益论证的失败点就在这一列：<br>
+      把「可能得到的好处」当成了「已经得到的好处」。
+    </blockquote>
+
+    <h2>六、折算成可比的单位</h2>
+
+    <p>隐性成本被忽略，常常不是因为它不重要，而是因为<strong>单位不同</strong>：机器是元，排障是分钟，认知是「感觉」。</p>
+
+    <p>统一折成<strong>「每人每月小时数」</strong>，它们就能进同一张表。</p>
+
+    <table>
+      <thead>
+        <tr><th>成本项</th><th>原始计量</th><th>折算（口径约定）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>告警噪音</td><td>每周误报次数 × 每次分钟</td><td>次数 × 分钟 × 4.3 ÷ 60</td></tr>
+        <tr><td>调试半径</td><td>每次排查多花的分钟 × 每月故障次数</td><td>分钟 × 次数 ÷ 60</td></tr>
+        <tr><td>认知负担</td><td>新人上手多花的天数</td><td>天数 × 8 ÷ 平均在职月数</td></tr>
+        <tr><td>变更跨度</td><td>每周改动次数 × 每次多出的回归小时</td><td>次数 × 小时 × 4.3</td></tr>
+        <tr><td>发布协调</td><td>每次协调小时 × 每月发布次数</td><td>小时 × 次数</td></tr>
+      </tbody>
+    </table>
+
+    <p>那个 4.3 是「每周折成每月」的系数——它和所有折算公式一样，是<strong>口径约定，不是实测值</strong>。</p>
+
+    <h3>数字要标等级</h3>
+
+    <pre><code>实测：有监控或工时记录
+测算：有假设的外推（必须当场写假设）
+对照：改造前的基线（不能当成果）</code></pre>
+
+    <p><strong>公式里的系数是口径约定，不是实测；填进去的数字必须能说清属于哪一级。</strong></p>
+
+    <h3>两个用法</h3>
+
+    <pre><code>横向比：同一个方案里，哪一项「每月小时」最大——那才是真正该优化的地方
+纵向卡线：D 组总额超过团队每月可用工时的某个比例（如 20%）
+        说明粒度已经过细，再多拆一层就要亏本</code></pre>
+
+    <h2>七、六种失败态</h2>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>真因</th><th>怎么确认</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>对比表二十行，结论仍拍脑袋</td><td>共同成本淹没了差异</td><td>删掉两边都成立的行，还剩几行</td></tr>
+        <tr><td>「机器成本差不多」就通过</td><td>只算了资源，没算运维、告警与变更</td><td>表里有没有 D 组</td></tr>
+        <tr><td>评审被说「没考虑运维」</td><td>隐性成本没列</td><td>有没有标「未计价」的行</td></tr>
+        <tr><td>上线半年后「不如以前快」</td><td>只算一次性，没折年化</td><td>折成「每人每月几小时」再看</td></tr>
+        <tr><td>方案好但没人愿意推</td><td>付款人错位：收益归决策者，成本归执行者</td><td>逐行标「谁付」</td></tr>
+        <tr><td>论证充分，事后看是错的</td><td>只算收益没算条件</td><td>每条收益写了条件吗</td></tr>
+      </tbody>
+    </table>
+
+    <p>补一条最常见的：<strong>一直在评估、迟迟不定——因为没算「不做」的成本。</strong></p>
+
+    <p>而它和第五行的「付款人错位」是同一个根源：评估的人不承担拖延的代价，所以拖延在他的账上永远是零。</p>
+
+    <p>这两种拖延在表上有一个共同特征：<strong>它们的成本栏是空的</strong>——因为「什么都不做」看起来没有成本。</p>
+
+    <p>但「不做」的成本不是零，是<strong>现在每个月都在付的那部分</strong>。只是它分散在一堆小事里，没人把它加起来过。</p>
+
+    <h2>八、一页勾选表</h2>
+
+    <p><strong>决策：</strong>____________　<strong>可逆性：</strong>□ 一天内可撤　□ 一个月　□ 撤不回</p>
+
+    <table>
+      <thead>
+        <tr><th>组</th><th>项</th><th>有无</th><th>数量 / 级别</th><th>谁付</th><th>付几次</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>A</td><td>边界定义</td><td>□</td><td></td><td></td><td>一次性</td></tr>
+        <tr><td>A</td><td>新基础设施</td><td>□</td><td></td><td></td><td>一次性</td></tr>
+        <tr><td>A</td><td>契约 / 版本策略</td><td>□</td><td></td><td></td><td>一次性</td></tr>
+        <tr><td>A</td><td>流水线与环境</td><td>□</td><td></td><td></td><td>一次性</td></tr>
+        <tr><td>A</td><td>数据迁移 / 双写</td><td>□</td><td></td><td></td><td>一次性</td></tr>
+        <tr><td>B</td><td>资源增量</td><td>□</td><td></td><td></td><td>每年</td></tr>
+        <tr><td>B</td><td>运维面增量</td><td>□</td><td></td><td></td><td>每年</td></tr>
+        <tr><td>B</td><td>可观测存储</td><td>□</td><td></td><td></td><td>每年</td></tr>
+        <tr><td>B</td><td>告警噪音</td><td>□</td><td></td><td></td><td>每年</td></tr>
+        <tr><td>B</td><td>交互面数量</td><td>□</td><td></td><td></td><td>每年</td></tr>
+        <tr><td>C</td><td>没有分布式事务</td><td>□</td><td></td><td></td><td>持续（未计价）</td></tr>
+        <tr><td>C</td><td>一致性对产品的影响</td><td>□</td><td></td><td></td><td>持续（未计价）</td></tr>
+        <tr><td>C</td><td>调试半径</td><td>□</td><td></td><td></td><td>每次故障</td></tr>
+        <tr><td>C</td><td>测试 / 联调</td><td>□</td><td></td><td></td><td>每次改动</td></tr>
+        <tr><td>C</td><td>版本偏斜</td><td>□</td><td></td><td></td><td>每次发布</td></tr>
+        <tr><td>C</td><td>认知负担</td><td>□</td><td></td><td></td><td>持续（未计价）</td></tr>
+        <tr><td>C</td><td>组织协调</td><td>□</td><td></td><td></td><td>持续</td></tr>
+        <tr><td>D</td><td>改动跨服务数</td><td>□</td><td></td><td></td><td>每次改动</td></tr>
+        <tr><td>D</td><td>回归范围</td><td>□</td><td></td><td></td><td>每次改动</td></tr>
+        <tr><td>D</td><td>发布协调</td><td>□</td><td></td><td></td><td>每次发布</td></tr>
+        <tr><td>D</td><td>回滚复杂度</td><td>□</td><td></td><td></td><td>每次事故</td></tr>
+        <tr><td>—</td><td><strong>不做 / 推迟的代价</strong></td><td>□</td><td></td><td></td><td>每月</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表的价值不在于填满，而在于<strong>逼你把「未计价」那几行写出来</strong>。因为一次评审被问「代价是什么」时，答得上来的通常只有 A 组；而让方案在半年后翻车的，往往是 C 组和 D 组。</p>
+
+    <h3>三行结论（表不填完，不写结论）</h3>
+
+    <pre><code>1. 最大的三项成本是：____________
+2. 它们「没换回来的」是什么：____________
+3. 如果这个决策错了，多久能撤回：____________</code></pre>
+
+    <h2>九、十个最贵的误解</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误解</th><th>事实</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>成本就是钱</td><td>还有时间、认知、组织、变更</td></tr>
+        <tr><td>2</td><td>把共同成本列进表显得严谨</td><td>会稀释差异，导致拍脑袋</td></tr>
+        <tr><td>3</td><td>一次性和年化可以加总算</td><td>必须分开，否则低估</td></tr>
+        <tr><td>4</td><td>隐性成本没法算，就不列</td><td>列出并标「未计价」，决策质量差一个量级</td></tr>
+        <tr><td>5</td><td>可逆性不重要</td><td>同样金额，可逆与不可逆价值完全不同</td></tr>
+        <tr><td>6</td><td>以后再改也行</td><td>可逆性随时间衰减，「以后」更贵</td></tr>
+        <tr><td>7</td><td>只算做的好处</td><td>不算不做与推迟的代价，结论永远是别做</td></tr>
+        <tr><td>8</td><td>收益越多越好</td><td>收益要写「什么条件下成立」</td></tr>
+        <tr><td>9</td><td>成本算得越精确越好</td><td>精度不如「该算的都算了」</td></tr>
+        <tr><td>10</td><td>成本清单是财务的事</td><td>它决定技术方案能不能成立</td></tr>
+      </tbody>
+    </table>
+
+    <h2>十、下一篇</h2>
+
+    <p>这一篇讲的是「把成本摊开」——四组维度、一条时间轴、一列「没换回来的」。</p>
+
+    <p>下一篇回到更前面的一步：<strong>怎么把一个糊在一起的问题拆开</strong>，拆到每一格都能填上「什么情况下选它」。</p>
+
+    <p><a href="03-problem-decomposition.html" class="back-link">← 相关：问题拆解七步法</a></p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
