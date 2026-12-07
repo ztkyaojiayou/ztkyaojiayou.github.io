@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>问题拆解：七步，从现象到一句话判据 - 架构复盘与方法论</title>
+  <meta name="description" content="有些问题不是难，是糊——每次讨论都很热烈，每次都回到原点。七个动作，把一团问题拆成几个维度，再收敛成一张能填满的决策表。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>问题拆解——七步，从现象到一句话判据</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 3 篇</div>
+
+    <div class="takeaway">
+      <p>有些问题不是<strong>难</strong>，是<strong>糊</strong>——每次讨论都很热烈，每次都回到原点。</p>
+      <p>这篇给的是一套动作：把一团问题拆成几个维度，再收敛成一张<strong>能填满的决策表</strong>。</p>
+      <p>每个动作都带<strong>判据</strong>（怎么算做到）和<strong>失败态</strong>（做错了长什么样）。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、什么时候值得拆</h2>
+
+    <p>先说一件反直觉的事：<strong>这套方法慢。</strong></p>
+
+    <p>日常的增删改查、回一条确认消息、走一遍熟流程——都不值得拆。上来就套七个动作，是把简单的事做复杂。</p>
+
+    <p>唯一值得拆的信号是：</p>
+
+    <blockquote>
+      <strong>同一个问题已经被讨论过，<br>
+      但每次都回到原点。</strong>
+    </blockquote>
+
+    <p>那说明问题本身没被拆开，再讨论十次也一样。除此之外，直接干。</p>
+
+    <h3>它和上一篇的分工</h3>
+
+    <p>上一篇（定义问题）管的是「怎么接住一个模糊的命题」——定范围、定目标、定约束、定判据。</p>
+
+    <p>这一篇管的是「<strong>怎么拆开一个吵不清的问题</strong>」——它已经定界了，但里面还有几层东西绞在一起。</p>
+
+    <h2>二、七个动作，一张总览</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>动作</th><th>撕开的是什么</th><th>一句话判据</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td>
+          <td>先问「这句话在回答哪个问题」</td>
+          <td>复合标签</td>
+          <td>一句话里有多个名词短语，先怀疑它指<strong>多个东西</strong></td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td><strong>先判关系</strong>，再拆维度，而不是拆选项</td>
+          <td>伪二选一、假并列、假正交</td>
+          <td>双向删掉一个，另一个还成立吗</td>
+        </tr>
+        <tr>
+          <td>3</td>
+          <td>看到选项找<strong>反例</strong>，看到结论找<strong>成本</strong></td>
+          <td>论证与结论混淆</td>
+          <td>说得出「如果真是这样，X 该长成 Y，而它没长成」</td>
+        </tr>
+        <tr>
+          <td>4</td>
+          <td>拆到<strong>可执行的一句话判据</strong>为止</td>
+          <td>「综合考虑」式空话</td>
+          <td>判据能拿代码、配置、数据去答</td>
+        </tr>
+        <tr>
+          <td>5</td>
+          <td>拆<strong>失败路径</strong>，而不是功能清单</td>
+          <td>工作量冒充设计</td>
+          <td>每个环节能答：挂了算谁的、重试会不会重复、用户看到什么</td>
+        </tr>
+        <tr>
+          <td>6</td>
+          <td><strong>一次只动一个变量</strong></td>
+          <td>合变量下结论</td>
+          <td>这句话配不出反例，说明里面的变量不止一个</td>
+        </tr>
+        <tr>
+          <td>7</td>
+          <td>好拆解必须<strong>收敛</strong></td>
+          <td>发散冒充分析</td>
+          <td>能不能画成一张每格都填得满的表</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>注意第一行的那句话：<strong>七个动作不是流水线，是来回扫。</strong></p>
+
+    <p>而第 2 步有前后两道门：先判「该不该拆」（六种关系），再判「拆几个」（正交才有多个轴）。</p>
+
+    <p>跳过第一道门直接拆，是漏解与组合爆炸的共同来源。</p>
+
+    <h2>三、动作一：这句话在回答哪个问题</h2>
+
+    <p><strong>要解决的问题</strong>：一句话里揉了好几个东西，双方各对着其中一个说话，永远吵不到一个点上。</p>
+
+    <p><strong>怎么做</strong>：把句子里的<strong>名词短语</strong>圈出来，逐个问「这是一个东西，还是几个东西被同一个词包在一起」。</p>
+
+    <h3>常见的复合标签</h3>
+
+    <table>
+      <thead>
+        <tr><th>复合标签</th><th>实际揉着的东西</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>微服务改造</td><td>拆进程？拆库？拆团队？</td></tr>
+        <tr><td>性能优化</td><td>降延迟？提吞吐？省资源？</td></tr>
+        <tr><td>这个接口不稳定</td><td>超时？报错？数据错？</td></tr>
+        <tr><td>这个需求很简单</td><td>逻辑简单？工作量小？风险低？</td></tr>
+        <tr><td>用户体验不好</td><td>找不到？点不动？看不懂？等太久？</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据</strong>：一句话里出现两个以上名词短语，先怀疑它是复合标签。</p>
+
+    <h3>失败态</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>真因</th><th>怎么确认</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>讨论两小时，双方都说「你误解我了」</td>
+          <td>各自在回答不同成分</td>
+          <td>让双方各用一句话说出「我反对的具体是哪件事」</td>
+        </tr>
+        <tr>
+          <td>结论是「都不要做」</td>
+          <td>把正常做法和反模式捆在一起否掉了</td>
+          <td>检查结论有没有连带否掉常规实践</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>第二行值得展开。举个具体的：有人反对「上缓存」，理由是「缓存会导致一致性问题」。而这句话其实把两件事捆在了一起——<strong>「缓存」和「用缓存存业务数据」</strong>。</p>
+
+    <p>拆开之后，结论就变成了「缓存可以用，但不能拿它当数据的唯一来源」——而这句是可以执行的。</p>
+
+    <h2>四、动作二：先判关系，再拆维度</h2>
+
+    <p>这是七个动作里最重的一个，也是整篇的核心。</p>
+
+    <p><strong>要解决的问题</strong>：两个东西被并排放着时，人默认只有两档判断——「是一回事」或「不是一个事」。而真实关系至少六种，压成两档必然出错：</p>
+
+    <pre><code>判成「是一回事」 ⇒ 该拆的没拆 ⇒ 漏解
+判成「不是一个事」 ⇒ 该合的没合 ⇒ 组合爆炸</code></pre>
+
+    <h3>六种关系</h3>
+
+    <table>
+      <thead>
+        <tr><th>关系</th><th>怎么判</th><th>处理方式差在哪</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>同一</strong></td><td>换说法，结论一字不差</td><td>别讨论，统一术语</td></tr>
+        <tr><td><strong>包含</strong>（上下位）</td><td>A 是 B 的一个成员</td><td>讨论必须在同一层</td></tr>
+        <tr><td><strong>并列</strong>（同父类互斥）</td><td>能画出共同父类，不能同时为真</td><td>二选一，方案数<strong>相加</strong></td></tr>
+        <tr><td><strong>正交</strong>（独立可组合）</td><td>能同时为真，能各自单独变化</td><td>自由组合，方案数<strong>相乘</strong></td></tr>
+        <tr><td><strong>依赖</strong>（前提）</td><td>一方缺席，另一方塌掉</td><td>顺序固定，不能并行</td></tr>
+        <tr><td><strong>相关但非前提</strong></td><td>一起出现，没有必然</td><td>别当因果用</td></tr>
+      </tbody>
+    </table>
+
+    <p>六种里，<strong>只有并列和正交长得像</strong>——都表现为「两个东西并排放着」，也最容易搞混。</p>
+
+    <h3>三条最快的测试</h3>
+
+    <figure>
+      <svg viewBox="0 0 960 470" role="img" aria-label="六种关系的判定顺序：从同一到相关">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">五个问题，把「并排放着」拆成六种关系</text>
+
+        <rect x="330" y="44" width="300" height="40" rx="6" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="69" text-anchor="middle" font-size="10" fill="#5a6068">A 和 B 被并排放着</text>
+
+        <rect x="310" y="104" width="340" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="131" text-anchor="middle" font-size="9" fill="#2c3e50">① 换个说法，结论变吗？</text>
+        <path d="M650,126 L696,126" stroke="#3f9a63" stroke-width="1.3" marker-end="url(#r1)"/>
+        <rect x="700" y="104" width="230" height="44" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="815" y="123" text-anchor="middle" font-size="9" fill="#3f9a63">不变 → 同一</text>
+        <text x="815" y="139" text-anchor="middle" font-size="8" fill="#8a9199">之前那段争论白吵了</text>
+
+        <rect x="310" y="164" width="340" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="191" text-anchor="middle" font-size="9" fill="#2c3e50">② 能一个变、一个不变吗？</text>
+        <path d="M650,186 L696,186" stroke="#3f9a63" stroke-width="1.3" marker-end="url(#r1)"/>
+        <rect x="700" y="164" width="230" height="44" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="815" y="183" text-anchor="middle" font-size="9" fill="#3f9a63">能 → 正交</text>
+        <text x="815" y="199" text-anchor="middle" font-size="8" fill="#8a9199">方案数相乘</text>
+
+        <rect x="310" y="224" width="340" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="251" text-anchor="middle" font-size="9" fill="#2c3e50">③ 删掉一个，另一个塌吗？</text>
+        <path d="M650,246 L696,246" stroke="#e0b877" stroke-width="1.3" marker-end="url(#r2)"/>
+        <rect x="700" y="224" width="230" height="44" rx="5" fill="#fffaf2" stroke="#e0b877"/>
+        <text x="815" y="243" text-anchor="middle" font-size="9" fill="#c5851a">塌 → 依赖</text>
+        <text x="815" y="259" text-anchor="middle" font-size="8" fill="#8a9199">顺序固定，不能并行</text>
+
+        <rect x="310" y="284" width="340" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="311" text-anchor="middle" font-size="9" fill="#2c3e50">④ 有共同父类且互斥吗？</text>
+        <path d="M650,306 L696,306" stroke="#d98b8b" stroke-width="1.3" marker-end="url(#r3)"/>
+        <rect x="700" y="284" width="230" height="44" rx="5" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="815" y="303" text-anchor="middle" font-size="9" fill="#b06a6a">是 → 并列</text>
+        <text x="815" y="319" text-anchor="middle" font-size="8" fill="#8a9199">方案数相加</text>
+
+        <rect x="310" y="344" width="340" height="44" rx="5" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="480" y="371" text-anchor="middle" font-size="9" fill="#2c3e50">⑤ A 是 B 的一个成员吗？</text>
+        <path d="M650,366 L696,366" stroke="#9aa4b2" stroke-width="1.3" marker-end="url(#r4)"/>
+        <rect x="700" y="344" width="230" height="44" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="815" y="363" text-anchor="middle" font-size="9" fill="#5a6068">是 → 包含</text>
+        <text x="815" y="379" text-anchor="middle" font-size="8" fill="#8a9199">讨论必须在同一层</text>
+
+        <rect x="330" y="404" width="300" height="44" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="480" y="423" text-anchor="middle" font-size="9" fill="#5a6068">剩下的 → 相关但非前提</text>
+        <text x="480" y="439" text-anchor="middle" font-size="8" fill="#8a9199">别当因果用</text>
+
+        <path d="M480,84 L480,100" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r4)"/>
+        <path d="M480,148 L480,160" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r4)"/>
+        <path d="M480,208 L480,220" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r4)"/>
+        <path d="M480,268 L480,280" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r4)"/>
+        <path d="M480,328 L480,340" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r4)"/>
+        <path d="M480,388 L480,400" stroke="#9aa4b2" stroke-width="1.2" marker-end="url(#r4)"/>
+
+        <defs>
+          <marker id="r1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#3f9a63"/></marker>
+          <marker id="r2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#e0b877"/></marker>
+          <marker id="r3" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#d98b8b"/></marker>
+          <marker id="r4" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#9aa4b2"/></marker>
+        </defs>
+      </svg>
+      <figcaption>顺序不重要，重要的是「六种」这个数量本身</figcaption>
+    </figure>
+
+    <p><strong>测试一 · 父类测试</strong>（专治「假装并列」）</p>
+
+    <p>问：这两个东西的共同父类是什么？</p>
+
+    <p>真正的并列一定同属一个父类。<strong>说不出父类，它们就不是并列</strong>，只是被语言强行并排放着。</p>
+
+    <p><strong>测试二 · 双向删除测试</strong>（专治「冒充正交」）</p>
+
+    <p>分别删掉一个，看另一个还成不成立：</p>
+
+    <table>
+      <thead>
+        <tr><th>结果</th><th>结论</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>删 A 成立、删 B 成立</td><td>正交（能单独变化的才是独立变量）</td></tr>
+        <tr><td>一个塌了</td><td>依赖</td></tr>
+        <tr><td>只能一起变</td><td>很可能是同一，只是叫法不同</td></tr>
+        <tr><td>能同时为真但父类唯一</td><td>并列（二选一，不是自由组合）</td></tr>
+      </tbody>
+    </table>
+
+    <p>这就是实验设计里的「控制变量」，搬到讨论里就是：<strong>能不能单独改一个而不动另一个</strong>。</p>
+
+    <p><strong>测试三 · 同义测试</strong>（专治「术语漂移」）</p>
+
+    <pre><code>把两个说法互相替换，看结论变没变：
+不变 ⇒ 同一，之前那段争论白吵了
+变了 ⇒ 是真差异，去问差异落在哪</code></pre>
+
+    <h3>语言线索</h3>
+
+    <p>有些词一出现，就等于对方在宣称某种关系。听到的时候可以直接去验证：</p>
+
+    <table>
+      <thead>
+        <tr><th>听到</th><th>它在宣称</th><th>你要验证</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>要么……要么……</td><td>并列</td><td>有没有第三个格子</td></tr>
+        <tr><td>本质上就是</td><td>同一</td><td>有没有丢掉一个维度</td></tr>
+        <tr><td>A 导致了 B</td><td>因果</td><td>B 在没有 A 时发生过吗</td></tr>
+        <tr><td>A 和 B 是两种……</td><td>并列</td><td>它们的父类是什么</td></tr>
+        <tr><td>A 和 B 是两个方面</td><td>正交</td><td>能不能单独变化</td></tr>
+        <tr><td>在 A 层面 / 从 A 角度看</td><td>分层</td><td>是不是同一个抽象层</td></tr>
+      </tbody>
+    </table>
+
+    <p>而中文里污染最重的四个词是：<strong>方式、形态、维度、层面</strong>。</p>
+
+    <p>它们常被互换着用，但分别对应<strong>并列、并列、正交、分层</strong>。每次看到，先问它指哪一种——这一问能消掉大半争论。</p>
+
+    <h3>关系类型决定方案空间</h3>
+
+    <pre><code>判成并列 ⇒ 方案数是加法：A 或 B，2 个
+判成正交 ⇒ 方案数是乘法：A₀/A₁ × B₀/B₁ = 4 个</code></pre>
+
+    <p>而判错的两个方向，代价是对称的：</p>
+
+    <pre><code>正交当并列 ⇒ 漏解：永远是「二选一」，想不到中间格子
+并列当正交 ⇒ 爆炸：把互斥方案当自由开关，评估量翻倍且大多是废的</code></pre>
+
+    <blockquote>
+      「没被牵着鼻子走」的本质就是：<br>
+      对方给你一个二选一，<br>
+      你先查它是二选一，还是 2×2。
+    </blockquote>
+
+    <h3>三种最常见的伪装</h3>
+
+    <table>
+      <thead>
+        <tr><th>伪装</th><th>长什么样</th><th>识破</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>正交伪装成并列</strong></td>
+          <td>「A 还是 B？」</td>
+          <td>父类测试 + 双向删除测试</td>
+        </tr>
+        <tr>
+          <td><strong>分层伪装成并列</strong></td>
+          <td>「这个角度没问题，那个角度有风险」</td>
+          <td>能一个变一个不变吗？不能 ⇒ 是同一事实的两种描述</td>
+        </tr>
+        <tr>
+          <td><strong>包含伪装成正交</strong></td>
+          <td>「A 和 B 都要考虑」</td>
+          <td>B 是不是 A 的特例？是的话 A 的约束自动生效</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>判成正交之后怎么拆</h3>
+
+    <p>问一句：「这个所谓的选项，能不能被两个互相独立的问题分别回答？」</p>
+
+    <p>能，它就是两个维度交叉出的格子。然后去填<strong>没人提过、但确实存在</strong>的格子。</p>
+
+    <p>一个通用的例子：把「要不要加缓存」当选项，只有两个格子（加 / 不加）。而拆开看，它其实是两个正交问题——<strong>读多写少的程度</strong>，和<strong>一致性容忍度</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>一致性要求高</th><th>一致性要求低</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>读远多于写</strong></td>
+          <td>本地缓存 + 短 TTL，或只读副本</td>
+          <td>多级缓存，允许秒级陈旧</td>
+        </tr>
+        <tr>
+          <td><strong>读写接近</strong></td>
+          <td>缓存收益有限，先看索引与批量</td>
+          <td><strong>缓存只保护热点</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>四个格子都真实存在。而右下角那个——「读写接近，但要保护热点」——经常没人提，而它恰恰是很多「加了缓存反而更慢」的来源。</p>
+
+    <p>同款的拆法，可以套到很多「要不要」的问题上：</p>
+
+    <table>
+      <thead>
+        <tr><th>被当成一个选项的</th><th>实际维度</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>要不要微服务化</td><td>拆进程 / 拆库 / 拆团队</td></tr>
+        <tr><td>要不要私有化部署</td><td>数据出不出内网 / 运维成本谁承担</td></tr>
+        <tr><td>这个功能要不要做</td><td>有没有用户要 / 有没有人维护 / 能不能挡住竞品</td></tr>
+        <tr><td>用同步还是异步</td><td>要不要立即结果 / 失败要不要重试</td></tr>
+      </tbody>
+    </table>
+
+    <h3>这一动的失败态</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>真因</th><th>怎么确认</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>方案永远「各有优劣」</td><td>把正交当并列，每个方案只填了一格</td><td>画维度表，看空着的格子是谁的诉求</td></tr>
+        <tr><td>评估矩阵 4×4，大半是空格</td><td>把并列当正交</td><td>逐格问「这两个能同时为真吗」</td></tr>
+        <tr><td>争到一半发现「我们在说同一件事」</td><td>术语漂移</td><td>各用一句话重述，比对结论</td></tr>
+        <tr><td>两人都很激动，其实都对</td><td>分层伪装成并列</td><td>问「你说的是概念层还是部署层」</td></tr>
+      </tbody>
+    </table>
+
+    <h2>五、动作三、四：找反例，找成本，压成判据</h2>
+
+    <h3>动作三：看到选项找反例，看到结论找成本</h3>
+
+    <p><strong>要解决的问题</strong>：论证常常是「我觉得」，不是「它能被证伪」。</p>
+
+    <p>两个方向：</p>
+
+    <pre><code>对方抛出一个选项/做法 → 去找反例，不要找支持
+对方给出一个结论     → 把成本与收益摊开</code></pre>
+
+    <p><strong>找反例最快的入口</strong>：现成的数据结构与默认值。框架把某个东西设计成 map / list / 可空 / 有默认值，就是在告诉你它预期几种情况。</p>
+
+    <p><strong>摊成本</strong>：「反模式」「不合理」「最佳实践」只是结论，不是理由。要摊成两列：</p>
+
+    <table>
+      <thead>
+        <tr><th>付掉的</th><th>没换回来的</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>多一跳网络</td><td>独立的故障域</td></tr>
+        <tr><td>多一处一致性维护</td><td>独立扩缩</td></tr>
+        <tr><td>多一类新故障</td><td>独立发布</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据</strong>：说得出「如果真是这样，那 X 就该长成 Y，而它没长成」，才算有论据。</p>
+
+    <p>这一行判据比看起来有用。举个具体的：如果「性能问题出在数据库」，那么数据库的 CPU 应该被打满——而实测它接近 0、零锁等待、零磁盘读。<strong>它没长成那个样子</strong>，所以假设不成立。</p>
+
+    <h3>动作四：拆到可执行的一句话判据</h3>
+
+    <p><strong>要解决的问题</strong>：「综合考虑」「视情况而定」——听着客气，实际是把决定权还给对方，还假装给了建议。</p>
+
+    <table>
+      <thead>
+        <tr><th>不可执行</th><th>可执行</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>耦合度高不高</td><td>两个服务是不是同一个数据库实例</td></tr>
+        <tr><td>这个方案合不合适</td><td>调用方和被调方是不是同一个团队</td></tr>
+        <tr><td>性能够不够</td><td>高峰 QPS 下 P99 是多少毫秒</td></tr>
+        <tr><td>要不要拆</td><td>这次调用有没有可能跨出进程边界</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据必须是一个问题，且这个问题能拿代码、配置、监控数据或组织架构图去答。</strong></p>
+
+    <p>一句话判据还有两个附带好处：</p>
+
+    <pre><code>不同意的人能立刻指出分歧在哪（是前提不同，不是感觉不同）
+它能在半年后被重新检查（当时的事实变了没有）</code></pre>
+
+    <h2>六、动作五、六：拆失败路径，一次只动一个变量</h2>
+
+    <h3>动作五：拆失败路径，而不是功能清单</h3>
+
+    <p><strong>要解决的问题</strong>：功能清单拆出来的是<strong>工作量</strong>，失败路径拆出来的是<strong>设计</strong>。</p>
+
+    <p>对每个环节问三遍：</p>
+
+    <pre><code>① 它挂了算谁的？—— 谁发现、谁重试、谁告诉用户
+② 重试会不会重复？—— 幂等在哪一层
+③ 出错时用户看到什么？——「没查到」和「查不了」必须分开</code></pre>
+
+    <p><strong>判据</strong>：每个环节都能回答这三问。答不上来的环节，就是设计还没做完的环节。</p>
+
+    <p>第三问最常被合并。一个接口查不到数据，可能是「确实没有」，也可能是「下游挂了」——而如果两者都返回一个空列表，用户和排查的人都分不清。</p>
+
+    <h3>动作六：一次只动一个变量</h3>
+
+    <p><strong>要解决的问题</strong>：一句结论里其实动了两个变量，所以它既对又错，谁都能找到反例。</p>
+
+    <p>怎么做：发现一句话「没法反驳也没法确认」时，去找它同时改变了什么；把变量逐个剥出来，分别下结论，再合回去。</p>
+
+    <p>通用例子：「加缓存一定更快」这句话把两个变量合在一起：</p>
+
+    <pre><code>变量 A：命中率（读的数据是否重复）
+变量 B：单次计算成本（回源那一下有多贵）</code></pre>
+
+    <p>拆开之后立刻清楚：</p>
+
+    <pre><code>命中率低 → 加缓存几乎无收益
+单次成本低 → 加缓存反而多一次网络往返</code></pre>
+
+    <p><strong>判据</strong>：如果你没法给这句话配一个反例，说明里面的变量不止一个。</p>
+
+    <h2>七、动作七：好拆解必须收敛</h2>
+
+    <p><strong>要解决的问题</strong>：把「拆解」做成「发散」——拆完手上问题更多、且彼此平级，看起来更深刻，实际更乱。</p>
+
+    <blockquote>
+      拆解的终点是一张<strong>决策表</strong>，<br>
+      不是一堆问题。
+    </blockquote>
+
+    <p>每个格子都要能填上「什么情况下选它」。填不满只有三种可能：</p>
+
+    <pre><code>没拆到底 ⇒ 继续往下拆一层
+拆错了轴 ⇒ 回到动作二，换个维度
+都不是   ⇒ 这个格子在当前场景用不上，划掉，别留着占位</code></pre>
+
+    <p><strong>判据</strong>：能不能画成一张每格都填得满的表。越拆越多且填不满，说明你拆的是「现象罗列」，不是「变量分离」。</p>
+
+    <h2>八、分类不等于分析</h2>
+
+    <p>把东西放进框里——这是「基础设施」、那是「业务」；这是「部署问题」、那是「治理问题」——<strong>不产生任何信息，只产生「感觉自己理解了」</strong>。</p>
+
+    <p>真正的拆解必须能回答：所以下一步做什么不一样了？</p>
+
+    <pre><code>只贴标签 ⇒ 讨论完一切照旧
+标签 + 成本表 + 一句话判据 ⇒ 说得出「如果这次调用永远不会跨进程，
+                              就删掉这层，回到直接调用」⇒ 能改设计</code></pre>
+
+    <p><strong>判据</strong>：拆完之后，你的行动有没有变化。没有变化，就还停在分类。</p>
+
+    <h2>九、完整走一遍</h2>
+
+    <p>七个动作串起来，看一个完整的例子。</p>
+
+    <h3>起点</h3>
+
+    <blockquote>
+      「首页接口太慢了，加个缓存不就完了？」
+    </blockquote>
+
+    <h3>拆复合标签</h3>
+
+    <p>圈名词：「慢」和「加缓存」都是复合标签。</p>
+
+    <pre><code>慢     = 延迟高？吞吐上不去？还是资源吃满了？
+加缓存 = 加在哪一层？保护哪一段？
+         解决的是读放大，还是单次计算？</code></pre>
+
+    <p>这一步的价值：不拆开，就会把「这是读问题」当成前提——而它可能根本不是。</p>
+
+    <h3>判关系，找维度</h3>
+
+    <pre><code>父类测试：本地缓存与远端缓存同属「缓存介质」⇒ 这是并列，二选一
+双向删除测试：缓存 × 一致性容忍度，两个能单独变 ⇒ 这是正交</code></pre>
+
+    <p>于是得到两个维度：读多写少的程度 × 一致性容忍度。</p>
+
+    <h3>找证据</h3>
+
+    <p>先别急着选方案，先看事实：</p>
+
+    <pre><code>链路显示：60% 时间在一次序列化 + 一次重复聚合
+缓存命中率：已经是 95%</code></pre>
+
+    <p><strong>反例出现了</strong>：命中率已经很高，再往上加缓存收益有限；瓶颈在单次成本。</p>
+
+    <h3>定判据</h3>
+
+    <blockquote>
+      这次的「慢」，是同一个数据被反复读，<br>
+      还是每次读都要重新算？
+    </blockquote>
+
+    <pre><code>反复读 → 缓存 / 只读副本
+重新算 → 预计算 / 缓存结果 / 批量化</code></pre>
+
+    <h3>走失败路径</h3>
+
+    <pre><code>加了缓存，价格更新后用户看到旧值 → 一致性怎么兜
+缓存挂了，数据库能不能扛住瞬时回源 → 降级与限流
+缓存 key 泄漏 → TTL 与容量上界</code></pre>
+
+    <p>边界不是被优点划出来的，是被这些必须回答的问题划出来的。</p>
+
+    <h3>剥离变量</h3>
+
+    <p>「加缓存一定更快」把<strong>命中率</strong>和<strong>单次成本</strong>合在了一起。拆开之后：</p>
+
+    <table>
+      <thead>
+        <tr><th>变量</th><th>结论</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>命中率</td><td>已经很高，提升空间有限</td></tr>
+        <tr><td>单次计算成本</td><td>高，应该先优化它</td></tr>
+      </tbody>
+    </table>
+
+    <p>于是那句和稀泥的「加缓存」，被换成了可执行的判断。</p>
+
+    <h3>收敛成表</h3>
+
+    <table>
+      <thead>
+        <tr><th>数据被反复读？</th><th>单次成本高？</th><th>优先做什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>是</td><td>否</td><td>缓存或只读副本</td></tr>
+        <tr><td>是</td><td>是</td><td><strong>先降单次成本，再加缓存</strong></td></tr>
+        <tr><td>否</td><td>是</td><td>预计算 / 批量化 / 异步化</td></tr>
+        <tr><td>否</td><td>否</td><td>不是计算问题，回去看 IO 与网络</td></tr>
+      </tbody>
+    </table>
+
+    <h3>事后看，哪一步最省时间</h3>
+
+    <p><strong>拆复合标签。</strong></p>
+
+    <p>整个争论的成本，大多来自「几个命题被一个词包在一起」；拆开之后，剩下六步几乎自动完成。</p>
+
+    <p>反过来，跳过这一步直接争论「要不要加缓存」，会得到一堆各自正确、彼此无关的论据——然后<strong>下一次讨论仍然回到原点</strong>。</p>
+
+    <h2>十、场景映射</h2>
+
+    <p>七个动作听起来抽象，但它们在四类场合里的具体用法，是可以提前准备好的。</p>
+
+    <h3>产品需求评审</h3>
+
+    <table>
+      <thead>
+        <tr><th>对方常说</th><th>里面揉着什么</th><th>怎么拆</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>这个功能要不要做</td><td>有没有用户要 / 有没有人维护 / 能不能挡住竞品</td><td>三问分别答，别合成一个「值不值」</td></tr>
+        <tr><td>先做个 MVP</td><td>范围、质量、时间，让哪一个</td><td>明确说让的是哪个</td></tr>
+        <tr><td>性能优化一下</td><td>延迟 / 吞吐 / 资源</td><td>三个指标只定一个主目标</td></tr>
+        <tr><td>这个需求很简单</td><td>逻辑简单 / 工作量小 / 风险低</td><td>问「简单指哪一种」</td></tr>
+        <tr><td>体验不好</td><td>找不到 / 点不动 / 看不懂 / 等太久</td><td>归到具体动作上</td></tr>
+      </tbody>
+    </table>
+
+    <h3>一线现场</h3>
+
+    <p>这里说的是一线使用方、客户、门店提过来的说法。它们的共同特点是<strong>描述的是感受，不是事实</strong>。</p>
+
+    <table>
+      <thead>
+        <tr><th>对方常说</th><th>里面揉着什么</th><th>怎么拆</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>你们系统不稳定</td><td>超时 / 报错 / 数据错 / 不可用</td><td>四类失败的处置完全不同，先归一类</td></tr>
+        <tr><td>能不能加个功能</td><td>流程缺一环 / 操作麻烦 / 别人家有</td><td>三种诉求分别对应开发、优化、解释</td></tr>
+        <tr><td>别人家都能做</td><td>能力缺失 / 交付形态不同 / 商务话术</td><td>先确认看到的是不是同一件事</td></tr>
+        <tr><td>很急，今天必须定</td><td>真实时间约束 / 谈判策略 / 压力转移</td><td>区分「决策急」还是「交付急」</td></tr>
+      </tbody>
+    </table>
+
+    <p>而这一类有一条纪律，比其他三类都重要：<strong>先复述，再拆解。</strong></p>
+
+    <p>因为拆得太快，会让对方觉得被质疑。开场用「我确认一下理解得对不对」，比「你这个说法有几个问题」有效得多。</p>
+
+    <h3>技术方案评审</h3>
+
+    <table>
+      <thead>
+        <tr><th>议题</th><th>实际维度</th><th>拆开后的好处</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>要不要微服务化</td><td>拆进程 / 拆库 / 拆团队</td><td>可以拆进程但共库，中间有解</td></tr>
+        <tr><td>要不要加缓存</td><td>读多写少程度 / 一致性容忍度</td><td>先把「能忍多久不一致」问出来</td></tr>
+        <tr><td>用同步还是异步</td><td>要不要立即结果 / 失败要不要重试</td><td>很多争论其实是这两问答案不同</td></tr>
+        <tr><td>这个重构值不值</td><td>可维护性 / 性能 / 迭代成本</td><td>目标不同，验收标准不同</td></tr>
+      </tbody>
+    </table>
+
+    <p>而技术评审里最省钱的一问，前面已经说过：<strong>我们讨论的是同一层吗？</strong></p>
+
+    <p>一个在说逻辑拓扑，一个在说物理部署——不先对齐这一句，能吵一下午。</p>
+
+    <h3>日常沟通与谈判</h3>
+
+    <p>谈判学里最老的一条是「别谈立场，谈利益」。用这一篇的语言说：</p>
+
+    <blockquote>
+      <strong>立场是选项，<br>
+      利益是维度。</strong>
+    </blockquote>
+
+    <table>
+      <thead>
+        <tr><th>立场（对方说的）</th><th>背后的维度</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>价格不能再降</td><td>单价 / 账期 / 付款方式 / 交付范围 / 年限</td></tr>
+        <tr><td>必须这周上线</td><td>全量还是灰度 / 功能能不能分两批</td></tr>
+        <tr><td>我要这个功能</td><td>要结果 / 要过程可控 / 要对上汇报有话说</td></tr>
+        <tr><td>各让一步</td><td>让的是哪个维度、让多少</td></tr>
+      </tbody>
+    </table>
+
+    <p>三个动作：</p>
+
+    <pre><code>① 把「要不要」换成「在什么条件下」
+② 先问「如果不解决，会发生什么」——拿到真实利益，才能找到第三选项
+③ 目的是找到共同判据，不是赢</code></pre>
+
+    <p>而这一节有个边界必须说清楚：<strong>这套方法在不诚实的场合，会被用成话术</strong>——把对方的诉求拆碎，然后逐个驳回。</p>
+
+    <p>自检只有一句：<strong>你拆完之后给出的判据，愿不愿意也用来约束自己？</strong>不愿意，那就不是分析，是抬杠。</p>
+
+    <h2>十一、三张自检清单</h2>
+
+    <h3>讨论前（三十秒）</h3>
+
+    <pre><code>[ ] 这句话里有几个名词可能指不同东西？
+[ ] 任意两个，是同一/包含/并列/正交/依赖/相关里的哪一种？
+[ ] 删掉一个，另一个还成立吗？共同父类是什么？
+[ ] 它能不能被两个正交的问题分别回答？
+[ ] 我的一句话判据是什么？对方能拿什么事实反驳？</code></pre>
+
+    <h3>讨论中</h3>
+
+    <pre><code>[ ] 我现在是在找反例，还是找支持？
+[ ] 这句话是不是同时动了两个变量？
+[ ] 我说的是「不合理」，还是「它让我多付了什么」？</code></pre>
+
+    <h3>结束前</h3>
+
+    <pre><code>[ ] 最后落成的是一张决策表，还是一堆问题？
+[ ] 每个格子都填了「什么情况下选它」吗？
+[ ] 拆完后，下一步行动跟拆之前不一样了吗？
+[ ] 这个判据也用来约束我自己，我接受吗？</code></pre>
+
+    <h2>十二、失败态总表</h2>
+
+    <p>把这一路上会踩的坑收成一张表，可以直接当检查单用。</p>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>真因</th><th>对应动作</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>拆完问题更多、彼此平级</td><td>拆的是现象</td><td>动作七</td></tr>
+        <tr><td>对方开始防守</td><td>拆解被当成攻击</td><td>先复述，再拆解</td></tr>
+        <tr><td>每个分支都「有道理」</td><td>没有判据，或判据不可执行</td><td>动作四</td></tr>
+        <tr><td>讨论又回到原点</td><td>前提没拆开</td><td>动作一</td></tr>
+        <tr><td>方案「各有优劣」选不出</td><td>只填了格子一角</td><td>动作二</td></tr>
+        <tr><td>结论被追问两句就崩</td><td>一句话断言了两件事</td><td>动作六</td></tr>
+        <tr><td>会上点头，会后各做各的</td><td>判据多条且互相冲突</td><td>动作四</td></tr>
+        <tr><td>一上线全是边角问题</td><td>只拆了正常路径</td><td>动作五</td></tr>
+        <tr><td>矩阵 4×4 大半是空格</td><td>并列当正交</td><td>动作二</td></tr>
+        <tr><td>争到一半发现说同一件事</td><td>术语漂移</td><td>动作二</td></tr>
+        <tr><td>两人都很激动，其实都对</td><td>分层伪装成并列</td><td>动作二</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行值得多看一眼：<strong>两个人吵得很凶，而他们说的都对</strong>。这种时候问题不在观点，在于一个在说逻辑拓扑、一个在说物理部署——两个不同层的描述被当成了两个对立的主张。</p>
+
+    <p>而技术评审里最省钱的一问，就是那句：</p>
+
+    <blockquote>
+      我们讨论的是同一层吗？
+    </blockquote>
+
+    <h2>十三、下一篇</h2>
+
+    <p>这一篇讲的是「怎么把一个吵不清的问题拆开」。</p>
+
+    <p>下一篇换一个对象：<strong>需求</strong>。因为需求方给你的通常不是问题，是方案——「加个字段」「做个导出」「按这个流程改一下」。</p>
+
+    <p>而怎么把方案翻译回问题，才谈得上拆。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
