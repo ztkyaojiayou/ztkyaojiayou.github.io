@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>表结构设计：schema 是最便宜也最贵的约束 - 架构复盘与方法论</title>
+  <meta name="description" content="表结构不是把字段列出来，而是在访问模式、一致性、写入成本与演进成本之间做取舍：先问怎么查，再问怎么建。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>表结构设计——schema 是最便宜也最贵的约束</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 45 篇</div>
+
+    <div class="takeaway">
+      <p>表结构不是「把字段列出来」，它是在<strong>访问模式、一致性、写入成本、演进成本</strong>之间做取舍。</p>
+      <p>它是最便宜的约束——一行 <code>UNIQUE</code>、一个 <code>NOT NULL</code>，就替所有写入方把规则守住了；它也是最贵的约束——<strong>一旦上线，改表的代价远高于改代码。</strong></p>
+      <p>所以建表的难点从来不在语法，在于顺序：<strong>先问怎么查，再问怎么建。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>零、先给结论</h2>
+
+    <p>表结构设计有一个很容易被讲反的地方。它看起来是「把业务需要的信息整理成字段」，实际上是在四个力之间找位置：访问模式、一致性要求、写入成本、演进成本。如果一上来就列字段，列出来的永远是「业务上应该有这些信息」，而不是「查询实际怎么走」；等系统跑起来才发现索引建不出来、表涨得比预期快、改一个字段要停机。</p>
+
+    <p>先把结论摆出来：<strong>表结构 = 访问模式 + 键 + 类型 + 约束 + 索引 + 演进；先问怎么查，再问怎么建。</strong></p>
+
+    <p>展开成八条：</p>
+
+    <ul>
+      <li><strong>先定访问模式。</strong>读写比、查询维度、数据量、增长速度、一致性要求，这五件事决定了表怎么拆。拆分方式不是从业务模型里推导出来的，是从访问模式里推导出来的。</li>
+      <li><strong>每张表必须有主键。</strong>主键要稳定、唯一、尽量有序；随机 UUID 会伤 InnoDB 的聚簇索引。这不是风格偏好，是写入性能的硬约束。</li>
+      <li><strong>金额用 DECIMAL。</strong>不用 FLOAT 和 DOUBLE，并且要明确币种与精度。金额算错是最难补救的一类错误，因为它不报错，只是慢慢对不上。</li>
+      <li><strong>时间存 UTC。</strong>用 <code>DATETIME(3)</code> 或 <code>TIMESTAMP</code>，展示时再转时区。让时区混进数据，等于给以后每一次跨时区查询都埋一个坑。</li>
+      <li><strong>唯一约束要能表达业务。</strong>可空列的唯一约束在 MySQL 和 PostgreSQL 上都有坑，写的时候必须想清楚「多个空值算不算冲突」。</li>
+      <li><strong>索引按查询建，不是按字段建。</strong>联合索引的顺序是等值、排序、范围；顺序错了，索引就在那里，但用不上。</li>
+      <li><strong>多租户表必须带 <code>tenant_id</code>。</strong>唯一键和索引都要以它为前缀，否则隔离就只能靠应用层的自觉。</li>
+      <li><strong>Schema 变更要兼容旧代码。</strong>用 expand-contract，不要指望「代码和表同时上线」——滚动发布期间，新旧两种代码会同时跑在同一个库上。</li>
+    </ul>
+
+    <p>八条里最容易被跳过的是第一条，因为它不产出任何 SQL。但后面七条都建立在它之上：不知道查询怎么走，主键就选不出合适的形态，索引只能凭感觉加，冗余也判断不了该不该做。第一条看起来像准备工作，其实是设计本身。</p>
+
+    <h2>一、表结构设计在解决什么</h2>
+
+    <p>把表设计当成一门独立的手艺，容易只盯住「字段对不对」。但一份表结构真正要同时满足的，是四个方向不同、还时常互相矛盾的目标。</p>
+
+    <h3>1.1 四个目标</h3>
+
+    <p><strong>正确性：</strong>数据不重复、不丢失、状态合法。这一条常被当成应用层的责任，但它其实是表结构的责任——应用会改、会重写、会有第二个写入方，而结构不会。</p>
+
+    <p><strong>查询：</strong>常用查询能走索引，不扫全表。代价是每个索引都要付出写入成本，所以「能走索引」后面必须补一句「只给常用的那些查询建」。</p>
+
+    <p><strong>写入：</strong>索引、约束、事务的成本可以接受。约束越多越安全，但每一条约束都要在每次写入时验证；它不是免费的，所以约束要挑真正重要的那几条。</p>
+
+    <p><strong>演进：</strong>加字段、改语义、分片时不用推倒重来。这一条在建表当天看不出任何成本，直到两年后要加一个字段，才发现这张表已经没法在线改了。</p>
+
+    <p>四个目标两两拉扯：查询要索引，写入嫌索引多；演进要留余地，正确性要收得紧。表结构设计的全部功力，就在这两组拉扯里找位置。</p>
+
+    <h3>1.2 先问访问模式</h3>
+
+    <p>建表前必须写清六件事，写不清就说明还没到能建表的时候：</p>
+
+    <ul>
+      <li>这张表谁写？谁读？</li>
+      <li>读写比是多少？峰值 QPS 多少？</li>
+      <li>按哪些维度查？单条、列表，还是聚合？</li>
+      <li>数据量多大？一年增长多少？</li>
+      <li>一致性要求是什么？强一致还是最终一致？</li>
+      <li>是否需要多租户或分片？</li>
+    </ul>
+
+    <p><strong>没有访问模式的表设计，最后一定按「字段齐全」而不是「查询高效」来建。</strong>这两种建法在数据量小的时候看不出区别，都能跑，也都不慢；差别要到数据涨起来之后才出现——字段齐全的表，查询要么扫全表，要么补一堆事后加的索引，而事后加的索引通常补不回当初那个顺序。</p>
+
+    <h3>1.3 概念模型与物理模型</h3>
+
+    <p>建模有三个层次，它们回答的问题完全不同：</p>
+
+    <pre><code>概念：实体、关系、业务规则
+逻辑：表、列、主外键、范式
+物理：类型、索引、分区、存储引擎</code></pre>
+
+    <p>顺序是先画实体关系，再落表，不要一上来就写 <code>CREATE TABLE</code>。直接从物理层开始，等于跳过前两层：字段名会带着实现细节，表结构会跟着某一次查询长出来，而不是跟着业务里不变的那部分长出来。</p>
+
+    <h2>二、主键、业务键与唯一约束</h2>
+
+    <p>主键的选择之所以值得单独讲，是因为它在 InnoDB 里不只是一列约束，它还是数据的物理顺序本身。选错了主键，后面所有关于索引和写入的讨论都要重新算一遍。</p>
+
+    <h3>2.1 主键</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>优点</th><th>缺点</th><th>适用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>自增 <code>BIGINT</code></td><td>有序、紧凑、插入快</td><td>可枚举、分库需改造</td><td>单库或中小系统</td></tr>
+        <tr><td>雪花 / 号段</td><td>趋势递增、分布式</td><td>依赖发号器</td><td>分库分表</td></tr>
+        <tr><td>UUID v4</td><td>无中心、难枚举</td><td>随机写、页分裂、占空间</td><td>少量或离线</td></tr>
+        <tr><td>UUID v7 / 有序 UUID</td><td>有序、无中心</td><td>略大</td><td>分布式、安全 ID</td></tr>
+        <tr><td>业务自然键</td><td>直观</td><td>可能变更、较长</td><td>稳定不变的编码</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>InnoDB 是聚簇索引，主键顺序就是数据顺序。</strong>随机主键会导致页分裂和写放大：新插入的行落在随机页上，B+ 树持续重排，缓存命中率跟着往下掉。</p>
+
+    <p>所以主键的选择可以按部署形态来分：单库和中小系统用自增 <code>BIGINT</code>，最简单也最快；要分库分表时用雪花或号段，靠一个发号器换取趋势递增；UUID v4 只在数据量小、或者写入压力无关紧要的场景里成立。业务自然键看起来最直观，但它会变——主键用会变的值，等于把外键和所有二级索引一起绑在一个不稳定的东西上。</p>
+
+    <h3>2.2 业务键</h3>
+
+    <ul>
+      <li>业务键要有唯一约束，但不要轻易当主键。它需要「唯一」这个保证，不需要「物理顺序」这个身份。</li>
+      <li>业务键可能变更（手机号、邮箱、编码），而主键不要用会变的值。</li>
+      <li>需要「软删除后重新创建」时，唯一约束要提前设计好，否则被删掉的那一行会一直占着那个业务键。</li>
+    </ul>
+
+    <p>这三条说的是同一件事的两面：唯一性要守，但唯一性和身份要分开。把唯一性交给唯一约束，把身份交给一个不会变的主键，两者各归各位，后面无论改手机号还是删了重建，都不会牵动整张表。</p>
+
+    <h3>2.3 唯一约束与 NULL</h3>
+
+    <p>MySQL 和 PostgreSQL 的唯一索引都允许多个 NULL。这一条经常和人脑里的直觉相反：直觉是「唯一就是只能有一行」，实际上两行都是 NULL 时并不冲突。</p>
+
+    <pre><code>-- 多个 NULL 不冲突，可能不符合业务预期
+UNIQUE KEY uk_email (email)</code></pre>
+
+    <p>也就是说，「每个用户的邮箱唯一」这条规则，在 email 可空的时候并没有被真正守住。处理方式有四种：</p>
+
+    <ul>
+      <li><code>NOT NULL</code> 加默认值（空串或 0）；</li>
+      <li>生成列加唯一索引；</li>
+      <li>PostgreSQL 的部分唯一索引，加 <code>WHERE deleted_at IS NULL</code>；</li>
+      <li>让删除标记参与唯一键。</li>
+    </ul>
+
+    <p>选哪一种，取决于「空值在业务上意味着什么」。如果空值本身是合法状态（用户还没填），就用生成列或部分唯一索引，只在有值时才约束；如果空值只是「当初没想好默认值」，那就 <code>NOT NULL</code> 加默认值，把三值逻辑减回两值。两种做法成本差不多，但选错了会在数据里留下一批永远解释不清的空。</p>
+
+    <h3>2.4 联合唯一</h3>
+
+    <p>多租户和多维度唯一的场景，唯一约束要写成联合的：</p>
+
+    <pre><code>UNIQUE KEY uk_tenant_code (tenant_id, code)</code></pre>
+
+    <p>顺序要与查询和业务一致，<code>tenant_id</code> 通常放最前。这不只是命名习惯——唯一索引同时也是一个索引，前缀决定了它能被哪些查询用上。把 tenant_id 放在后面，唯一性照样成立，但这个索引对「按租户查」的查询毫无用处，等于白建一棵树。</p>
+
+    <h2>三、字段与类型</h2>
+
+    <p>类型选错是最难改的一类错误，因为它不报错。字段宽了没人抱怨，精度丢了要等到对账才发现，时间存成字符串要到跨时区排序才暴露。所以这一节讲的几乎都是「不报错的错」——它们不会让测试变红，只会在半年后变成一次数据订正。</p>
+
+    <h3>3.1 数值</h3>
+
+    <table>
+      <thead>
+        <tr><th>类型</th><th>用途</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>TINYINT</code></td><td>状态、布尔</td><td>范围 -128~127；无符号 0~255</td></tr>
+        <tr><td><code>INT</code></td><td>普通计数</td><td>21 亿上限，大表可能溢出</td></tr>
+        <tr><td><code>BIGINT</code></td><td>ID、大计数</td><td>主键首选</td></tr>
+        <tr><td><code>DECIMAL(p,s)</code></td><td>金额、精确小数</td><td>不用 FLOAT / DOUBLE</td></tr>
+        <tr><td><code>DOUBLE</code></td><td>科学计算</td><td>不用于金额</td></tr>
+      </tbody>
+    </table>
+
+    <p>金额要单独说：</p>
+
+    <pre><code>amount DECIMAL(18,2) NOT NULL,
+currency CHAR(3) NOT NULL</code></pre>
+
+    <p>或者统一用最小货币单位（分）存 <code>BIGINT</code>，把小数彻底避开。两种做法都行，关键是不要在同一个系统里混着用——混用之后，每一处金额计算都要先问一遍「这个字段是元还是分」。</p>
+
+    <p><code>DECIMAL(18,2)</code> 表示 18 位总长度、2 位小数，整数部分 16 位，对大多数业务够用。但币种必须单独一列：把币种塞进金额字段、或者默认「都是同一种货币」，在业务出海那天会变成一次全表订正。</p>
+
+    <h3>3.2 时间</h3>
+
+    <pre><code>created_at DATETIME(3) NOT NULL,
+updated_at DATETIME(3) NOT NULL</code></pre>
+
+    <ul>
+      <li>存 UTC，展示时转换；</li>
+      <li><code>DATETIME</code> 不带时区，<code>TIMESTAMP</code> 受会话时区影响；</li>
+      <li>需要毫秒就用 <code>(3)</code>；</li>
+      <li>不要用字符串存时间。</li>
+    </ul>
+
+    <p>字符串存时间看起来只是「多占一点存储」，实际代价是排序、范围查询、时区转换和比较全部退化：数据库把它当文本，「大于」和 <code>BETWEEN</code> 就变成了按字典序比较。这类错误在开发阶段几乎看不出来，因为测试数据的时间格式通常是齐整的。</p>
+
+    <h3>3.3 字符串</h3>
+
+    <table>
+      <thead>
+        <tr><th>类型</th><th>用途</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>VARCHAR(n)</code></td><td>有上限的文本</td><td>按实际长度，不要全 255</td></tr>
+        <tr><td><code>TEXT</code></td><td>长文本</td><td>可能行外存储，索引需前缀</td></tr>
+        <tr><td><code>CHAR(n)</code></td><td>定长</td><td>编码、哈希</td></tr>
+        <tr><td><code>JSON</code></td><td>稀疏或多变结构</td><td>不要用于高频查询字段</td></tr>
+      </tbody>
+    </table>
+
+    <ul>
+      <li>统一 <code>utf8mb4</code>；</li>
+      <li>长度上限是字符数，不是字节数；</li>
+      <li>大字段拆表或放对象存储，避免主表页太大。</li>
+    </ul>
+
+    <p>「不要全 255」这条被违反得最多，因为它不带来任何可见的坏处——直到建联合索引时才发现，几个 255 的列凑在一起，索引长度直接超限。而字符数和字节数的区别，在存中文和表情时会变成一个真实的截断问题。</p>
+
+    <h3>3.4 枚举与状态</h3>
+
+    <pre><code>status TINYINT NOT NULL COMMENT '1待支付 2已支付 3已取消'</code></pre>
+
+    <ul>
+      <li>用数值或短字符串，配注释或字典表；</li>
+      <li>MySQL 的 <code>ENUM</code> 改值麻烦，不推荐；</li>
+      <li>状态机要有合法的迁移定义，不要只存一个 int。</li>
+    </ul>
+
+    <p>最后一条是重点。状态字段的光有值不够，还要有「从哪个状态能到哪个状态」的显式定义。没有这层定义，每加一个新状态码，都要重新考古一遍「这个值能不能从那个值直接跳过来」，而考古的结论通常没人记得住。</p>
+
+    <h3>3.5 JSON</h3>
+
+    <p><strong>适合</strong>扩展属性、稀疏字段、第三方原始报文。</p>
+
+    <p><strong>不适合</strong>高频过滤、排序、join 的字段，也不适合需要强约束的核心字段。</p>
+
+    <ul>
+      <li>MySQL 5.7 以上用 <code>JSON</code>，PostgreSQL 用 <code>JSONB</code>；</li>
+      <li>高频查询字段抽成生成列再加索引；</li>
+      <li>JSON 内部也要有版本与校验。</li>
+    </ul>
+
+    <p>判断一个字段该不该放进 JSON，有一条简单的问法：它会不会被拿来当查询条件。会，就说明它是结构，不是扩展——结构放在 JSON 里，索引、约束、类型检查三样全部失效，等于把数据库降级成了一个键值存储。</p>
+
+    <h3>3.6 NULL</h3>
+
+    <ul>
+      <li>NULL 表示「未知」，不是空串，也不是 0；</li>
+      <li>尽量 <code>NOT NULL</code> 加默认值，减少三值逻辑；</li>
+      <li>唯一索引和索引统计对 NULL 有特殊行为；</li>
+      <li>业务上要区分「没有」和「不知道」。</li>
+    </ul>
+
+    <p>第四点是前三点背后的理由。如果业务上「没有」和「不知道」是两件事，那一个 NULL 就承载不了两种语义，必须在结构上把它们分开；如果它们本来是一件事，那默认值就够了，留着可空只是给三值逻辑留了一个入口。</p>
+
+    <h2>四、约束：数据库管什么，应用管什么</h2>
+
+    <p>这是全篇里唯一一张会直接影响线上事故率的表。同一份数据，可以只由应用守，也可以由数据库一起守；守在哪一层，决定了「出现第二个写入方」时它还成不成立。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 400" role="img" aria-label="约束的三个层次：应用层校验、数据库基础约束、唯一索引与生成列">
+        <text x="40" y="28" font-size="12" fill="#2c3e50">同一份数据，三层守它；越往上，越不依赖写入方自觉</text>
+
+        <line x1="96" y1="352" x2="96" y2="78" stroke="#c9cfd8" stroke-width="1.2" marker-end="url(#arrowUp)"/>
+        <text x="112" y="366" font-size="9" fill="#8a9199">箭头方向 = 越来越难绕过</text>
+
+        <rect x="140" y="66" width="700" height="80" rx="4" fill="#eef7f1" stroke="#3f9a63" stroke-width="1.8"/>
+        <text x="164" y="92" font-size="10.5" fill="#3f9a63">第三层 · 唯一索引与生成列</text>
+        <text x="164" y="114" font-size="8.8" fill="#5a6068">UNIQUE(tenant_id, code)、UNIQUE(biz_type, biz_id)、生成列 + 唯一索引</text>
+        <text x="164" y="134" font-size="8.8" fill="#3f9a63">并发下也成立：没有「先查再写」的窗口，规则被写进了结构</text>
+        <text x="820" y="92" text-anchor="end" font-size="9" fill="#3f9a63">不可绕过</text>
+
+        <rect x="140" y="166" width="700" height="80" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="164" y="192" font-size="10.5" fill="#5a6068">第二层 · 数据库基础约束</text>
+        <text x="164" y="214" font-size="8.8" fill="#8a9199">NOT NULL、DEFAULT、CHECK、外键</text>
+        <text x="164" y="234" font-size="8.8" fill="#5a6068">任何写入方都受管：脚本、后台、别的服务，绕过应用也绕不过它</text>
+        <text x="820" y="192" text-anchor="end" font-size="9" fill="#8a9199">受管但不完备</text>
+
+        <rect x="140" y="266" width="700" height="80" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="164" y="292" font-size="10.5" fill="#b06a6a">第一层 · 应用层校验</text>
+        <text x="164" y="314" font-size="8.8" fill="#8a9199">表单校验、Service 校验、状态机迁移</text>
+        <text x="164" y="334" font-size="8.8" fill="#b06a6a">只对「走过这段代码」的写入有效：补数据、修脚本、跨服务直连都会绕过它</text>
+        <text x="820" y="292" text-anchor="end" font-size="9" fill="#b06a6a">最先失守</text>
+
+        <text x="40" y="384" font-size="10" fill="#8a9199">三层是叠加关系，不是三选一；唯一必须留在应用层的是状态迁移——数据库能保证值合法，保证不了值的顺序合法。</text>
+
+        <defs>
+          <marker id="arrowUp" markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#c9cfd8"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>应用层校验最先失守，唯一索引最难绕过</figcaption>
+    </figure>
+
+    <table>
+      <thead>
+        <tr><th>约束</th><th>数据库</th><th>应用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>主键 / 唯一</td><td>必须</td><td>辅助校验</td></tr>
+        <tr><td>非空</td><td>核心字段</td><td>表单校验</td></tr>
+        <tr><td>外键</td><td>视情况</td><td>分片或高并发常放应用</td></tr>
+        <tr><td><code>CHECK</code></td><td>简单规则</td><td>复杂业务规则</td></tr>
+        <tr><td>默认值</td><td>由数据库给</td><td>显式赋值</td></tr>
+        <tr><td>状态迁移</td><td>不做</td><td>状态机</td></tr>
+      </tbody>
+    </table>
+
+    <p>表里唯一在数据库一列「不做」的是状态迁移。这不是疏漏，而是能力边界：状态迁移本质上是「值之间的顺序关系」，而数据库约束只能约束单个值或同一行内的组合，没法表达「这个状态只能从那个状态过来」。所以状态机必须留在应用层——这也解释了为什么状态字段光有一个 int 不够，还要有显式的迁移定义。</p>
+
+    <p>反过来读这张表也有用：凡是「应用做、数据库也做」的那几行，说明它是双保险，可以放心地去写；凡是只有一边的，就要知道另一边缺了会怎样。</p>
+
+    <h3>4.1 外键</h3>
+
+    <p><strong>优点</strong>很直接：一致性由数据库保证，应用写错了也插不进去。</p>
+
+    <p><strong>代价</strong>也很具体：分库分表、高并发写入、级联删除，这三件事都会让外键从保险变成负担。</p>
+
+    <pre><code>单体 / 中小系统：可以用
+分片 / 高写入 / 跨服务：应用层保证 + 定期对账</code></pre>
+
+    <p>注意第二行的措辞是「应用层保证加定期对账」，不是「不要外键」。去掉外键之后，一致性责任并没有消失，只是从数据库挪到了应用——那就必须补一个对账机制来接住它。否则等于把问题从「写入时拦住」换成了「事后不知道有没有错」。</p>
+
+    <h3>4.2 级联</h3>
+
+    <p><code>ON DELETE CASCADE</code> 用起来很方便，一条删除语句能连带清掉所有子记录。但：</p>
+
+    <ul>
+      <li>删除会放大，可能锁住很多行；</li>
+      <li>误删之后很难恢复；</li>
+      <li>分片之后跨库不生效。</li>
+    </ul>
+
+    <p><strong>核心业务慎用级联，用显式删除或软删除加对账。</strong>原因是级联删除的影响面在执行前看不见：删一行会连带删多少行，取决于当时的数据，而不是取决于你写的那句语句。这种「代价由数据决定、不由代码决定」的操作，在核心业务里应该尽量避免。</p>
+
+    <h2>五、索引设计</h2>
+
+    <p>索引的直觉是「查得慢就加索引」，而这个直觉只看到了收益的一侧。</p>
+
+    <h3>5.1 索引不是越多越好</h3>
+
+    <pre><code>每个索引都增加写入成本、存储、优化器选择成本</code></pre>
+
+    <p>原则有四条：</p>
+
+    <ul>
+      <li>按查询建索引，不按字段建；</li>
+      <li>联合索引覆盖高频查询；</li>
+      <li>区分度高的列靠前；</li>
+      <li>避免重复索引，注意最左前缀。</li>
+    </ul>
+
+    <p>最后一条最容易被违反：给 <code>(tenant_id)</code> 建了一个索引，又给 <code>(tenant_id, status)</code> 建了一个，前者其实是后者的前缀，完全多余。这种重复索引不会报错，只会让每一次写入多维护一棵用不上的树，而这种损耗在监控里几乎永远看不到。</p>
+
+    <h3>5.2 联合索引顺序</h3>
+
+    <pre><code>等值条件 → 排序字段 → 范围条件</code></pre>
+
+    <p>例：</p>
+
+    <pre><code>-- 查询：tenant_id = ? AND status = ? ORDER BY created_at DESC
+INDEX idx_tenant_status_time (tenant_id, status, created_at)</code></pre>
+
+    <p>范围条件为什么必须放最后：一旦某一列走了范围，它后面的列就无法再用索引定位，只能逐行过滤。所以「等值、排序、范围」这个顺序不是风格偏好，是 B+ 树的工作方式决定的——换个顺序，索引还在，排序能力却没了。</p>
+
+    <h3>5.3 覆盖索引</h3>
+
+    <p>查询需要的列都在索引里，就不用回表：</p>
+
+    <pre><code>INDEX idx_cover (tenant_id, status, created_at, id)</code></pre>
+
+    <p>代价是索引变大、写入变慢。所以覆盖索引适合那些「高频且列少」的查询，不适合拿来兜底所有查询——把 select 的每一列都塞进索引，最后得到一个和表一样大的索引，写入成本翻倍而收益只出现在少数几条语句上。</p>
+
+    <h3>5.4 前缀索引</h3>
+
+    <p>长字符串用前缀索引：</p>
+
+    <pre><code>INDEX idx_email_prefix (email(20))</code></pre>
+
+    <ul>
+      <li>省空间，但区分度可能不足；</li>
+      <li>不能用于覆盖索引，也不能用于排序。</li>
+    </ul>
+
+    <p>两点合起来说：前缀索引换的是空间，代价是「不精确」。它只能证明前 20 个字符相等，所以回表之后还要再比较一次；而排序和覆盖都需要完整值，它天然做不到。用之前最好先看一眼前缀的区分度，太低的拿出来等于没建。</p>
+
+    <h3>5.5 MySQL 与 PostgreSQL 的差异</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>MySQL</th><th>PostgreSQL</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>部分索引</td><td>不支持（可用生成列绕过）</td><td><code>WHERE</code> 部分索引</td></tr>
+        <tr><td>表达式索引</td><td>8.0 支持函数索引</td><td>支持</td></tr>
+        <tr><td>覆盖索引</td><td>二级索引自带主键</td><td><code>INCLUDE</code></td></tr>
+        <tr><td>倒序 / NULL 排序</td><td>有限</td><td>灵活</td></tr>
+        <tr><td>JSON 索引</td><td>生成列</td><td>GIN / JSONB</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表的用处不是选型，是提醒：同一条设计意图，在两个引擎里的落地方式不一样。MySQL 没有部分索引，就得用生成列模拟；PostgreSQL 没有「二级索引自带主键」这回事，覆盖索引要靠 <code>INCLUDE</code> 显式写。照搬另一边的写法，通常不会报错，只是没达到目的。</p>
+
+    <h2>六、关系建模</h2>
+
+    <p>关系建模的每一种形态都有对应的取舍，而拿同一种写法处理所有关系，通常就是反模式的起点。六种关系，一种一种看。</p>
+
+    <h3>6.1 一对一</h3>
+
+    <pre><code>用户 + 用户详情
+订单 + 订单扩展</code></pre>
+
+    <ul>
+      <li>共享主键，或用唯一外键；</li>
+      <li>拆表的理由通常是：字段很少用、有大字段、需要权限隔离。</li>
+    </ul>
+
+    <p>一对一拆表的判断标准不是「字段多」，而是「访问模式不同」。如果两张表总是一起读，拆开只会多一次 join；如果大字段只在详情页才读，拆开就能让主表的页更小、缓存更有效。</p>
+
+    <h3>6.2 一对多</h3>
+
+    <pre><code>订单 → 订单明细
+商家 → 商品</code></pre>
+
+    <ul>
+      <li>子表带父 ID，并给它建索引；</li>
+      <li>聚合根内的子表尽量同库同分片；</li>
+      <li>避免「父表存子 ID 列表」。</li>
+    </ul>
+
+    <p>最后一条是这一节最贵的一条。父表存子 ID 列表，看起来省了一张表，实际上把唯一、外键、索引、分页四样一起丢掉了；而且列表一长，更新就变成读改写整行，并发下必然互相覆盖。</p>
+
+    <h3>6.3 多对多</h3>
+
+    <pre><code>用户 ↔ 角色
+商品 ↔ 标签</code></pre>
+
+    <ul>
+      <li>中间表加联合唯一；</li>
+      <li>中间表可以带业务字段（时间、状态）；</li>
+      <li>不要用逗号分隔 ID。</li>
+    </ul>
+
+    <p>中间表之所以值得单独存在，正是因为它能承载「关系本身有属性」这件事：什么时候绑定的、谁绑的、当前是否生效。用逗号分隔的 ID 串则把这个位置彻底抹掉，再想加一个绑定时间，就只能改结构。</p>
+
+    <h3>6.4 树形</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>查子树</th><th>插入 / 移动</th><th>适用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>邻接表 <code>parent_id</code></td><td>递归或逐层</td><td>快</td><td>评论、组织</td></tr>
+        <tr><td>路径枚举 <code>path</code></td><td><code>LIKE</code></td><td>移动贵</td><td>目录</td></tr>
+        <tr><td>闭包表</td><td>JOIN</td><td>O(深度)</td><td>任意层级、频繁移动</td></tr>
+        <tr><td>嵌套集</td><td>范围</td><td>移动很贵</td><td>读多写少</td></tr>
+      </tbody>
+    </table>
+
+    <p>四种方案的取舍轴是同一条：读的代价和写的代价此消彼长。邻接表写最便宜、读最贵；嵌套集反过来。而评论通常两层就够，不必做成无限树——这一条比选哪种方案更省事。</p>
+
+    <h3>6.5 多态关联</h3>
+
+    <pre><code>target_type + target_id</code></pre>
+
+    <ul>
+      <li>简单，但无法用外键约束；</li>
+      <li>查询必须带上 type；</li>
+      <li>类型多、差异大时，拆表可能更好。</li>
+    </ul>
+
+    <p>多态关联真正的成本在约束一侧：数据库不知道 target_id 指向哪张表，所以既不能建外键，也没法保证它指向的行还在。用它的前提是接受这个代价，并且用对账或清理任务补上。</p>
+
+    <h3>6.6 EAV 反模式</h3>
+
+    <pre><code>entity_id, attribute_name, attribute_value</code></pre>
+
+    <ul>
+      <li>灵活，但查询、类型、约束、索引全都难；</li>
+      <li>只适合真正的动态属性，不要拿它当万能表。</li>
+    </ul>
+
+    <p>EAV 的问题是它把「结构」变成了「数据」，而数据库的多数能力都是围绕结构设计的。它适合的属性有一个共同特征：真的没有人按它查询。一旦有人要「找出所有颜色是红色的商品」，EAV 就必须全表扫，而这一条查询通常会在上线三个月内出现。</p>
+
+    <h2>七、反范式：冗余、宽表、汇总</h2>
+
+    <p>范式化的目标是消除冗余，反范式的目标是消除 join。两者不是对立的设计观，而是同一组成本在不同数据量下的不同答案。</p>
+
+    <h3>7.1 什么时候冗余</h3>
+
+    <ul>
+      <li>读多写少；</li>
+      <li>关联查询成本高；</li>
+      <li>跨库或跨服务，物理上无法 join；</li>
+      <li>历史快照，比如下单时的价格和地址。</li>
+    </ul>
+
+    <p>第四条和前三条性质不同：前三条是为了性能主动冗余，第四条是业务本身要求「留存当时的值」。快照字段严格来说不是冗余，它是事实——商品改价之后，订单里的价格不应该跟着变，这不是一致性问题，而是语义问题。</p>
+
+    <h3>7.2 冗余的代价</h3>
+
+    <ul>
+      <li>写放大：一处更新，多处同步；</li>
+      <li>一致性：要靠事务、消息或对账来维持；</li>
+      <li>存储：同一份数据存了多份。</li>
+    </ul>
+
+    <p>三条里真正难的是第二条。写放大和存储是线性的成本，可以估算；一致性不是——它会在某一次同步失败之后变成一笔长期挂账，而且发现得越晚，订正越贵。</p>
+
+    <h3>7.3 一致性手段</h3>
+
+    <table>
+      <thead>
+        <tr><th>手段</th><th>适用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>同库事务</td><td>强一致，简单</td></tr>
+        <tr><td>消息或 outbox</td><td>跨库、跨服务的最终一致</td></tr>
+        <tr><td>定时对账</td><td>兜底</td></tr>
+        <tr><td>版本号</td><td>防覆盖</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>冗余字段要写清「谁是源、谁是副本、怎么修」。</strong>这三件事写不清，冗余就会在半年后变成「两边不一样、也没人知道该信哪边」。而对账之所以放在「兜底」这一行，是因为它不解决问题，只负责让问题被看见。</p>
+
+    <h3>7.4 汇总表</h3>
+
+    <pre><code>订单日汇总、商家销售额、用户计数</code></pre>
+
+    <ul>
+      <li>读得快，但更新有延迟；</li>
+      <li>需要重算与校准；</li>
+      <li>不要用汇总表替代明细账。</li>
+    </ul>
+
+    <p>最后一条是原则性的：汇总表是从明细推导出来的结果，推导过程可能出错、可能漏、可能因为口径变更而失准。一旦有人拿汇总表当账本，就再也无法回答「这个数字是怎么来的」——而这个问题在对账时一定会被问到。</p>
+
+    <h2>八、多租户</h2>
+
+    <p>多租户的核心问题不是「怎么存」，是「隔离到什么程度」。隔离越强，成本越高，所以这张表本质上是一张成本表。</p>
+
+    <h3>8.1 三种隔离</h3>
+
+    <table>
+      <thead>
+        <tr><th>模式</th><th>隔离</th><th>成本</th><th>适用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>共享表 + <code>tenant_id</code></td><td>低</td><td>低</td><td>中小租户</td></tr>
+        <tr><td>独立 schema</td><td>中</td><td>中</td><td>中大租户</td></tr>
+        <tr><td>独立库</td><td>高</td><td>高</td><td>强隔离、合规要求</td></tr>
+      </tbody>
+    </table>
+
+    <p>三种模式常常同时存在于一个系统里：绝大多数租户共享表，少数大租户独立库。这种混合不是妥协，而是成本与隔离的排序结果——把所有租户都独立建库，运维成本会先撑不住。</p>
+
+    <h3>8.2 共享表要点</h3>
+
+    <pre><code>tenant_id BIGINT NOT NULL,
+UNIQUE KEY uk_tenant_biz (tenant_id, biz_key),
+INDEX idx_tenant_status (tenant_id, status)</code></pre>
+
+    <ul>
+      <li>每张业务表都带 <code>tenant_id</code>；</li>
+      <li>唯一键和索引以 tenant 开头；</li>
+      <li>查询必须带 tenant，防越权；</li>
+      <li>大租户可能成为热点，考虑分片或独立库。</li>
+    </ul>
+
+    <p>为什么唯一键必须以 tenant 开头：同一个业务编码在不同租户里可以重复，所以唯一性的单位是「租户内的唯一」，而不是全局唯一。写反了会得到一张全局唯一表——功能上线时看不出来，等到第二个租户用了同一个编码，才变成一次无法回滚的冲突。</p>
+
+    <h3>8.3 防越权</h3>
+
+    <ul>
+      <li>数据访问层强制拼 tenant；</li>
+      <li>数据库行级安全（PostgreSQL 的 RLS）可选；</li>
+      <li>审计跨租户访问。</li>
+    </ul>
+
+    <p>第一条的关键词是「强制」，不是「记得」。只要有一处查询忘了带 tenant，就会出现一次跨租户读取，而这种漏洞在测试里几乎不可能被自然发现——它需要的是一条「拿 A 租户的身份查 B 租户的数据」的用例。</p>
+
+    <h2>九、分片键与扩展性</h2>
+
+    <p>分片键是这套设计里最难事后修改的一个决定，因为它决定了数据放在哪里，而数据的物理位置不像索引那样可以重建。</p>
+
+    <h3>9.1 选择判据</h3>
+
+    <ul>
+      <li>高基数：分得开；</li>
+      <li>分布均匀：不倾斜；</li>
+      <li>查询局部性：常用查询带分片键；</li>
+      <li>写入均匀：不产生热点。</li>
+    </ul>
+
+    <p>四条里最容易只满足前两条。高基数且均匀的键很容易找到，但数据放得再均匀，如果常用查询不带这个键，每次查询都要广播到所有分片，均匀就失去了意义。</p>
+
+    <h3>9.2 常见选择</h3>
+
+    <table>
+      <thead>
+        <tr><th>分片键</th><th>优点</th><th>风险</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>user_id</code></td><td>用户维度查询局部</td><td>大 V 热点</td></tr>
+        <tr><td><code>order_id</code></td><td>订单查询局部</td><td>商家维度跨片</td></tr>
+        <tr><td><code>tenant_id</code></td><td>租户隔离</td><td>大租户热点</td></tr>
+        <tr><td>时间</td><td>冷热分离</td><td>当前时间段热点</td></tr>
+        <tr><td>hash</td><td>均匀</td><td>范围查询跨片</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表里没有一行是「全对」的，每一行都在用某一类热点或跨片换取另一类查询的局部性。所以选分片键之前要先回答：核心查询是哪一类，次要查询能不能接受跨片。</p>
+
+    <h3>9.3 跨片查询</h3>
+
+    <ul>
+      <li>尽量让核心查询带分片键；</li>
+      <li>异构索引表，按另一个维度建；</li>
+      <li>搜索或数仓承接复杂查询；</li>
+      <li>避免跨片 join 与聚合。</li>
+    </ul>
+
+    <p>四条合起来是同一个策略：把「不能跨片」这个约束往上推，推到查询入口为止。核心查询保证带键，次要维度用异构表复制一份，复杂的分析型查询交给另一套系统——而不是让主库在某一次跨片聚合上耗尽资源。</p>
+
+    <h2>十、审计字段、软删除与生命周期</h2>
+
+    <p>这一节讲的是「表建好之后还会发生什么」。大部分线上问题不是建表那天埋下的，而是运行两年之后、表里堆了几千万行、有人要删一行数据时才出现的。</p>
+
+    <h3>10.1 审计字段</h3>
+
+    <pre><code>created_at DATETIME(3) NOT NULL,
+updated_at DATETIME(3) NOT NULL,
+created_by BIGINT,
+updated_by BIGINT,
+version BIGINT NOT NULL DEFAULT 0</code></pre>
+
+    <ul>
+      <li>谁改的、何时改的；</li>
+      <li><code>version</code> 用来做乐观锁；</li>
+      <li>关键表另加变更流水或审计表。</li>
+    </ul>
+
+    <p>审计字段的价值在出问题之后才显现，所以它总被当成「可以后加」。但后加审计字段意味着历史数据没有这部分信息——而恰恰是那些历史数据，最需要解释「当初到底发生了什么」。</p>
+
+    <h3>10.2 软删除</h3>
+
+    <pre><code>deleted_at DATETIME(3) NULL</code></pre>
+
+    <p>软删除会带来三个问题：</p>
+
+    <ul>
+      <li>唯一键冲突：删除之后无法用同一个业务键重建；</li>
+      <li>查询到处要带 <code>deleted_at IS NULL</code>，漏一处就多一批数据；</li>
+      <li>数据持续膨胀，删除的语义其实是「永久的积压」。</li>
+    </ul>
+
+    <p>对应的处理：</p>
+
+    <ul>
+      <li>唯一键带上删除标记或版本；</li>
+      <li>视图或数据访问层默认过滤；</li>
+      <li>定期归档。</li>
+    </ul>
+
+    <p>三条处理对应三个问题，第一条最容易被忽略，因为它只在「删除后重建」这个具体场景里才暴露。而第三条最容易被推迟，因为归档不急——直到某一天一次全表查询突然超时。</p>
+
+    <h3>10.3 生命周期</h3>
+
+    <pre><code>热数据：在线库
+温数据：归档表 / 分区
+冷数据：对象存储 / 数仓</code></pre>
+
+    <p>按时间分区或归档，不要让主表无限涨。这条原则的技术含义是「让常用数据保持在小的热区里」，业务含义是「同意旧数据变慢」——后者需要业务方一起确认，否则归档之后总有人来问「为什么查去年的订单这么慢」。</p>
+
+    <h2>十一、Schema 演进：expand-contract</h2>
+
+    <p>这一节是全篇最「上线之后才知道重要」的一节。表建错了可以改，但改的方式本身有风险，而风险的大小取决于你走的是哪条路径。</p>
+
+    <pre><code>① 加新列 / 新表（可空或带默认）
+② 双写新旧
+③ 回填历史
+④ 切读新列
+⑤ 观察 / 对账
+⑥ 删除旧列 / 旧表</code></pre>
+
+    <h3>11.1 原则</h3>
+
+    <pre><code>先加后用：新列可空或有默认，旧代码不受影响
+双写过渡：新旧结构同时写
+回填分批：避免长事务与长锁
+切读验证：对比新旧结果
+最后清理：确认无旧代码再删</code></pre>
+
+    <p>五条串起来是一条时间轴，而不是五个可以自由排序的选项。每一步都为下一步创造条件：没有双写，回填出来的数据下一次写入就会脏；没有切读验证，删除旧列就是一次没有证据的赌博。顺序错了，流程看起来一样走完，风险却全压在最后一步。</p>
+
+    <h3>11.2 在线 DDL</h3>
+
+    <ul>
+      <li>大表的变更语句可能锁表，也可能造成复制延迟；</li>
+      <li>用在线 DDL 工具，或者放在低峰期；</li>
+      <li>加索引同样要评估 IO 与锁；</li>
+      <li>删列、删表不可逆，放在最后做。</li>
+    </ul>
+
+    <p>第二条的措辞是「或者」，因为「工具」和「低峰期」解决的是不同问题：工具解决锁的问题，低峰期解决影响面的问题。两者都不做，一次变更就可能在写入高峰上停住整张表。</p>
+
+    <h3>11.3 兼容窗口</h3>
+
+    <pre><code>旧代码 + 新结构
+新代码 + 旧结构
+新代码 + 新结构</code></pre>
+
+    <p>滚动发布期间，这三种组合都可能同时出现，所以 Schema 必须同时兼容它们。这也是「代码和表一起上线」不可能做到的原因：发布不是一瞬间完成的，而是逐台替换，中间那段时间里两种代码都在跑，而只有一个库。</p>
+
+    <h2>十二、典型业务表模式</h2>
+
+    <p>这一节不是模板库，是几个被反复验证过的取舍。照抄结构的意义不大，值得带走的是「为什么这么设计」那一两句。</p>
+
+    <h3>12.1 订单</h3>
+
+    <pre><code>orders (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  order_no VARCHAR(32) NOT NULL,
+  user_id BIGINT NOT NULL,
+  status TINYINT NOT NULL,
+  total_amount DECIMAL(18,2) NOT NULL,
+  currency CHAR(3) NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  UNIQUE KEY uk_tenant_order_no (tenant_id, order_no),
+  INDEX idx_user_time (user_id, created_at),
+  INDEX idx_tenant_status_time (tenant_id, status, created_at)
+)
+
+order_items (
+  id BIGINT PRIMARY KEY,
+  order_id BIGINT NOT NULL,
+  sku_id BIGINT NOT NULL,
+  sku_name VARCHAR(128) NOT NULL,   -- 下单快照
+  price DECIMAL(18,2) NOT NULL,     -- 下单快照
+  quantity INT NOT NULL,
+  INDEX idx_order (order_id)
+)</code></pre>
+
+    <p>要点四条：</p>
+
+    <ul>
+      <li>订单与明细同分片；</li>
+      <li>价格、名称存快照，不依赖商品表的当前值；</li>
+      <li>金额与币种分开；</li>
+      <li>状态机加幂等键。</li>
+    </ul>
+
+    <p>第二条是这张表最重要的地方。明细里存 <code>sku_name</code> 和 <code>price</code>，看起来是冗余，实际上是把「下单那一刻的事实」固定下来：商品改名或调价之后，历史订单显示的仍然是当时买的东西和当时的价格。少了这两个字段，订单就没有了可解释的历史。</p>
+
+    <h3>12.2 账本</h3>
+
+    <pre><code>ledger_entry (
+  id BIGINT PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  account_id BIGINT NOT NULL,
+  direction TINYINT NOT NULL,       -- 借 / 贷
+  amount DECIMAL(18,2) NOT NULL,
+  currency CHAR(3) NOT NULL,
+  biz_type VARCHAR(32) NOT NULL,
+  biz_id VARCHAR(64) NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  UNIQUE KEY uk_idem (tenant_id, biz_type, biz_id)
+)</code></pre>
+
+    <ul>
+      <li>只追加，不更新；</li>
+      <li>借贷平衡；</li>
+      <li>幂等键防重复；</li>
+      <li>对账按 <code>biz_id</code>。</li>
+    </ul>
+
+    <p>「只追加，不更新」是账本之所以能当账本的原因。余额是由流水推导出来的结果，而不是一个被反复改写的字段；一旦允许更新，任何一次改写都会让历史失去可追溯性，也就无法再做核对。幂等键放在业务维度而不是请求维度，是为了让「同一笔业务被重复提交」也能被同一层挡住。</p>
+
+    <h3>12.3 消息表与 outbox</h3>
+
+    <pre><code>outbox (
+  id BIGINT PRIMARY KEY,
+  aggregate_type VARCHAR(64),
+  aggregate_id VARCHAR(64),
+  event_type VARCHAR(64),
+  payload JSON,
+  status TINYINT,
+  created_at DATETIME(3),
+  INDEX idx_status_time (status, created_at)
+)</code></pre>
+
+    <ul>
+      <li>与业务数据在同一事务里写入；</li>
+      <li>后台投递加重试；</li>
+      <li>消费端幂等。</li>
+    </ul>
+
+    <p>第一条是这个模式的全部价值所在：消息和业务数据同事务落库，就不会出现「业务写成功、消息发失败」这个经典裂缝。第二条和第三条是它的代价——既然消息先落库，就必须有人负责把它送出去，而且要接受「至少一次」的投递语义。</p>
+
+    <h3>12.4 幂等表</h3>
+
+    <pre><code>idempotency (
+  idempotency_key VARCHAR(128) PRIMARY KEY,
+  request_hash CHAR(64),
+  response JSON,
+  status TINYINT,
+  expires_at DATETIME(3)
+)</code></pre>
+
+    <ul>
+      <li>唯一键防重复；</li>
+      <li>存响应，重复请求直接返回；</li>
+      <li>有 TTL 或归档。</li>
+    </ul>
+
+    <p>三条里第二条决定了它有没有用：只记 key 不记响应，重复请求只能被拒绝，调用方拿不到原来的结果，于是问题从「重复执行」变成了「调用方不知道结果」。而 TTL 不是可选项——这张表的增长速度跟请求量成正比，没有过期策略的表最终会变成新的负担。</p>
+
+    <h3>12.5 标签</h3>
+
+    <pre><code>tags (id, name, UNIQUE(name))
+entity_tags (entity_type, entity_id, tag_id, PRIMARY KEY(entity_type, entity_id, tag_id))</code></pre>
+
+    <p>不要用 <code>tags = 'a,b,c'</code> 这种写法。它在演示里很省事，在真实系统里会同时丢掉四样东西：按标签反查、标签去重、标签计数、以及标签本身的元信息。</p>
+
+    <h2>十三、反模式清单</h2>
+
+    <p>下面这十五条不是在说「这样写会报错」，它们几乎都能跑起来、都能通过功能测试。列在这里，是因为它们都会在运行一段时间之后变成同一类成本：改不动、查不快、或者对不上。</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>反模式</th><th>问题</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>EAV 万能表</td><td>查询、约束、索引都难</td></tr>
+        <tr><td>2</td><td>逗号分隔 ID</td><td>无法 join、索引、约束</td></tr>
+        <tr><td>3</td><td>FLOAT / DOUBLE 存金额</td><td>精度丢失</td></tr>
+        <tr><td>4</td><td>随机 UUID 主键</td><td>页分裂、写放大</td></tr>
+        <tr><td>5</td><td>字符串存时间</td><td>排序、范围、时区都有问题</td></tr>
+        <tr><td>6</td><td>可空列唯一约束</td><td>多个 NULL 不冲突</td></tr>
+        <tr><td>7</td><td>软删除加唯一键</td><td>删除后无法重建</td></tr>
+        <tr><td>8</td><td>缺 <code>tenant_id</code></td><td>越权、无法隔离</td></tr>
+        <tr><td>9</td><td>过度索引</td><td>写入放大</td></tr>
+        <tr><td>10</td><td>大字段放主表</td><td>页变大、缓存效率低</td></tr>
+        <tr><td>11</td><td>用 ENUM 存易变状态</td><td>改值困难</td></tr>
+        <tr><td>12</td><td>无主键、无审计字段</td><td>无法定位、无法复盘</td></tr>
+        <tr><td>13</td><td>用数据库当队列</td><td>锁、轮询、清理成本</td></tr>
+        <tr><td>14</td><td>所有字段可空</td><td>数据质量差</td></tr>
+        <tr><td>15</td><td>分片键低基数</td><td>数据倾斜、热点</td></tr>
+      </tbody>
+    </table>
+
+    <p>十五条里，第 6、7、8 条属于同一类：它们都是「约束的位置放错了」，而不是「约束写错了」。第 3、4、5 条属于另一类：类型选错，且错误在数据攒起来之后才显现。剩下的几条则大多是「用错了载体」——把结构、队列、缓存该干的事，交给了表来干。</p>
+
+    <h2>十四、MySQL 与 PostgreSQL 的差异</h2>
+
+    <p>同一个设计意图，在两个引擎里的写法经常不同。下表列的九条，在跨库迁移时每一条都要重新确认。</p>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>MySQL 8.0</th><th>PostgreSQL 16</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>自增</td><td><code>AUTO_INCREMENT</code></td><td><code>GENERATED ... AS IDENTITY</code></td></tr>
+        <tr><td>布尔</td><td><code>TINYINT(1)</code></td><td><code>BOOLEAN</code></td></tr>
+        <tr><td>JSON</td><td><code>JSON</code></td><td><code>JSONB</code>（可索引）</td></tr>
+        <tr><td>部分索引</td><td>不支持</td><td>支持</td></tr>
+        <tr><td>表达式索引</td><td>函数索引</td><td>支持</td></tr>
+        <tr><td>唯一约束与 NULL</td><td>多个 NULL 不冲突</td><td>多个 NULL 不冲突</td></tr>
+        <tr><td>大小写</td><td>依赖排序规则</td><td>大小写敏感</td></tr>
+        <tr><td>事务内 DDL</td><td>隐式提交</td><td>可在事务内执行</td></tr>
+        <tr><td>分区</td><td>有限</td><td>声明式分区</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>跨库迁移时，类型、索引、事务、大小写都要重新评估。</strong>其中「事务内 DDL」和「大小写」两条最容易被低估：前者决定了迁移脚本能不能回滚，后者决定了线上那条按用户名查询的语句换库之后会不会突然查不到人。</p>
+
+    <h2>十五、表结构评审 checklist</h2>
+
+    <p>评审时按这张表过一遍，比逐条讨论「这样好不好」效率高得多。它的作用不是给出结论，而是让每一处取舍至少被问过一次。</p>
+
+    <pre><code>[ ] 每张表有主键
+[ ] 主键稳定、唯一、尽量有序
+[ ] 业务唯一键有唯一约束
+[ ] 金额用 DECIMAL 或最小单位
+[ ] 时间存 UTC，类型正确
+[ ] 字符串长度合理，字符集统一为 utf8mb4
+[ ] 核心字段 NOT NULL 加默认值
+[ ] 枚举、状态有注释或字典
+[ ] 外键策略明确（用、不用、还是应用层保证）
+[ ] 高频查询有索引，顺序正确
+[ ] 无重复索引、无冗余索引
+[ ] 多租户表有 tenant_id，唯一键带它
+[ ] 分片键的基数、分布、局部性都可接受
+[ ] 审计字段、version、软删除策略明确
+[ ] 大字段已拆表或放对象存储
+[ ] Schema 变更可走 expand-contract
+[ ] 有归档与清理策略
+[ ] 命名、注释、字符集统一</code></pre>
+
+    <p>十八条里，最后一条最像形式主义，实际最省事。命名和字符集不统一的时候，每一条查询都要重新确认「这个字段叫什么、这个比较会不会因为排序规则出问题」，而这种确认成本会随着表数量线性上涨。</p>
+
+    <h2>十六、自测</h2>
+
+    <p>能用自己的话讲清下面十二句，就算过关：</p>
+
+    <ul>
+      <li>为什么先问访问模式，再建表？</li>
+      <li>自增、雪花、UUID 主键各有什么取舍？</li>
+      <li>金额为什么不能用 FLOAT？</li>
+      <li>可空列的唯一约束有什么坑？</li>
+      <li>联合索引的顺序怎么定？</li>
+      <li>什么时候反范式？一致性靠什么保证？</li>
+      <li>多租户共享表要注意什么？</li>
+      <li>分片键怎么选？</li>
+      <li>软删除会带来哪些问题？</li>
+      <li>expand-contract 的步骤是什么？</li>
+      <li>订单表为什么要存价格快照？</li>
+      <li>账本表为什么只追加？</li>
+    </ul>
+
+    <p>这十二句里，第一句和最后两句最容易被跳过。第一句问的是顺序，它决定了后面十一个问题有没有意义——没有访问模式，其余十一条只能凭直觉回答。最后两句问的是「为什么」，而这两张表恰好是最容易被简化掉的：订单的明细常被省成关联商品表，账本的流水常被省成一个余额字段，省掉的那一刻都不报错，代价要到对账时才付。</p>
+
+    <h2>十七、附录</h2>
+
+    <h3>附录 A · 类型选择表</h3>
+
+    <table>
+      <thead>
+        <tr><th>数据</th><th>推荐</th><th>避免</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>主键</td><td><code>BIGINT</code>、有序 UUID</td><td>随机 UUID</td></tr>
+        <tr><td>金额</td><td><code>DECIMAL</code>、以分为单位的 <code>BIGINT</code></td><td>FLOAT / DOUBLE</td></tr>
+        <tr><td>时间</td><td><code>DATETIME(3)</code> 存 UTC</td><td>字符串</td></tr>
+        <tr><td>状态</td><td><code>TINYINT</code> 加注释</td><td>易变的 ENUM</td></tr>
+        <tr><td>短文本</td><td><code>VARCHAR(n)</code></td><td>一律 <code>VARCHAR(255)</code></td></tr>
+        <tr><td>长文本</td><td><code>TEXT</code> 加拆表</td><td>主表大字段</td></tr>
+        <tr><td>稀疏扩展</td><td><code>JSON</code> 加生成列</td><td>让 JSON 承接频繁查询</td></tr>
+        <tr><td>布尔</td><td><code>TINYINT</code> 或 <code>BOOLEAN</code></td><td>字符串</td></tr>
+      </tbody>
+    </table>
+
+    <h3>附录 B · 索引设计表</h3>
+
+    <table>
+      <thead>
+        <tr><th>查询形态</th><th>索引</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>单列等值</td><td><code>(col)</code></td></tr>
+        <tr><td>多列等值</td><td><code>(a, b)</code></td></tr>
+        <tr><td>等值加排序</td><td><code>(a, sort_col)</code></td></tr>
+        <tr><td>等值加排序加范围</td><td><code>(a, sort_col, range_col)</code></td></tr>
+        <tr><td>覆盖查询</td><td><code>(filter, sort, select)</code></td></tr>
+        <tr><td>唯一业务键</td><td><code>UNIQUE(tenant, key)</code></td></tr>
+        <tr><td>软删除后的唯一</td><td><code>UNIQUE(tenant, key, deleted_at)</code> 或部分索引</td></tr>
+      </tbody>
+    </table>
+
+    <h3>附录 C · 建模模板</h3>
+
+    <pre><code>实体：
+访问模式：
+写入模式：
+主键：
+业务唯一键：
+关键字段与类型：
+关系：
+索引：
+多租户：
+分片：
+审计与软删除：
+演进：</code></pre>
+
+    <p>这份模板的价值在于它是一张必答卷。填不满的那几行，就是这张表还没想清楚的地方——尤其是「访问模式」和「演进」两行，它们最容易空着，也最容易在半年后变成问题。</p>
+
+    <h3>附录 D · 反模式速查</h3>
+
+    <pre><code>EAV / 逗号 ID / float 金额 / 随机 UUID 主键
+字符串时间 / 可空唯一 / 软删除冲突 / 缺 tenant
+过度索引 / 大字段主表 / ENUM 状态 / 无主键
+数据库当队列 / 全可空 / 低基数分片键</code></pre>
+
+    <h2>十八、收官</h2>
+
+    <p>这一篇是整个系列的第 45 篇，也是最后一篇。读到这里回看一眼，会发现它和前面那些篇讲的东西不太一样：前面讲的多是「怎么判断」——一个设计该不该做、做到什么程度、在什么条件下成立；这一篇把镜头收得很近，近到只剩下每个字段用什么类型。</p>
+
+    <p>把最后一篇放在这里，是刻意的。</p>
+
+    <p>这套方法论从头到尾讲的都不是某个具体设计。没有一种表结构能通用，也没有一条原则能直接套用——同一个冗余字段，在读多写少的表里是聪明做法，在高频写入的表里就是写放大；同一个可空列，在「业务上暂时不知道」时是对的，落在关键字段上就是数据质量的缺口。前面那些表格、判据和清单，也不是标准答案，而是把「判断」拆成可以追问的问题。</p>
+
+    <p>而所有这些判断，最后都要落在某一个非常具体的东西上。落点是 schema。</p>
+
+    <p>原因很朴素：架构图可以画得很漂亮，方法论可以说得很抽象，但真正被写进磁盘、被并发访问、被两年后接手的人读到的，是一行 DDL。约束也一样——在会上说「这个业务键必须唯一」，说完什么也没有发生；只有把 <code>UNIQUE</code> 写进建表语句，这句话才从观点变成保证。这就是标题那句「最便宜也最贵的约束」的意思：最便宜，因为一行声明就替所有写入方把规则守住了；最贵，因为一旦上线，改它的代价远高于改代码。</p>
+
+    <p>再抽象的判断，最后都要落到一行 DDL 上。反过来也成立：一行 DDL 里全都藏着判断——为什么主键选这个、为什么唯一键以 <code>tenant_id</code> 开头、为什么这个字段可空、为什么金额用 <code>DECIMAL</code> 而不是浮点。会写建表语句不难；能说清建表语句里每一个选择在什么条件下成立，才是这一路想留下的东西。</p>
+
+    <p>如果只能带走一句，那就带走这句：先问怎么查，再问怎么建；问不清，就先别写 <code>CREATE TABLE</code>。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

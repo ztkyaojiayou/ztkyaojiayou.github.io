@@ -1,0 +1,1219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>API 设计与演进——契约发出去就撤不回 - 架构复盘与方法论</title>
+  <meta name="description" content="API 不是「把方法暴露出去」，而是一份要活很多年的契约。设计时要回答的不是「今天怎么调」，而是「半年后我改，怎么改才不弄坏调用方」。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>API 设计与演进——契约发出去就撤不回</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 44 篇</div>
+
+    <div class="takeaway">
+      <p>API 的第一属性是<strong>契约</strong>，第二属性才是接口。</p>
+      <p>变更只有两类：<strong>做加法</strong>，和<strong>改语义</strong>。加法通常兼容；改语义几乎总是破坏性的，而且最难发现——类型没变、字段没删、编译能过，业务结果却变了。</p>
+      <p>版本号不是保险，是<strong>迁移工具</strong>。能靠加法解决就别开版本；开了，就要承担双份维护。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先给结论</h2>
+
+    <p>API 这个题目很容易被写成「风格指南」——路径该用单数还是复数、状态码该用 201 还是 200。但真正决定一个接口能不能活过三年的，不是风格，是两件事：它有没有被当成契约，以及它变化的时候调用方扛不扛得住。所以先把结论摆在前面，后面每一节都在展开其中的一条。</p>
+
+    <ol>
+      <li><strong>API 的第一属性是契约，第二属性才是接口。</strong>落笔之前先回答四个问题：谁调用、多久会改、改坏了谁、怎么通知。</li>
+      <li><strong>兼容不是「不改字段」，而是「不改变调用方能观察到的行为」。</strong>类型、默认值、列表顺序、错误码、限额，全都算行为。</li>
+      <li><strong>变更只有两类：做加法，和改语义。</strong>加法通常兼容；改语义几乎总是破坏性的，而且最难发现。</li>
+      <li><strong>幂等不是「加个唯一索引」</strong>，而是「请求可安全重放 + 结果可查询 + 冲突可解释」三件事同时成立。</li>
+      <li><strong>分页默认用游标。</strong>翻页偏移只适合小数据量、后台、并且能接受重复与漏数的场景。</li>
+      <li><strong>错误模型先回答「调用方能不能自动处理」</strong>：可重试、不可重试、需人工。错误码是契约，文案不是。</li>
+      <li><strong>版本号不是保险，是迁移工具。</strong>能靠加法解决就不开版本；开了就要承担双份维护的长期成本。</li>
+      <li><strong>契约必须能机器校验。</strong>OpenAPI 或 Proto 加 CI 加契约测试；只靠文档，三个月必漂移。</li>
+      <li><strong>认证、授权、租户隔离是三件事。</strong>「你是谁」「能做什么」「能看谁的数据」不能互相替代。</li>
+      <li><strong>长任务不要占着 HTTP 连接。</strong>202 加状态资源加回调；每个入口都要幂等，因为重试一定会发生。</li>
+    </ol>
+
+    <p>这十条的主线是：<strong>先认人，再定形，再定细节，最后定怎么改。</strong>顺序颠倒就会出问题——先选技术形态再想调用关系，最后往往要为一次误判付出几年的兼容成本；细节定完才发现没人知道谁在调用，那连弃用都无从谈起。</p>
+
+    <h2>二、API 是长期契约</h2>
+
+    <p>调用方依赖的东西，远不止你写进文档的那几项。路径、返回值当然算，但除此之外还有十几个面：字段能不能为空、列表按什么顺序、错误码代表什么、超时多久、有没有副作用。这些面里，只有前几个会被编译器和接口描述文件替你看着，剩下的全靠人记。</p>
+
+    <p>这件事很像租房合同。你盯着的是租金，对方盯的还有押金、维修责任、能不能转租、违约怎么算。少写一条，日后就多吵一次；而真正闹到要打官司的，往往不是金额最大的那条，是当初谁都没提、事后各有各理解的那条。</p>
+
+    <h3>契约的十二个面</h3>
+
+    <table>
+      <thead>
+        <tr><th>面</th><th>例子</th><th>改坏后果</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>路径与方法</td><td><code>POST /orders</code></td><td>404 或语义错乱</td></tr>
+        <tr><td>请求结构</td><td>字段名、类型、必填</td><td>反序列化失败或静默丢字段</td></tr>
+        <tr><td>响应结构</td><td>嵌套、可空性</td><td>空指针异常、前端白屏</td></tr>
+        <tr><td>状态码</td><td>200 / 201 / 409</td><td>重试逻辑误判</td></tr>
+        <tr><td>错误结构</td><td>code、message、details</td><td>无法自动处理</td></tr>
+        <tr><td>头部</td><td>分页、限流、追踪、版本</td><td>客户端策略失效</td></tr>
+        <tr><td>认证</td><td>token 位置、过期、刷新</td><td>大面积 401</td></tr>
+        <tr><td>授权</td><td>scope、角色、资源级</td><td>越权或误拒</td></tr>
+        <tr><td>幂等</td><td>重试是否安全</td><td>重复下单、重复扣款</td></tr>
+        <tr><td>顺序与一致性</td><td>列表排序、读写时序</td><td>翻页漏数、读到旧值</td></tr>
+        <tr><td>性能与限额</td><td>超时、QPS、页大小</td><td>批量任务失败</td></tr>
+        <tr><td>副作用</td><td>短信、库存、积分</td><td>一次操作执行多次</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>大部分「接口没改」的事故，坏在第 4 到第 12 面。</strong>原因不复杂：前三面（路径、请求结构、响应结构）有接口描述文件和类型系统帮着兜，改错了编译或契约测试就报；后九面是行为，写不进类型里，也没人自动校验，只能靠文档、约定和测试去守。</p>
+
+    <h3>调用方会依赖你没承诺的东西</h3>
+
+    <p>下面这三行代码，任何一位写过对接的人都不陌生。它们没有出现在任何一份接口文档里，但它们确实存在：</p>
+
+    <pre><code>if (response.getMessage().contains("库存不足")) { ... }  // 依赖文案
+Order first = list.get(0);                                // 依赖顺序
+long id = json.getLong("id");                             // 依赖类型</code></pre>
+
+    <p>这类依赖叫<strong>事实契约</strong>：你没承诺，但对方按它写了代码。一旦你改文案、改排序、把 ID 从数字改成字符串、去掉值为空的字段，调用方就可能崩，而你的接口「字段一个没删」。这也是为什么「我这次真的只是调了下文案」这种说法，在契约意义上是不成立的——你改的是行为，不是措辞。</p>
+
+    <h3>三个层次与失败模式</h3>
+
+    <p>把契约拆成三层会更容易定位问题。语法层决定能不能解析；语义层决定字段什么意思、错误代表什么；行为层决定时序、幂等、限额、一致性、副作用。三层的失败表现完全不同：</p>
+
+    <pre><code>语法契约  能不能解析
+语义契约  字段什么意思、错误代表什么
+行为契约  时序、幂等、限额、一致性、副作用</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>真实原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>客户端偶发空指针</td><td>可空性没定义，某次返回了 null</td></tr>
+        <tr><td>前端展示错乱</td><td>新增枚举值，前端没有默认分支</td></tr>
+        <tr><td>重复下单</td><td>超时重试，服务端无幂等</td></tr>
+        <tr><td>翻页漏数据</td><td>偏移分页叠加期间插入新数据</td></tr>
+        <tr><td>灰度一半失败</td><td>新旧字段语义不同</td></tr>
+        <tr><td>第三方突然不通</td><td>对方按你未承诺的行为集成</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表值得逐行对一遍。它说明一件事：语法层的问题通常在上线当天就暴露，语义层的问题在灰度或者数据对不上时暴露，而行为层的问题会沉默很久——直到某一次大促、某一次重试、某一次并发写，才集中爆发。</p>
+
+    <p>这一节的误区：能调通就叫设计好了；文档写了调用方就会看；加字段一定兼容；版本号能解决一切；内部接口不用讲契约。</p>
+
+    <h2>三、先认消费者：内部、外部与多端</h2>
+
+    <p>同一个能力，给内部服务、给 App、给外部伙伴，应该是三种契约强度。这就像自家厨房、员工食堂和对外餐厅：菜可以一样，但卫生标准、菜单写法、投诉处理方式完全不同，谁也不会用一套做法应付三种场合。</p>
+
+    <p>先分清消费者，是因为后面所有的细节都要按最强的那一方来定。同一份接口如果同时服务六类人，它必然按最松的那一类设计，然后在最严的那一类上出事。</p>
+
+    <h3>六类消费者</h3>
+
+    <table>
+      <thead>
+        <tr><th>消费者</th><th>关注点</th><th>变更容忍度</th><th>契约强度</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>内部服务</td><td>延迟、吞吐、强类型</td><td>中，可协调</td><td>中高</td></tr>
+        <tr><td>Web / App</td><td>聚合、稳定、兼容旧版本</td><td>低，发版不可控</td><td>高</td></tr>
+        <tr><td>外部伙伴</td><td>文档、SLA、支持、合规</td><td>极低，合同约束</td><td>极高</td></tr>
+        <tr><td>批处理 / 数据</td><td>全量、可重跑、顺序</td><td>中</td><td>中高</td></tr>
+        <tr><td>Webhook 接收方</td><td>签名、重试、幂等</td><td>低</td><td>高</td></tr>
+        <tr><td>临时脚本</td><td>简单、可改</td><td>高</td><td>低</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>不要用同一份接口同时服务这六类人。</strong>常见做法是加一层针对端的后端（BFF）：</p>
+
+    <pre><code>App  ──> App BFF ──┐
+Web  ──> Web BFF ──┼──> 领域服务 API
+外部 ──> 开放网关 ──┘</code></pre>
+
+    <p>BFF 负责聚合、裁剪、端侧兼容；领域服务只关心领域语义。这样端上的变化被关在 BFF 里，领域契约不必跟着端一起改。</p>
+
+    <h3>契约强度决定设计</h3>
+
+    <p>把内部和外部两栏并排放，会发现几乎每一项的差别都不止是「多一些」，而是量级不同：</p>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>内部 API</th><th>外部 API</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>文档</td><td>代码加简短说明</td><td>完整参考、示例、错误码、SDK</td></tr>
+        <tr><td>兼容期</td><td>1 到 2 个迭代</td><td>6 到 12 个月，按合同</td></tr>
+        <tr><td>版本</td><td>尽量无版本，加法演进</td><td>显式大版本，严格弃用</td></tr>
+        <tr><td>错误细节</td><td>可带 traceId、内部 code</td><td>可行动，不泄露实现</td></tr>
+        <tr><td>限流</td><td>按服务配额</td><td>按套餐、应用、租户</td></tr>
+        <tr><td>认证</td><td>服务身份、双向 TLS</td><td>OAuth2、API Key 或签名</td></tr>
+        <tr><td>SLA</td><td>内部目标</td><td>合同化，有赔付或信誉成本</td></tr>
+        <tr><td>支持</td><td>群里说一声</td><td>工单、值班、公告</td></tr>
+      </tbody>
+    </table>
+
+    <h3>SLA 不是「尽力而为」</h3>
+
+    <p>内部 API 也要有明确目标，否则容量规划和告警阈值都没有基准——没有基准的告警，最后要么全在响，要么全被关掉。</p>
+
+    <pre><code>可用性 99.9% / 99.95%
+P99 延迟 &lt; 200ms
+错误率 &lt; 0.1%
+单调用方 500 QPS</code></pre>
+
+    <p>外部 API 还要把「好」拆得更细：可用性（是否返回）、正确性（数据是否可信）、及时性（异步结果多久到）、通知义务（故障多久以内公告）。这四件事在内部往往被打包成一个词，但对外的合同里必须分开写，因为它们各自对应不同的责任。</p>
+
+    <h3>多端不等于多套 API</h3>
+
+    <p>反模式是 iOS、Android、小程序、Web 各一套接口，同一条规则改四次，改到第四次就必然漏掉一次。推荐「领域 API 一套加每端 BFF 一层」，BFF 也要有契约和版本，只是节奏可以跟端走。</p>
+
+    <p>这一节的误区：内部接口可以随便改（内部调用方往往比外部更多）；外部加字段没关系（对方可能严格校验）；BFF 就是转发（它要裁剪和聚合）；SLA 只是运维的事。</p>
+
+    <h2>四、选形态：REST、RPC、GraphQL 与事件</h2>
+
+    <p>没有最好的形态，只有和「调用关系、数据形状、失败语义」最匹配的形态。这就像运货：快递、专车、拼车、仓储调拨，选错了也能到，只是成本和麻烦不对。</p>
+
+    <h3>四种形态对照</h3>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>REST / JSON</th><th>RPC（如 gRPC）</th><th>GraphQL</th><th>事件</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>抽象</td><td>资源</td><td>方法</td><td>图 / 字段</td><td>事实 / 消息</td></tr>
+        <tr><td>契约</td><td>OpenAPI</td><td>Proto / IDL</td><td>Schema</td><td>Schema Registry</td></tr>
+        <tr><td>性能</td><td>中</td><td>高</td><td>中</td><td>异步，吞吐高</td></tr>
+        <tr><td>浏览器</td><td>高</td><td>需网关</td><td>高</td><td>低</td></tr>
+        <tr><td>强类型</td><td>弱到中</td><td>强</td><td>强</td><td>中到强</td></tr>
+        <tr><td>流式</td><td>弱</td><td>强</td><td>订阅可做</td><td>天然</td></tr>
+        <tr><td>缓存</td><td>HTTP 成熟</td><td>需自建</td><td>难</td><td>不适用</td></tr>
+        <tr><td>典型场景</td><td>开放 API、Web 后端</td><td>内部高 QPS</td><td>多端聚合</td><td>解耦、异步、广播</td></tr>
+      </tbody>
+    </table>
+
+    <h3>各自的适用与代价</h3>
+
+    <p><strong>REST</strong></p>
+
+    <ul>
+      <li>适合：资源清晰的增删改查、对外公开、需要 HTTP 缓存和网关理解。</li>
+      <li>代价：复杂动作写成奇怪资源；多端会过度获取；批量要另做设计。</li>
+    </ul>
+
+    <p><strong>RPC</strong></p>
+
+    <ul>
+      <li>适合：内部高频、强类型、低延迟、二进制、流式。</li>
+      <li>代价：对外要网关转换；语言与框架耦合；浏览器不友好；容易把远程调用当本地调用，从而忽略部分失败。</li>
+      <li><strong>RPC 不等于「性能更好」</strong>，序列化只是链路的一小段，瓶颈常在数据库、锁、网络往返。</li>
+    </ul>
+
+    <p><strong>GraphQL</strong></p>
+
+    <ul>
+      <li>适合：多端字段差异大、聚合多数据源、按需取字段。</li>
+      <li>代价：N+1 是默认陷阱；字段级授权漏一个就越权；必须限制查询复杂度；缓存难；「无版本」是错觉。</li>
+    </ul>
+
+    <p><strong>事件</strong></p>
+
+    <ul>
+      <li>适合：解耦、广播、削峰、补偿、审计、多个消费者关心同一事实。</li>
+      <li>代价：没有立即结果；顺序、重复、丢失要单独设计；Schema 演进要治理；跨异步追踪更难。</li>
+      <li><strong>事件不是「异步版 RPC」</strong>，拿它做请求-响应，会把超时、关联、错误回传全部变复杂。</li>
+    </ul>
+
+    <h3>怎么选：五个问题</h3>
+
+    <p>选型不需要投票，按下面五问走一遍，答案通常只有一个：</p>
+
+    <pre><code>① 调用方是谁，能不能改？      决定契约强度和版本策略
+② 数据是资源还是动作？        资源偏 REST，动作偏 RPC
+③ 字段需求是否高度多变？      是则考虑 GraphQL 或 BFF
+④ 是否必须立即拿到结果？      否则可考虑事件
+⑤ 团队能否承担治理成本？      不能就别选</code></pre>
+
+    <p>第五问最常被跳过，也最容易造成长期亏损。前四问都是「技术上可行吗」，第五问是「我们养得起吗」——多一套形态就多一套治理、多一套监控、多一套值班知识。选了一个团队承担不起的形态，最终结果不是获得它的优点，而是同时失去两种形态的稳定性。</p>
+
+    <p>这一节的误区：GraphQL 不需要版本；gRPC 一定快很多；事件天然解耦（它只是把编译期依赖换成了运行期契约）；一种形态打天下；先选技术再想调用关系。</p>
+
+    <h2>五、资源与操作建模</h2>
+
+    <p>资源建模的本质，是让「名词稳定、动词有限、状态可推演」。图书馆用「书、借阅、读者」建模，而不是让「查书、借书、还书、续借」各自乱飞；前者名词稳定，新需求无非是加一个新关系，后者每加一个操作就多一个接口。</p>
+
+    <h3>命名规则</h3>
+
+    <table>
+      <thead>
+        <tr><th>规则</th><th>好</th><th>差</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>名词复数</td><td><code>/orders</code></td><td><code>/getOrder</code></td></tr>
+        <tr><td>层级不超过两层</td><td><code>/orders/{id}/items</code></td><td><code>/users/{uid}/orders/{oid}/items/{iid}</code></td></tr>
+        <tr><td>ID 不透明</td><td><code>/orders/ord_01H...</code></td><td>暴露自增数字</td></tr>
+        <tr><td>动作作为子资源</td><td><code>POST /orders/{id}/cancel</code></td><td><code>POST /cancelOrder?id=</code></td></tr>
+        <tr><td>查询参数过滤</td><td><code>/orders?status=PAID</code></td><td><code>/orders/paid</code></td></tr>
+        <tr><td>不堆动词</td><td><code>/orders/{id}</code></td><td><code>/orders/{id}/getDetail</code></td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>动作型接口不是原罪。</strong>当动作有独立语义、独立权限、独立状态时，用子资源表达比硬套增删改查清楚得多——取消订单这件事有自己的权限规则，也可能失败得很具体，把它硬塞成一个字段更新，只会让后续所有判断都变模糊。</p>
+
+    <h3>方法语义</h3>
+
+    <table>
+      <thead>
+        <tr><th>方法</th><th>语义</th><th>幂等</th><th>典型状态码</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>GET</td><td>读取</td><td>是</td><td>200 / 304 / 404</td></tr>
+        <tr><td>POST</td><td>创建或执行动作</td><td>否</td><td>201 / 202 / 200</td></tr>
+        <tr><td>PUT</td><td>全量替换</td><td>是</td><td>200 / 201 / 204</td></tr>
+        <tr><td>PATCH</td><td>部分修改</td><td>不一定</td><td>200 / 204 / 409</td></tr>
+        <tr><td>DELETE</td><td>删除</td><td>是</td><td>204 / 202 / 404</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>PUT 是替换，不是部分更新。</strong>只传一个字段会把其他字段清空——这是最经典的线上事故之一，而且往往出现在「我明明只想改个昵称」的地方。</p>
+
+    <p>PATCH 有两种标准形态，选一种并在整个 API 里保持一致：</p>
+
+    <pre><code>application/merge-patch+json   { "nickname": "新名字", "avatar": null }
+application/json-patch+json    [ { "op": "replace", "path": "/nickname", "value": "新名字" } ]</code></pre>
+
+    <p>业务接口更常见的是「带版本的局部更新」：<code>PATCH /orders/{id}</code> 加 <code>If-Match: "v7"</code>。这样部分更新和并发控制一次解决，冲突时对方拿得到 412，而不是覆盖掉别人的修改。</p>
+
+    <h3>创建、异步与批量</h3>
+
+    <p>创建类场景的返回并不只有一种，四种情况各有各的正确答法：</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>返回</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>同步创建完成</td><td>201 加 <code>Location</code></td></tr>
+        <tr><td>异步受理</td><td>202 加 <code>Location</code> 指向任务状态</td></tr>
+        <tr><td>幂等创建</td><td>200 或 201，返回原资源</td></tr>
+        <tr><td>批量部分成功</td><td>207 或 200 加逐项结果</td></tr>
+      </tbody>
+    </table>
+
+    <p>反例是让客户端循环调 N 次删除：网络往返多、部分失败难处理、还容易触发限流。正例是 <code>POST /orders/batch-cancel</code>，响应逐项给出 OK 或 FAILED 加 code。</p>
+
+    <p>批量接口必须定义五件事：最大条数、是否原子、部分失败返回什么、是否保序、幂等键作用在整批还是每项。这五条里最后一条最容易被忽略，而它决定了重试整批时会不会把已经成功的那几条再做一遍。</p>
+
+    <p>这一节的误区：URL 里不能有动词；POST 一定不幂等（可用幂等键）；DELETE 第二次必须报 404；批量越原子越好（往往意味着长事务）；PATCH 可以随便传。</p>
+
+    <h2>六、命名、状态码、空值与时间</h2>
+
+    <p>细节不是风格问题，是「调用方能不能稳定解析」的问题。这像填表：字段叫「金额」还是 amount、单位是元还是分、空着代表 0 还是未知，任何一项含糊，最后的汇总就会出错，而且错得很难回溯。</p>
+
+    <h3>命名与数据格式</h3>
+
+    <table>
+      <thead>
+        <tr><th>对象</th><th>建议</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>路径</td><td>小写加连字符，<code>/order-items</code></td></tr>
+        <tr><td>JSON 字段</td><td>camelCase 或 snake_case，全 API 统一</td></tr>
+        <tr><td>枚举</td><td>大写下划线，<code>PAYMENT_PENDING</code></td></tr>
+        <tr><td>布尔</td><td>is 或 has 前缀</td></tr>
+        <tr><td>时间</td><td>ISO 8601 UTC 带 Z</td></tr>
+        <tr><td>金额</td><td>最小货币单位整数加币种，避免浮点</td></tr>
+        <tr><td>ID</td><td>字符串，不透明，便于换雪花或 UUID</td></tr>
+        <tr><td>分页</td><td><code>page_size</code> 或 <code>cursor</code>，不要 limit 和 size 混用</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>命名一旦发布，改名就是破坏性变更。</strong>所以命名阶段的每一次犹豫，都值得多花十分钟——那十分钟对应的是上线之后的一轮兼容期。</p>
+
+    <h3>空值语义</h3>
+
+    <p>必须先回答四个问题：字段缺失是没传、不关心还是没权限？null 是值为空、未知还是已删除？空数组是没有数据还是没查？空字符串是否等价于 null？这四个问题答不清楚，接口的可空性就永远说不明白。</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>约定</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>响应无值</td><td>返回 null，不要省略（除非契约允许）</td></tr>
+        <tr><td>请求可选字段</td><td>缺失表示不修改；显式 null 表示清空</td></tr>
+        <tr><td>列表无数据</td><td>返回空数组，不要 null</td></tr>
+        <tr><td>数值 0 与未知</td><td>用 null 表示未知，0 就是 0</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>省略字段和返回 null 是两种语义。</strong>把它们当成一回事，就会在请求侧出现「我想清空却没清空」，在响应侧出现「我想区分未知和 0 却区分不了」。</p>
+
+    <h3>时间与数字</h3>
+
+    <p>JavaScript 的 Number 安全整数上限约 9e15。雪花 ID 直接以数字返回，前端可能已经丢了精度——<strong>这是最常见的「后端说没改」事故之一</strong>：后端确实没改，只是 ID 越过了那个临界点。大整数一律用字符串；比例写清是 0 到 1 还是 0 到 100；时长带单位。</p>
+
+    <h3>状态码与常见误用</h3>
+
+    <table>
+      <thead>
+        <tr><th>组</th><th>含义</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>2xx</td><td>成功</td><td>200 / 201 / 202 / 204</td></tr>
+        <tr><td>3xx</td><td>重定向、缓存</td><td>301 / 304</td></tr>
+        <tr><td>4xx</td><td>调用方问题</td><td>400 / 401 / 403 / 404 / 409 / 412 / 422 / 429</td></tr>
+        <tr><td>5xx</td><td>服务端问题</td><td>500 / 502 / 503 / 504</td></tr>
+      </tbody>
+    </table>
+
+    <table>
+      <thead>
+        <tr><th>码</th><th>正确含义</th><th>常见误用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>200</td><td>成功</td><td>用它包所有错误</td></tr>
+        <tr><td>201</td><td>已创建，配 Location</td><td>创建成功却返回 200</td></tr>
+        <tr><td>202</td><td>已受理，尚未完成</td><td>实际失败还返回 202</td></tr>
+        <tr><td>204</td><td>成功但无响应体</td><td>有响应体却返回 204</td></tr>
+        <tr><td>400</td><td>语法或格式错误</td><td>业务冲突也返回 400</td></tr>
+        <tr><td>401</td><td>未认证</td><td>权限不足也返回 401</td></tr>
+        <tr><td>403</td><td>已认证但无权限</td><td>与 401 混用</td></tr>
+        <tr><td>404</td><td>资源不存在</td><td>越权也返回 404，难排查</td></tr>
+        <tr><td>409</td><td>与当前状态冲突</td><td>参数校验失败也返回 409</td></tr>
+        <tr><td>422</td><td>语义无法处理</td><td>与 400 混用</td></tr>
+        <tr><td>429</td><td>限流</td><td>不限流却让客户端重试</td></tr>
+        <tr><td>500</td><td>未预期错误</td><td>用户输入错误包成 500</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>401 是「没登录或 token 无效」，403 是「登录了但这事不能干」。</strong>这两者一旦混用，客户端的处理逻辑就永远写不对：前者要刷新凭证后重试，后者重试一万次也还是拒绝。</p>
+
+    <p>404 与 403 之间有个取舍：404 不暴露资源是否存在，但排查时最难定位；403 语义清楚，但泄露了「这个资源存在」。对外常选 404，内部常选 403 加审计。<strong>无论选哪个，契约写死，不要这次 404 下次 403。</strong></p>
+
+    <p>这一节的误区：状态码只是装饰（客户端、网关、监控都按它决策）；200 加 code 包一切更简单（它绕过了缓存、重试和监控的语义）；字段名以后能改；时间用本地字符串；空数组和 null 差不多。</p>
+
+    <h2>七、错误模型：可重试与不可重试</h2>
+
+    <p>好的错误模型让调用方能自动决策；坏的只让人打电话。差别就像医院分诊：不是所有病人都挂急诊，也不是所有人都回家观察——分诊的目的不是分级本身，是让每一种情况都有对应的下一步动作。</p>
+
+    <h3>错误要回答五个问题</h3>
+
+    <pre><code>① 谁的问题：调用方 / 服务端 / 下游依赖
+② 能不能重试：立即 / 退避后 / 不要
+③ 要不要人工：改输入 / 运维介入 / 开发修缺陷
+④ 怎么定位：traceId、requestId、字段路径
+⑤ 会不会重复副作用：重试是否安全</code></pre>
+
+    <p>第五问是分水岭。前四问答得好，错误信息是「可理解」；第五问答得好，错误信息才是「可执行」——因为对写接口来说，能不能重试比错在哪更关键。</p>
+
+    <h3>RFC 7807 风格的问题详情</h3>
+
+    <pre><code>{
+  "type": "https://api.example.com/problems/insufficient-stock",
+  "title": "库存不足",
+  "status": 409,
+  "detail": "商品 sku_123 当前可售 0 件",
+  "instance": "/orders/ord_01H...",
+  "code": "INSUFFICIENT_STOCK",
+  "trace_id": "4bf92f3577b34da6",
+  "retryable": false,
+  "errors": [
+    { "field": "items[0].quantity", "code": "OUT_OF_RANGE", "message": "数量必须大于 0" }
+  ]
+}</code></pre>
+
+    <p>要点逐条看：type 是稳定的问题类型标识，用来给程序分支；title 给人看，code 给程序看；detail 可以变化，不能作为判断依据；instance 指向具体这一次请求；而扩展字段同样是契约，加了就不能随手删。媒体类型是 <code>application/problem+json</code>（RFC 7807 后续已被 RFC 9457 取代，思路一致）。</p>
+
+    <h3>错误码与可重试判定</h3>
+
+    <p>错误码建议用「领域_对象_原因」三段式，好处是前缀天然可分组、可统计：</p>
+
+    <pre><code>{领域}_{对象}_{原因}
+
+ORDER_PAYMENT_TIMEOUT / INVENTORY_INSUFFICIENT / RATE_LIMIT_EXCEEDED</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>错误类别</th><th>调用方动作</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>参数错误</td><td>修请求，不重试</td></tr>
+        <tr><td>认证失败</td><td>刷新 token 后重试一次</td></tr>
+        <tr><td>权限不足</td><td>提示用户，不重试</td></tr>
+        <tr><td>资源不存在</td><td>不重试</td></tr>
+        <tr><td>状态冲突</td><td>重新读取后人工判断</td></tr>
+        <tr><td>版本冲突</td><td>重新读取后重试</td></tr>
+        <tr><td>限流</td><td>按 <code>Retry-After</code> 退避</td></tr>
+        <tr><td>下游超时</td><td>退避重试，注意幂等</td></tr>
+        <tr><td>服务内部</td><td>有限重试加告警</td></tr>
+      </tbody>
+    </table>
+
+    <table>
+      <thead>
+        <tr><th>状态码</th><th>默认可重试</th><th>条件</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>408 / 425 / 429</td><td>是</td><td>幂等加退避</td></tr>
+        <tr><td>500</td><td>谨慎</td><td>仅幂等请求，有限次</td></tr>
+        <tr><td>502 / 503 / 504</td><td>是</td><td>退避加幂等</td></tr>
+        <tr><td>400 / 401 / 403 / 404 / 422</td><td>否</td><td>先修请求或凭证</td></tr>
+        <tr><td>409</td><td>视情况</td><td>重新读状态再决定</td></tr>
+        <tr><td>412</td><td>是</td><td>重新读最新版本后重试</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>没有幂等保证的重试，是在制造重复副作用。</strong>这条规则的正确读法是：状态码只说明「这类错误通常是可重试的」，能不能真的重试，还要看这个接口是不是幂等。两个条件缺一不可。</p>
+
+    <h3>三不要</h3>
+
+    <pre><code>不要返回堆栈
+不要返回 SQL / 表名 / 内网地址
+不要把下游原始报文直接透传</code></pre>
+
+    <p>对外还要多守几条：不暴露内部服务名；不暴露用户是否存在（按安全策略决定）；不把第三方错误码原样当成自己的契约；错误文案可以国际化，错误码不可以翻译。</p>
+
+    <p>这一节的误区：错误信息越详细越好；所有 5xx 都能重试；错误码可以随时改；message 可以随便改（有人在做字符串匹配）；下游错误直接透传。</p>
+
+    <h2>八、幂等与并发控制</h2>
+
+    <p>分布式系统里，「没收到响应」不等于「没执行」。幂等的价值，就是让这种不确定性可以被安全重试。最直观的例子是转账：回执丢了，你再转一次，银行不能扣两次——这件事必须由系统保证，不能靠人小心。</p>
+
+    <h3>为什么一定会重复</h3>
+
+    <pre><code>客户端超时重试 / 网关重试 / 用户双击
+消息重投 / 运维手动重放 / 定时任务重叠</code></pre>
+
+    <p><strong>只要网络存在，重复就不可避免。</strong>问题不是「会不会」，而是「重复了会怎样」。把所有可能的重复来源列出来再问一遍这个问题，往往能发现好几处从来没考虑过的入口。</p>
+
+    <h3>天然幂等与业务幂等</h3>
+
+    <table>
+      <thead>
+        <tr><th>操作</th><th>天然幂等</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>GET</td><td>是</td><td>只读</td></tr>
+        <tr><td>PUT</td><td>是</td><td>全量替换，相同内容重复执行结果一致</td></tr>
+        <tr><td>DELETE</td><td>是</td><td>删了再删还是不存在</td></tr>
+        <tr><td>POST 创建或支付</td><td>否</td><td>每次都可能新建或扣款</td></tr>
+        <tr><td>PATCH 增量</td><td>否</td><td>count = count + 1 会重复累加</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>PUT 幂等的前提是「全量替换加相同请求体」。</strong>如果内部做的是「余额加 10」，它就不幂等——方法名不改变语义，实现才决定语义。</p>
+
+    <h3>Idempotency-Key 设计</h3>
+
+    <pre><code>POST /payments
+Idempotency-Key: 7d3f0c2e-...</code></pre>
+
+    <p>规则七条，每一条都对应一种真实事故：</p>
+
+    <ol>
+      <li>客户端生成，通常是 UUID；</li>
+      <li>作用域是租户加接口加 key；</li>
+      <li>同 key 加同请求体，返回首次结果；</li>
+      <li>同 key 加不同请求体，返回 409 或 422；</li>
+      <li>保留期覆盖最大重试窗口，例如 24 小时（数量级示意）；</li>
+      <li>并发重复，返回 409 或 425；</li>
+      <li>结果要连状态码一起存。</li>
+    </ol>
+
+    <p>第三条和第四条是一对：只做第三条，客户端改个金额复用同一个 key，你就把两次不同的支付当成了同一次。第七条也常被漏掉——只存响应体不存状态码，重放时回给对方一个 200，而当初其实是 409。</p>
+
+    <h3>状态机与存储</h3>
+
+    <p>幂等记录本身是一个状态机，把它的转移写清楚，实现时就不会漏分支：</p>
+
+    <pre><code>已接收  ──首次请求──> 处理中
+处理中  ──业务完成──> 成功
+处理中  ──业务拒绝──> 失败
+成功    ──重复请求──> 返回原响应
+失败    ──重复请求──> 返回原错误
+处理中  ──并发重复──> 返回 409
+成功 / 失败 ──超过保留期──> 归档或清理</code></pre>
+
+    <pre><code>CREATE TABLE idempotency_record (
+  tenant_id     VARCHAR(64)  NOT NULL,
+  endpoint      VARCHAR(128) NOT NULL,
+  idem_key      VARCHAR(128) NOT NULL,
+  request_hash  CHAR(64)     NOT NULL,
+  state         VARCHAR(16)  NOT NULL,  -- PROCESSING / SUCCEEDED / FAILED
+  response_code INT,
+  response_body TEXT,
+  expires_at    DATETIME     NOT NULL,
+  PRIMARY KEY (tenant_id, endpoint, idem_key)
+);</code></pre>
+
+    <p>关键点：唯一索引是最后一道防线；先占位 PROCESSING 再执行业务；业务成功与响应写入尽量同事务；过期清理异步做。第二点最容易被写成「先查再插」，而并发下「先查再插」永远有窗口。</p>
+
+    <h3>业务唯一键比幂等键更可靠</h3>
+
+    <pre><code>INSERT INTO payment (payment_no, order_no, amount) VALUES (?, ?, ?);
+-- payment_no 唯一索引冲突 => 已处理过，查询并返回</code></pre>
+
+    <p><strong>幂等键解决「同一次请求的重试」，唯一键解决「同一个业务事实的重复」。两者都要。</strong>前者防的是网络层的不确定，后者防的是业务层的不可能——同一个订单号本来就不该有两笔支付，这条约束不该依赖客户端有没有好好传 key。</p>
+
+    <h3>并发控制：三种武器</h3>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>机制</th><th>适用</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>乐观锁</td><td>版本号或 ETag 加 <code>If-Match</code></td><td>读多写少，冲突可重试</td><td>冲突时需重试</td></tr>
+        <tr><td>悲观锁</td><td><code>SELECT ... FOR UPDATE</code></td><td>强冲突、短事务</td><td>锁等待、死锁</td></tr>
+        <tr><td>唯一约束</td><td>数据库唯一索引</td><td>防重复创建</td><td>只防插入，不防更新</td></tr>
+      </tbody>
+    </table>
+
+    <pre><code>GET /orders/ord_1            → 200, ETag: "v7"
+PUT /orders/ord_1  If-Match: "v7"
+  → 200（当前仍是 v7）或 412（已被改成 v8）</code></pre>
+
+    <p><code>If-None-Match: *</code> 可用于「仅当不存在时创建」。注意三点：弱 ETag 不适合做并发控制；ETag 必须随内容变化；版本号要能参与条件请求，不能只是响应里给个数字。</p>
+
+    <p>并发冲突的典型时序是这样：甲和乙都读到 v7；甲先写成功，变成 v8；乙带着 <code>If-Match: "v7"</code> 写入，收到 412；乙重新读 v8 再写，成功变成 v9。<strong>关键是让冲突可见，而不是默默覆盖。</strong>覆盖看起来「没报错」，实际上是丢了甲方的一次修改，而且永远不会有人知道丢了。</p>
+
+    <p>这一节的误区：有唯一索引就幂等（更新类防不住）；幂等键由服务端生成（重试时会生成新 key）；幂等只存响应体；ETag 只是缓存头；并发冲突靠无限重试解决。</p>
+
+    <h2>九、分页、过滤、排序与批量</h2>
+
+    <p>分页不是加一个 LIMIT，是定义「调用方如何稳定遍历一个会变化的数据集」。这像看书用书签而不是每次从第一页数到第 N 页：书在增补时，页码会漂，而书签不会。</p>
+
+    <h3>offset 与 cursor</h3>
+
+    <pre><code>-- 偏移分页
+SELECT * FROM orders ORDER BY created_at DESC LIMIT 20 OFFSET 40;
+
+-- 游标分页
+SELECT * FROM orders
+WHERE (created_at, id) &lt; (:last_created_at, :last_id)
+ORDER BY created_at DESC, id DESC LIMIT :page_size;</code></pre>
+
+    <p>偏移分页的问题在于它的成本结构：深分页越翻越慢，因为数据库要扫描并丢弃前 N 行；期间插入会造成重复，期间删除会造成漏数；并发写入下结果不稳定。它适合后台、小数据量、可接受漂移、并且需要跳页的场景。</p>
+
+    <p>游标的优点正好互补：深分页稳定、不随页码变慢、不受中间插入影响。代价也要说清：不能跳页；排序字段必须稳定且唯一（要用 ID 兜底）；游标要防篡改、可过期；改了排序之后旧游标就失效。它适合信息流、日志、消息、大数据遍历，以及对外 API 的默认选择。</p>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>偏移分页</th><th>游标分页</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>跳页</td><td>支持</td><td>不支持</td></tr>
+        <tr><td>深分页性能</td><td>差</td><td>好</td></tr>
+        <tr><td>数据漂移</td><td>重复或漏数</td><td>较稳定</td></tr>
+        <tr><td>实现复杂度</td><td>低</td><td>中</td></tr>
+        <tr><td>总数</td><td>易给</td><td>需额外查询或估算</td></tr>
+        <tr><td>推荐</td><td>后台、小数据</td><td>前台、大数据、公开 API</td></tr>
+      </tbody>
+    </table>
+
+    <h3>分页契约的十个细节</h3>
+
+    <p>这一节标题写「十个细节」，落到纸面上是下面这六条——它们是最容易在契约里漏掉的部分，剩下四条通常是这些的变体：</p>
+
+    <pre><code>① 默认页大小与最大页大小
+② total 是否给，精确还是估算
+③ 排序字段白名单与默认排序
+④ 游标是否不透明、是否过期
+⑤ 超过最大页大小是截断还是报错
+⑥ 未知过滤参数忽略还是报错，多值参数怎么传</code></pre>
+
+    <p>第 ⑤ 条尤其值得单独约定。截断看起来更宽容，但调用方会以为数据已经取全；报错更严格，但会让一次参数改动直接变成故障。两种都可以，唯一不可以的是「这次截断、下次报错」。</p>
+
+    <h3>过滤、排序、批量</h3>
+
+    <ul>
+      <li>排序与过滤字段必须白名单，不能把用户输入拼进 SQL；</li>
+      <li>排序必须加唯一键兜底，否则同值行顺序不稳定；</li>
+      <li>未知字段对外报错、对内可忽略，但要固定下来；</li>
+      <li>批量查询用 <code>POST /orders/batch-get</code>，避免 N 次 GET；</li>
+      <li>批量写入逐项返回结果，限制最大条数和请求体大小；</li>
+      <li>大数据量批量走异步任务。</li>
+    </ul>
+
+    <p>这一节的误区：游标一定更好（需要跳页的后台就不适合）；total 必须精确（大数据量下 count 很贵）；页大小越大越好；过滤参数可任意组合；排序只是展示问题。</p>
+
+    <h2>十、版本、兼容与弃用</h2>
+
+    <p>版本不是「我改了什么」，而是「我承诺在多久之内不弄坏谁」。这像手机系统升级：可以加功能，但不能让旧 App 一夜之间打不开。</p>
+
+    <h3>三种版本位置</h3>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>例子</th><th>优点</th><th>缺点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>URL 路径</td><td><code>/v1/orders</code></td><td>直观、易路由、易缓存</td><td>资源标识变化</td></tr>
+        <tr><td>请求头</td><td><code>X-API-Version: 2</code></td><td>URL 稳定</td><td>调试、缓存不直观</td></tr>
+        <tr><td>媒体类型</td><td><code>Accept: application/vnd.example.v2+json</code></td><td>语义纯粹</td><td>客户端复杂，网关支持差</td></tr>
+        <tr><td>查询参数</td><td><code>?version=2</code></td><td>简单</td><td>污染缓存键，不推荐</td></tr>
+      </tbody>
+    </table>
+
+    <p>对外公开 API 常用 URL 大版本；内部更常用「无版本加兼容演进，再加包名或字段号」。差别在于：内部可以协调，外部只能承诺。</p>
+
+    <h3>兼容与破坏清单</h3>
+
+    <table>
+      <thead>
+        <tr><th>变更</th><th>兼容性</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>新增可选响应字段</td><td>通常兼容</td><td>严格 schema 的客户端可能失败</td></tr>
+        <tr><td>新增可选请求字段</td><td>兼容</td><td>老客户端不传即可</td></tr>
+        <tr><td>新增枚举值</td><td>有条件兼容</td><td>客户端必须有 unknown 分支</td></tr>
+        <tr><td>新增接口或错误码</td><td>通常兼容</td><td>客户端要有兜底</td></tr>
+        <tr><td>放宽校验</td><td>通常兼容</td><td>可能改变业务语义</td></tr>
+        <tr><td>修改默认分页大小或排序</td><td>可能破坏</td><td>客户端可能假设了固定值</td></tr>
+        <tr><td>修改错误文案</td><td>潜在破坏</td><td>字符串匹配会坏</td></tr>
+        <tr><td>修改限流阈值</td><td>可能破坏</td><td>批量任务会失败</td></tr>
+      </tbody>
+    </table>
+
+    <p>破坏性变更的清单更长，值得单独列一份：</p>
+
+    <pre><code>删除字段 / 接口       重命名字段
+修改字段类型          修改字段语义或单位
+可选变必填            修改状态码
+修改错误码含义        修改默认值
+修改分页 / 排序语义   收紧校验
+修改认证方式          修改 ID 格式
+修改时间精度或时区</code></pre>
+
+    <p>这十四条里，<strong>「改语义」最隐蔽：类型没变、字段没删、编译能过，业务结果却变了。</strong>前几条在上线当天就会被发现，最后这条可能三个月后才从一张对账表上暴露出来，而那时候已经生成了一批错数据。</p>
+
+    <h3>两条铁律</h3>
+
+    <p><strong>调用方要宽容：</strong>忽略未知字段；枚举有 unknown 分支；不依赖列表顺序；不依赖错误文案；不假设字段永远非空。</p>
+
+    <p><strong>提供方要克制：</strong>只做加法；不改既有语义；新字段给默认值；新枚举有文档；删除前先弃用。</p>
+
+    <p>这两条必须成对出现。只要求提供方克制，等于把兼容责任全压在一侧；只要求调用方宽容，等于默许提供方随便改。兼容是双方的事，任何一方缺席都会在某个时刻断掉。</p>
+
+    <h3>弃用流程</h3>
+
+    <p>弃用不是发一条公告，而是一条可以观测、可以回退的流水线：</p>
+
+    <figure>
+      <svg viewBox="0 0 960 280" role="img" aria-label="接口弃用的流水线：宣布、双跑、灰度、观测、关闭与保留期">
+        <text x="24" y="26" font-size="12" fill="#2c3e50">弃用的每个阶段都要有可观测的通过条件，否则「宣布弃用」只是一句愿望</text>
+
+        <rect x="24" y="52" width="168" height="56" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="108" y="76" font-size="9.5" fill="#5a6068" text-anchor="middle">宣布弃用</text>
+        <text x="108" y="94" font-size="8" fill="#8a9199" text-anchor="middle">文档标记、加 Deprecation</text>
+
+        <rect x="216" y="52" width="168" height="56" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="300" y="76" font-size="9.5" fill="#5a6068" text-anchor="middle">新旧接口双跑</text>
+        <text x="300" y="94" font-size="8" fill="#8a9199" text-anchor="middle">新接口上线，旧接口不动</text>
+
+        <rect x="408" y="52" width="168" height="56" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="492" y="76" font-size="9.5" fill="#5a6068" text-anchor="middle">按调用方灰度迁移</text>
+        <text x="492" y="94" font-size="8" fill="#8a9199" text-anchor="middle">一个 key 一个 key 地迁</text>
+
+        <rect x="600" y="52" width="168" height="56" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="684" y="76" font-size="9.5" fill="#3f9a63" text-anchor="middle">观测旧接口流量</text>
+        <text x="684" y="94" font-size="8" fill="#8a9199" text-anchor="middle">按 key 归因，看还剩谁</text>
+
+        <rect x="600" y="188" width="168" height="56" rx="5" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.8"/>
+        <text x="684" y="212" font-size="9.5" fill="#b06a6a" text-anchor="middle">流量归零？</text>
+        <text x="684" y="230" font-size="8" fill="#b06a6a" text-anchor="middle">不归零就不能关</text>
+
+        <rect x="408" y="188" width="168" height="56" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="492" y="212" font-size="9.5" fill="#5a6068" text-anchor="middle">关闭旧接口</text>
+        <text x="492" y="230" font-size="8" fill="#8a9199" text-anchor="middle">先只读或限流，再关闭</text>
+
+        <rect x="216" y="188" width="168" height="56" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="300" y="212" font-size="9.5" fill="#5a6068" text-anchor="middle">保留期后返回 410</text>
+        <text x="300" y="230" font-size="8" fill="#8a9199" text-anchor="middle">给出继任版本地址</text>
+
+        <line x1="192" y1="80" x2="212" y2="80" stroke="#9aa3ad" stroke-width="1.2" marker-end="url(#arrowDep)"/>
+        <line x1="384" y1="80" x2="404" y2="80" stroke="#9aa3ad" stroke-width="1.2" marker-end="url(#arrowDep)"/>
+        <line x1="576" y1="80" x2="596" y2="80" stroke="#9aa3ad" stroke-width="1.2" marker-end="url(#arrowDep)"/>
+        <line x1="684" y1="110" x2="684" y2="184" stroke="#9aa3ad" stroke-width="1.2" marker-end="url(#arrowDep)"/>
+        <line x1="596" y1="216" x2="580" y2="216" stroke="#9aa3ad" stroke-width="1.2" marker-end="url(#arrowDep)"/>
+        <line x1="404" y1="216" x2="388" y2="216" stroke="#9aa3ad" stroke-width="1.2" marker-end="url(#arrowDep)"/>
+        <path d="M 600 216 C 520 260, 420 148, 400 116" fill="none" stroke="#c9cfd8" stroke-width="1" stroke-dasharray="5 4" marker-end="url(#arrowDep)"/>
+        <text x="440" y="266" font-size="8" fill="#8a9199">未归零：联系剩余调用方，回到灰度迁移</text>
+
+        <defs>
+          <marker id="arrowDep" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
+            <path d="M 0 0 L 7 3.5 L 0 7 z" fill="#9aa3ad"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>「流量归零」是唯一可以关闭的判据，不是「时间到了」</figcaption>
+    </figure>
+
+    <p>时间线（数量级示意，按合同调整）：第 0 月公告，文档标记并加 Deprecation 头；第 1 月新接口上线；第 2 到 6 月按调用方灰度；第 6 月旧接口只读或限流；第 7 月关闭，保留期后返回 410。</p>
+
+    <pre><code>Deprecation: true
+Sunset: Wed, 01 Jul 2026 00:00:00 GMT
+Link: &lt;https://api.example.com/v2/orders&gt;; rel="successor-version"</code></pre>
+
+    <p><strong>同时维护的版本不超过两个大版本。</strong>超过两个，维护、测试、文档、值班成本都会指数上升。长期多版本优先用适配层和特性开关，不要让核心领域逻辑分叉——一旦分叉，改一个业务规则要改三遍，迟早有一遍漏掉。</p>
+
+    <p>内部 RPC 的做法略有不同：包名或服务名带大版本；字段号只增不减，删除用 reserved 标记；新字段可选；不依赖字段顺序；用契约测试守住兼容。</p>
+
+    <p>这一节的误区：加字段一定安全；版本越多越稳；内部不需要弃用流程；文档里写了弃用就够了；兼容只是服务端的事。</p>
+
+    <h2>十一、契约工程：OpenAPI、Proto 与契约测试</h2>
+
+    <p>契约如果不能进 CI，它就只是愿望。这像建筑图纸：如果图纸和施工验收对不上，画得再漂亮也只是海报。</p>
+
+    <h3>载体与设计方式</h3>
+
+    <table>
+      <thead>
+        <tr><th>载体</th><th>适合</th><th>强项</th><th>弱项</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>OpenAPI</td><td>REST / HTTP</td><td>文档、Mock、代码生成、网关导入</td><td>语义表达有限</td></tr>
+        <tr><td>Protobuf</td><td>gRPC 或内部 RPC</td><td>强类型、二进制、字段号兼容</td><td>可读性、浏览器支持</td></tr>
+        <tr><td>JSON Schema</td><td>事件、消息</td><td>通用、语言无关</td><td>工具链不统一</td></tr>
+        <tr><td>AsyncAPI</td><td>事件驱动</td><td>描述通道与消息</td><td>生态相对小</td></tr>
+      </tbody>
+    </table>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>流程</th><th>风险</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>设计优先</td><td>先写契约，再生成或实现</td><td>容易和实现脱节</td></tr>
+        <tr><td>代码优先</td><td>从注解或代码生成契约</td><td>易把实现细节暴露成契约</td></tr>
+        <tr><td>双轨</td><td>代码生成加 CI 对比</td><td>需要工具和纪律</td></tr>
+      </tbody>
+    </table>
+
+    <p>对外建议设计优先；内部可以代码优先加自动导出，但必须进 CI。两者的区别在于「谁先说了算」——对外是契约先于实现，实现去适配；内部是代码事实先于契约，但要有一道机器检查保证事实没有偷偷变。</p>
+
+    <h3>契约测试与 CI 门禁</h3>
+
+    <p>测试内容包含：响应结构、必填字段、枚举集合、状态码、错误结构、新增字段是否破坏老客户端、消费者期望是否满足。</p>
+
+    <p>消费者驱动的契约测试，思路是这样一条链：</p>
+
+    <pre><code>消费者写期望 → 生成契约 → 提供方在 CI 中验证 → 不匹配则阻断发布</code></pre>
+
+    <p>把它接到流水线上，顺序是：提交代码、生成契约、规范检查、兼容性对比、破坏则阻断（否则跑契约测试）、最后发布文档与 SDK。中间那道「兼容性对比」是成本最低的一环，它只看结构差异，不需要跑起服务就能拦住大部分破坏性变更。</p>
+
+    <h3>Schema 演进规则</h3>
+
+    <p><strong>JSON：</strong>只加可选字段；不删字段，先标记 deprecated；不改类型；枚举新增值要通知；未知字段忽略。</p>
+
+    <p><strong>Protobuf：</strong>字段号永不复用；删除字段用 reserved；不改类型和含义；新字段给默认值；对 oneof 的变更保持谨慎。</p>
+
+    <p><strong>Avro：</strong>新增字段必须有默认值；删除字段只能用默认值补齐；用 Schema Registry 做兼容检查。</p>
+
+    <p>文档与代码不同步的解法，是把两者绑在同一处：从代码生成契约；CI 比对生成结果；跑契约测试；Mock 由契约生成；文档站点自动发布；契约版本与代码版本绑定。</p>
+
+    <p>这一节的误区：有接口文档页面就有契约（它可能不校验兼容）；契约测试是测试团队的事；Proto 天然兼容；文档越全越好（关键是准确、可执行）；生成代码就不需要评审。</p>
+
+    <h2>十二、认证、授权、租户与限流</h2>
+
+    <p>这四个词经常被混着说，其实各答一件事：认证答「你是谁」，授权答「你能干什么」，租户答「你能看谁的数据」，限流答「你能用多少」。好比进大楼刷卡、能进哪个楼层、只能进自己那间办公室、每天最多进几次——四道关卡，缺一道就漏一类风险。</p>
+
+    <h3>认证与授权</h3>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>适用</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>OAuth2 客户端凭证</td><td>服务间</td><td>保管 secret，按服务授予 scope</td></tr>
+        <tr><td>授权码加 PKCE</td><td>用户授权</td><td>前端不保存 secret</td></tr>
+        <tr><td>OIDC</td><td>身份认证</td><td>校验 issuer、audience、过期</td></tr>
+        <tr><td>API Key</td><td>简单开放 API</td><td>可轮换、可吊销、按 key 限流</td></tr>
+        <tr><td>双向 TLS</td><td>高安全内部通信</td><td>证书生命周期管理</td></tr>
+        <tr><td>HMAC 签名</td><td>Webhook 或开放接口</td><td>防重放、时间窗、密钥轮换</td></tr>
+      </tbody>
+    </table>
+
+    <table>
+      <thead>
+        <tr><th>授权模型</th><th>粒度</th><th>适用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Scope</td><td>接口、能力</td><td>开放平台、服务间</td></tr>
+        <tr><td>角色模型</td><td>角色</td><td>后台管理</td></tr>
+        <tr><td>属性模型</td><td>属性、策略</td><td>复杂条件</td></tr>
+        <tr><td>资源级授权</td><td>单条资源</td><td>订单、文档、项目</td></tr>
+        <tr><td>行级或列级</td><td>数据行、字段</td><td>多租户、数据权限</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Scope 只回答「这个应用能不能调这个接口」，不回答「这个用户能不能看这条订单」。</strong>把这两件事混为一谈，就会得到「我有订单接口的权限，所以我应该能看任意一张订单」这种荒唐结论，而它在代码里往往真的成立了。</p>
+
+    <h3>越权与租户隔离</h3>
+
+    <pre><code>GET /orders/ord_123
+Authorization: Bearer &lt;用户 A 的 token&gt;</code></pre>
+
+    <p>只校验 token 有效、不校验订单归属，就是典型的越权访问。正确链路是四步：</p>
+
+    <pre><code>认证 → 取 subject / tenant → 查资源 → 校验归属或权限 → 返回</code></pre>
+
+    <p><strong>不要只在列表接口做权限过滤，详情、导出、下载、回调都要做。</strong>列表有过滤、详情没有，是最常见的漏法——因为列表接口天然要带查询条件，写过滤顺手，而详情接口看起来「只是按 ID 拿一条记录」。</p>
+
+    <p>租户隔离有四条硬要求：租户 ID 必须来自可信身份上下文，不能来自请求体；每个查询强制带 tenant 条件；缓存 key 带 tenant；异步任务的消息体带 tenant 并在消费时再校验一次，日志脱敏。</p>
+
+    <h3>限流与配额</h3>
+
+    <pre><code>限流：每秒 / 每分钟允许多少请求
+配额：每天 / 每月允许多少总量
+并发：同时允许多少在途请求</code></pre>
+
+    <p>维度可以是应用或 key、租户、用户、接口，以及 IP（这一维要谨慎，NAT 后面的一大批用户会被一起误伤）。</p>
+
+    <pre><code>HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+RateLimit-Limit: 1000
+RateLimit-Remaining: 0
+RateLimit-Reset: 30</code></pre>
+
+    <p>令牌桶允许短突发，漏桶更平滑。但要清楚：只做网关限流不够——内部调用、消息消费、定时任务都可能绕过网关，需要「网关加应用加依赖」三层。很多限流失效的现场，都是因为实际流量根本没走那条被限住的路径。</p>
+
+    <p>这一节的误区：有认证就有授权；网关注入 tenant 就安全（内部直连、消息、定时任务都会绕过）；限流是运维的事；API Key 不会泄露；权限校验只在控制层做。</p>
+
+    <h2>十三、异步与长任务</h2>
+
+    <p>长任务占着 HTTP 连接，是在用稀缺资源等一个未知结果。这像寄快递：不会站在柜台等签收，而是拿一张运单号，之后再查。</p>
+
+    <h3>何时异步与 202 加状态资源</h3>
+
+    <p>适合异步的信号有一组：预计执行超过几秒；依赖多个慢下游；需要排队削峰；结果可以稍后取；批量、导入、导出、对账、媒体处理这类天然长耗时的活儿。反过来说，短任务同步更简单，<strong>不要为了架构感把所有接口做成异步</strong>——异步的每一个优点，都要用状态、重试、补偿、可查询这几样东西去换。</p>
+
+    <pre><code>POST /exports
+Idempotency-Key: 2f1c...
+{ "type": "ORDER", "from": "2026-01-01", "to": "2026-02-01" }
+
+HTTP/1.1 202 Accepted
+Location: /exports/exp_123</code></pre>
+
+    <pre><code>{
+  "id": "exp_123",
+  "status": "RUNNING",
+  "progress": 42,
+  "result_url": null,
+  "error": null
+}</code></pre>
+
+    <p>状态机是 PENDING 到 RUNNING，再到 SUCCEEDED、FAILED 或 CANCELLED。完成后给 result_url 和 expires_at——没有保留期的结果地址，等于给调用方挖了个坑。</p>
+
+    <h3>长任务时序</h3>
+
+    <pre><code>调用方   ──提交任务（带幂等键）──>         API 服务
+API 服务 ──写入任务与幂等记录──>           状态存储
+API 服务 ──投递任务消息──>                 任务队列
+API 服务 ──202 加状态地址──>               调用方
+任务队列 ──消费任务──>                     执行器
+执行器   ──更新为运行中、再更新为成功并写结果地址──> 状态存储
+调用方   ──轮询状态地址──>                 API 服务
+API 服务 ──查询任务──>                     状态存储
+API 服务 ──返回状态与结果──>               调用方</code></pre>
+
+    <p>这条链上真正容易出错的不是执行器，是第二行和第三行之间的空隙：任务记录写进去了，消息还没投出去，服务挂了，这个任务就永远停在 PENDING。所以要么两者同事务加出站表，要么让调度器定期扫 PENDING 补齐。</p>
+
+    <h3>轮询与回调</h3>
+
+    <p>轮询的写法要克制：返回 Retry-After 告诉对方多久再来；客户端指数退避；限制最大轮询时长；完成或失败后停止；结果有保留期。一万个任务每秒轮询一次，就足以把状态接口打挂——而状态接口挂了，所有任务看起来都失败了。</p>
+
+    <p>Webhook 的要点在报文里就能看出来：</p>
+
+    <pre><code>POST https://partner.example.com/callback
+X-Signature: t=...,v1=...
+X-Event-Id: evt_123
+X-Timestamp: 1767225600</code></pre>
+
+    <p>签名要覆盖时间戳加请求体；时间窗例如 5 分钟（数量级示意）；事件 ID 用来做幂等；至少一次投递，接收方必须自己幂等；失败重试加退避加死信；提供重放接口；回调地址变更要验证归属；敏感数据不放 URL。</p>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>实时性</th><th>复杂度</th><th>适用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>轮询</td><td>低</td><td>低</td><td>简单、外部集成</td></tr>
+        <tr><td>Webhook</td><td>高</td><td>中高</td><td>外部伙伴事件</td></tr>
+        <tr><td>消息队列</td><td>高</td><td>高</td><td>内部解耦</td></tr>
+        <tr><td>SSE 或 WebSocket</td><td>高</td><td>高</td><td>前端实时</td></tr>
+      </tbody>
+    </table>
+
+    <p>这一节的误区：异步就是丢进消息队列（还要状态、重试、补偿、可查询）；202 代表成功（它只代表受理）；Webhook 发一次就够；轮询不用限流（它是 QPS 放大器）；任务失败不需要通知。</p>
+
+    <h2>十四、内部 API 与外部 API</h2>
+
+    <p>内部 API 的默认读者是同事，外部 API 的默认读者是「明天可能离职的陌生工程师」。这像内部备忘录和对外合同：信息密度和责任边界完全不同，用备忘录的写法去写合同，每一条都会被重新解释一遍。</p>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>内部 API</th><th>外部 API</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>默认读者</td><td>同一组织的研发</td><td>未知团队或伙伴</td></tr>
+        <tr><td>变更窗口</td><td>可协调，短</td><td>合同约束，长</td></tr>
+        <tr><td>文档</td><td>代码注释加示例</td><td>完整参考、指南、SDK</td></tr>
+        <tr><td>错误信息</td><td>可有内部细节</td><td>可行动，不泄密</td></tr>
+        <tr><td>认证</td><td>服务身份</td><td>OAuth2、Key 或签名</td></tr>
+        <tr><td>限流</td><td>内部配额</td><td>套餐、租户、应用</td></tr>
+        <tr><td>SLA</td><td>内部目标</td><td>合同化</td></tr>
+        <tr><td>支持</td><td>群聊或值班</td><td>工单或公告</td></tr>
+        <tr><td>安全</td><td>网络隔离加身份</td><td>威胁建模加审计加合规</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>内部最易忽略的三件事：</strong>调用方清单（不知道谁在调，就无法弃用）、跨团队的发布节奏、隐性契约（直接读你的库、复用你的数据结构、依赖你的枚举）。<strong>外部必须多做的三件事：</strong>沙箱环境、幂等与重放、变更公告与迁移支持。</p>
+
+    <p>这三对之所以值得单独列，是因为它们的成本不对称：补上几乎不花什么，漏掉却会在某个时点变成一次无法收场的变更。</p>
+
+    <h2>十五、四个演进案例</h2>
+
+    <p>前面十几节讲的是「怎么设计」，这一节讲「怎么改」。三种最典型的动作，风险差了一个量级：</p>
+
+    <figure>
+      <svg viewBox="0 0 960 320" role="img" aria-label="API 演进的三种动作：加字段、改语义、删字段，以及各自的断裂风险">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">三种动作里，只有一种是「想着没事、其实最危险」的</text>
+
+        <rect x="40" y="48" width="270" height="196" rx="5" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="60" y="76" font-size="11" fill="#3f9a63">① 加字段</text>
+        <text x="60" y="102" font-size="8.5" fill="#5a6068">响应里多一个可选字段，老调用方忽略即可</text>
+        <text x="60" y="124" font-size="8.5" fill="#5a6068">断裂条件：对方用严格 schema 校验</text>
+        <text x="60" y="146" font-size="8.5" fill="#5a6068">或封闭枚举，新值没有 unknown 分支</text>
+        <text x="60" y="168" font-size="8.5" fill="#5a6068">代价：字段永久存在，语义再变要再走一轮</text>
+        <text x="60" y="212" font-size="10" fill="#3f9a63">通常不断，但不是无条件兼容</text>
+
+        <rect x="345" y="48" width="270" height="196" rx="5" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.8"/>
+        <text x="365" y="76" font-size="11" fill="#b06a6a">② 改语义</text>
+        <text x="365" y="102" font-size="8.5" fill="#5a6068">金额从分改元，状态 1 的含义换掉</text>
+        <text x="365" y="124" font-size="8.5" fill="#5a6068">类型没变、字段没删、编译能过</text>
+        <text x="365" y="146" font-size="8.5" fill="#5a6068">调用方按旧含义解释，错得悄无声息</text>
+        <text x="365" y="168" font-size="8.5" fill="#5a6068">回滚后，旧代码读不懂新数据</text>
+        <text x="365" y="212" font-size="10" fill="#b06a6a">一定断，而且最难发现</text>
+
+        <rect x="650" y="48" width="270" height="196" rx="5" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="670" y="76" font-size="11" fill="#5a6068">③ 删字段 / 改类型</text>
+        <text x="670" y="102" font-size="8.5" fill="#5a6068">调用方反序列化直接失败</text>
+        <text x="670" y="124" font-size="8.5" fill="#5a6068">错误立刻暴露，反而最好排查</text>
+        <text x="670" y="146" font-size="8.5" fill="#5a6068">代价：破坏性变更，必须走弃用流程</text>
+        <text x="670" y="168" font-size="8.5" fill="#5a6068">版本号或扩缩容式迁移二选一</text>
+        <text x="670" y="212" font-size="10" fill="#5a6068">一定断，但断得最响</text>
+
+        <line x1="40" y1="272" x2="920" y2="272" stroke="#e5e8ec" stroke-width="1"/>
+        <text x="40" y="296" font-size="10" fill="#8a9199">危险程度：② &gt; ③ &gt; ①——② 没有任何自动检查能拦住它，只能靠「新名字新字段、双写、双读、灰度」这一套流程。</text>
+      </svg>
+      <figcaption>「改语义」是唯一一种既不报错、又一定会断的动作</figcaption>
+    </figure>
+
+    <h3>加字段</h3>
+
+    <p><strong>现象与难点：</strong>订单接口要新增一个 delivery_type。严格 schema 的客户端会拒绝未知字段；做全量字段对比的测试会误判；默认值、可空性、枚举范围都要定义；老客户端不传时行为必须明确。</p>
+
+    <p><strong>判据：</strong>客户端是否忽略未知字段？有没有封闭枚举或严格 DTO？新字段是否可选？默认值会不会改变业务？</p>
+
+    <p><strong>解法：</strong>新字段设为可选，响应始终返回（给默认值）；枚举里留 UNKNOWN；先双写观察；契约测试覆盖「老客户端忽略新字段」这一条。</p>
+
+    <p><strong>代价：</strong>字段永久存在；语义再变还要走下一个案例。</p>
+
+    <h3>改语义</h3>
+
+    <p><strong>现象与难点：</strong>金额从「分」改成「元」，或者 status 等于 1 从「已支付」改成「待支付」。类型没变、字段没删，编译和单测都能过；调用方按旧语义解释，错得悄无声息；历史数据和新数据混杂在一起；回滚之后旧代码读不懂新数据。</p>
+
+    <p><strong>判据：</strong>字段有没有被写死解释？历史值怎么区分？上下游能否同时切换？回滚后能否读懂？</p>
+
+    <p><strong>解法</strong>是扩缩容式的五步迁移：</p>
+
+    <pre><code>阶段一  新增字段并双写
+阶段二  新老字段并行读取
+阶段三  切换读取新字段
+阶段四  停止写老字段
+阶段五  观察后删除老字段</code></pre>
+
+    <p>配套要求：新字段用新名字，不复用旧名；双写期间对账；读路径按租户或调用方灰度；旧字段至少保留一个发布周期；监控新旧不一致率。</p>
+
+    <p><strong>代价：</strong>双写复杂度、存储成本、迁移期长。</p>
+
+    <h3>拆服务</h3>
+
+    <p><strong>现象与难点：</strong>把订单服务里的履约逻辑拆成独立服务。调用方只认原接口；数据归属、事务边界、延迟都变了；灰度期两套逻辑并存；回滚要能真的回得去。</p>
+
+    <p><strong>判据：</strong>契约能否不变？数据迁移是否可逆？双跑能否对比？调用方能否无感？</p>
+
+    <p><strong>解法：</strong>先加防腐层或门面保住原契约；新服务上线，双写或变更数据捕获同步；读路径按比例切流；对比新旧结果；全量之后保留回滚开关一个周期；最后下线旧逻辑。</p>
+
+    <p><strong>代价：</strong>双写一致性、延迟增加、运维复杂度上升。</p>
+
+    <h3>迁移消费者</h3>
+
+    <p><strong>现象与难点：</strong>旧接口有 30 个调用方，要迁到新接口。不知道完整清单；里面有脚本、定时任务、外部伙伴；有的已经没人维护；迁移窗口和业务节奏冲突。</p>
+
+    <p><strong>判据：</strong>网关或日志能否按调用方归因？每个调用方有没有 owner？旧接口流量是否可观测？有没有合同或公告义务？</p>
+
+    <p><strong>解法：</strong>用网关日志、链路追踪、API key 建清单；按 key 统计；提供指南、示例、SDK、沙箱；新旧双跑；加 Deprecation 与 Sunset 头；按调用方灰度；无主调用方逐个联系或降级；流量归零后关闭，保留期后返回 410。</p>
+
+    <p><strong>四个案例的共同点：</strong>先观测再变更；先加法再替换；先双跑再切换；先灰度再全量；始终保留回滚。</p>
+
+    <p>这五条合起来其实是一句话：把一次不可逆的变更，拆成一串可逆的小变更。四个案例的差别只在「拆成几步」，而这个步数由风险决定，不由工期决定。</p>
+
+    <h2>十六、上线前检查清单</h2>
+
+    <pre><code>[ ] 消费者清单和 owner 明确
+[ ] 成功 / 失败 / 空结果示例齐全，字段可空性、默认值、单位写清
+[ ] 错误码、可重试性、Retry-After 写清，分页、过滤、排序规则写清
+[ ] 版本策略和弃用流程写清，OpenAPI / Proto 已生成并进 CI
+[ ] 写接口有幂等方案，并发更新有版本 / ETag / 锁
+[ ] 超时、重试、熔断策略明确，批量接口有上限和部分失败语义
+[ ] 长任务有状态资源和结果保留期，Webhook 有签名与幂等
+[ ] 资源级授权覆盖详情 / 导出 / 回调
+[ ] 租户 ID 来自可信上下文，限流按调用方配置
+[ ] 关键指标、日志、trace 已接入，错误响应不泄露内部信息
+[ ] 容量和限流阈值有依据，回滚方案已验证
+[ ] 文档、SDK、变更日志已更新</code></pre>
+
+    <p>这十二条里，凡是写着「写清」的，都是无法靠工具检查、只能靠人确认的部分；凡是有具体产物的（契约文件、示例、开关、看板），都可以进 CI 或进发布检查单。区分这两类，就知道哪些该自动化、哪些只能靠评审。</p>
+
+    <h2>十七、常见误区</h2>
+
+    <ul>
+      <li><strong>「接口能调通就算完成」。</strong>调通只验证了语法契约；语义、幂等、并发、错误处理才是事故高发区。</li>
+      <li><strong>「加字段一定兼容」。</strong>严格 schema、封闭枚举、固定 DTO、字段全量对比，都可能因为一个新字段而失败。</li>
+      <li><strong>「幂等就是唯一索引」。</strong>更新类操作、状态机、响应重放都要单独设计。</li>
+      <li><strong>「分页就是 LIMIT 加 OFFSET」。</strong>深分页性能和数据漂移会在数据量上来之后集中爆发。</li>
+      <li><strong>「错误信息越详细越好」。</strong>对外要可行动，不能泄露堆栈、SQL、内部服务名。</li>
+      <li><strong>「长任务用消息队列就完事」。</strong>还需要状态、重试、补偿、结果查询和保留期。</li>
+      <li><strong>「文档写清楚就行」。</strong>不能机器校验的契约，三个月后一定漂移。</li>
+    </ul>
+
+    <p>七条误区有一个共同结构：它们都把契约的一个面当成了全部。调通是语法面，加字段是结构面，唯一索引是存储面，分页是查询面——每一面单独看都对，合用起来就漏掉了其余十一面。</p>
+
+    <h2>十八、自测</h2>
+
+    <p>能回答下面这十二问，这一篇就算过关：</p>
+
+    <ul>
+      <li>你的 API 十二个契约面里，哪三个最容易被忽略？</li>
+      <li>新增枚举值时，客户端有 unknown 分支吗？</li>
+      <li>支付或下单的幂等键作用域是什么？保留多久？</li>
+      <li>同幂等键但请求体不同，服务返回什么？</li>
+      <li>并发更新冲突时，调用方怎么知道该重新读取？</li>
+      <li>消息重复投递时，消费者靠什么去重？</li>
+      <li>你的 API 默认用偏移分页还是游标？深分页上限多少？</li>
+      <li>错误码里哪些可重试，429 是否返回 Retry-After？</li>
+      <li>兼容期多久？旧接口关闭前怎么确认流量归零？</li>
+      <li>改字段语义时，扩缩容式迁移分几步？</li>
+      <li>详情接口做了资源级授权吗？租户 ID 可能来自请求体吗？</li>
+      <li>Webhook 是否验签、防重放、幂等？长任务失败后调用方怎么知道？</li>
+    </ul>
+
+    <p>前十一问都能在一份接口文档里找到答案，第十二问往往找不到——因为它跨越了同步和异步两条路径。这也说明一件事：接口文档的完备性，通常止步于「我这个服务返回了什么」，而契约的完备性要求一直延伸到「对方拿到之后会发生什么」。</p>
+
+    <h2>十九、附录</h2>
+
+    <h3>A. 状态码速查</h3>
+
+    <table>
+      <thead>
+        <tr><th>码</th><th>名称</th><th>什么时候用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>200</td><td>OK</td><td>同步成功，有响应体</td></tr>
+        <tr><td>202</td><td>Accepted</td><td>已受理，异步处理</td></tr>
+        <tr><td>204</td><td>No Content</td><td>成功，无响应体</td></tr>
+        <tr><td>304</td><td>Not Modified</td><td>条件请求未变化</td></tr>
+        <tr><td>400</td><td>Bad Request</td><td>语法或格式错误</td></tr>
+        <tr><td>401</td><td>Unauthorized</td><td>未认证或 token 无效</td></tr>
+        <tr><td>403</td><td>Forbidden</td><td>已认证，无权限</td></tr>
+        <tr><td>404</td><td>Not Found</td><td>资源不存在</td></tr>
+        <tr><td>409</td><td>Conflict</td><td>与资源当前状态冲突</td></tr>
+        <tr><td>412</td><td>Precondition Failed</td><td>If-Match 版本不匹配</td></tr>
+        <tr><td>422</td><td>Unprocessable Content</td><td>语义校验失败</td></tr>
+        <tr><td>429</td><td>Too Many Requests</td><td>限流</td></tr>
+        <tr><td>500</td><td>Internal Server Error</td><td>未预期错误</td></tr>
+        <tr><td>502 / 503 / 504</td><td>网关、不可用、超时</td><td>通常可退避重试</td></tr>
+      </tbody>
+    </table>
+
+    <h3>B. 错误码命名模板</h3>
+
+    <pre><code>领域_对象_原因
+
+PAYMENT_ORDER_NOT_FOUND
+PAYMENT_ORDER_ALREADY_PAID
+INVENTORY_SKU_INSUFFICIENT
+AUTH_TOKEN_EXPIRED
+COMMON_RATE_LIMITED</code></pre>
+
+    <p>规则：全大写下划线；领域前缀；原因描述「发生了什么」；只增不改；文档与代码同源。</p>
+
+    <h3>C. 最小 OpenAPI 骨架</h3>
+
+    <pre><code>openapi: 3.0.3
+info: { title: Order API, version: 1.0.0 }
+paths:
+  /orders/{id}:
+    get:
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: 订单详情, content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "404": { description: 不存在, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+components:
+  schemas:
+    Order:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [CREATED, PAID, CANCELLED] }
+    Problem:
+      type: object
+      properties: { type: { type: string }, code: { type: string } }</code></pre>
+
+    <p><strong>示例只列骨架，真实契约要补齐必填、可空、示例、错误码和枚举说明。</strong>骨架解决的是「有没有」，完整契约解决的是「会不会漂移」——两者之间差的就是那份被 CI 校验的东西。</p>
+
+    <h3>D. 一句话总结</h3>
+
+    <pre><code>API 设计的终点，不是「今天能调通」，
+而是「半年后我改了实现，调用方不用改」。</code></pre>
+
+    <h2>二十、下一篇</h2>
+
+    <p>这一篇讲的是「契约怎么定、怎么改才不断」。而所有契约最终都要落到一处具体的地方——接口背后的那几张表。字段、类型、索引、约束，一旦写进去，改动成本比接口还高一个量级。</p>
+
+    <p>下一篇：<strong>表结构设计</strong>——为什么「先有表再有需求」是改造中最难纠正的一步，以及字段、索引与约束该怎么定才留得住余地。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

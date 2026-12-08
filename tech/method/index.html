@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>架构复盘与方法论 - 系列文章</title>
-  <meta name="description" content="四十二篇，分八段：工程方法与决策、分布式与微服务、架构演进与选型、高并发与稳定性、数据架构、工程结构与框架、语言与运行时、AI 工程。">
+  <meta name="description" content="四十五篇，分八段：工程方法与决策、分布式与微服务、架构演进与选型、高并发与稳定性、数据架构、工程结构与框架、语言与运行时、AI 工程。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -38,7 +38,7 @@
 
         <div class="intro">
           <p>这个系列<strong>不讲某一个具体系统</strong>，讲的是判断：一个问题该从哪切、一个方案该不该上、一次重构该不该做、一条「最佳实践」什么时候是错的。</p>
-          <p>四十二篇分八段：<strong>工程方法与决策</strong>（1–9）、<strong>分布式与微服务</strong>（10–15）、<strong>架构演进与选型</strong>（16–22）、<strong>高并发与稳定性</strong>（23–32）、<strong>数据架构</strong>（33–34）、<strong>工程结构与框架</strong>（35–37）、<strong>语言与运行时</strong>（38–40）、<strong>AI 工程</strong>（41–42）。</p>
+          <p>四十五篇分八段：<strong>工程方法与决策</strong>（1–9）、<strong>分布式与微服务</strong>（10–15）、<strong>架构演进与选型</strong>（16–22）、<strong>高并发与稳定性</strong>（23–32）、<strong>数据架构</strong>（33–34）、<strong>工程结构与框架</strong>（35–37）、<strong>语言与运行时</strong>（38–40）、<strong>AI 工程</strong>（41–42）。</p>
           <p>每一篇的落点都是同一件事：<strong>给出一条能被反驳的判据</strong>。判据的价值不在于它对，在于它说得出「什么情况下它就不成立」。</p>
         </div>
         <div class="article-item">
@@ -294,6 +294,24 @@
           <p class="highlight">👉 核心观点：判据是「去掉模型，这个产品还剩什么」</p>
         </div>
 
+        <div class="article-item">
+          <h3><a href="43-claude-code.html">第 43 篇：Claude Code 最佳实践——把判断力放进流程里</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
+          <p class="desc">工具越强，越需要知道什么时候不该用它。重点不在提示词，而在把判断、验证与回退写进流程。</p>
+          <p class="highlight">👉 核心观点：判断力不在模型里，在流程里</p>
+        </div>
+        <div class="article-item">
+          <h3><a href="44-api-design.html">第 44 篇：API 设计与演进——契约发出去就撤不回</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
+          <p class="desc">接口是一次性投入、长期负债的典型：设计时省下的每一分钟，都会在演进时按调用方数量加倍偿还。</p>
+          <p class="highlight">👉 核心观点：能加字段，不能改语义</p>
+        </div>
+        <div class="article-item">
+          <h3><a href="45-table-design.html">第 45 篇：表结构设计——schema 是最便宜也最贵的约束</a></h3>
+          <div class="meta">2026-12 · 已发布</div>
+          <p class="desc">约束写在应用里会被绕过，写在 DDL 里不会。而代价是一旦写错，改起来比代码贵一个量级。</p>
+          <p class="highlight">👉 核心观点：把能表达成约束的规则，交给数据库</p>
+        </div>
       </div>
     </div>
   </section>
