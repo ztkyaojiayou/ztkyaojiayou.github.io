@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>技术选型：硬门槛在前，评分在后 - 架构复盘与方法论</title>
+  <meta name="description" content="选型的敌人不是差方案，是看起来最好的方案。硬门槛不参与加权评分：不满足就是出局，不是扣十分。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>技术选型——硬门槛在前，评分在后</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 18 篇</div>
+
+    <div class="takeaway">
+      <p>选型不是选「谁最强」，是<strong>在业务、团队、规模、一致性、成本、时间的约束下，选一个能落地、能维护、能退出的方案。</strong></p>
+      <p>硬门槛不参与加权评分：<strong>不满足就是出局，不是扣十分。</strong></p>
+      <p>权重的意义是让你把话说清楚，不是让你把选择权交给一张表。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先给结论</h2>
+
+    <p>选型讨论最常见的失败场面，不是最后选错了组件，而是整场讨论从头到尾没有约束。有人贴一张 benchmark 图，有人引一句「某个大厂就是这么做的」，然后会议变成站队：谁嗓门大、谁资历深、谁最近正好读了一篇新文章，谁就赢。赢完之后半年，团队发现这东西没人会运维，招不到人，也换不掉。</p>
+
+    <p>所以后来我们把选型压缩成一句话，先把结论摆出来，再一条条解释它为什么成立。</p>
+
+    <pre><code>一句话：选型 = 硬门槛淘汰 + 加权评分 + PoC 验证 + ADR 记录 + 退出策略；
+默认、例外、红线三件套。</code></pre>
+
+    <p>拆开是这个意思：先用硬门槛把「根本不能选」的淘汰掉，再对活下来的候选做加权评分，评分最高的那个还要经过 PoC 验证，验证通过之后写一份决策记录，并且从一开始就想好怎么退出。日常决策则靠三件套：有个默认答案、允许有例外、有几条不能碰的红线。十条要点如下。</p>
+
+    <ol>
+      <li><strong>先过硬门槛，再做比较。</strong>合规、团队、部署、规模不满足，性能再高也出局。硬门槛回答的是「能不能」，评分回答的是「多好」，前者是布尔值，后者才是排序。</li>
+      <li><strong>选「合适」，不选「最强」。</strong>最强通常意味着最贵、最难运维、最难招人。它的优点写在官网上，它的代价写在你未来两年的值班表上。</li>
+      <li><strong>默认 + 例外 + 红线。</strong>没有默认，每次都要从零争论；没有例外，规矩会变成教条；没有红线，迟早踩坑。三样缺一样，制度就只剩形式。</li>
+      <li><strong>TCO 不是 License。</strong>人力、迁移、故障、学习、锁定，往往比软件本身贵得多。开源软件的第一笔账单通常不在采购单上。</li>
+      <li><strong>PoC 只验证假设。</strong>它不验证「能不能跑起来」，而是验证「在你的负载、你的失败态下是否可接受」。能跑起来的东西太多了。</li>
+      <li><strong>可逆性优先。</strong>标准协议、数据可导出、抽象边界清晰，比「功能多」更值钱。功能是现在就能看到的收益，可逆性是未来才兑现的保险。</li>
+      <li><strong>阶段决定答案。</strong>初创追速度，增长追瓶颈，规模化追治理；同一个问题在不同阶段有不同答案，照抄答案等于照抄别人的约束。</li>
+      <li><strong>团队能力是硬约束。</strong>团队不会运维的组件，再先进也是负债。它不会因为你喜欢就变简单。</li>
+      <li><strong>决策要留痕。</strong>ADR 记录背景、选项、理由、后果、复评触发。写下来的目的不是留档，是让下一个接手的人知道当时排除了什么。</li>
+      <li><strong>选型会过期。</strong>版本、生态、成本都在变；定期复评，不要一次定终身。</li>
+    </ol>
+
+    <h2>二、选型到底在选什么</h2>
+
+    <p>「选型」这个词很容易让人想到一张打分表。但在打分之前，有两件事得先做：判断这次决策的分量，以及判断谁有资格说话。这两件事决定了你该花两天还是两个月，也决定了最后的结论能不能落地。</p>
+
+    <h3>2.1 三种决策</h3>
+
+    <table>
+      <thead>
+        <tr><th>类型</th><th>例子</th><th>特点</th><th>做法</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>战略型</strong></td><td>语言 / 主数据库 / 云厂商</td><td>不可逆、影响多年</td><td>慢、PoC、ADR、留退出</td></tr>
+        <tr><td><strong>战术型</strong></td><td>缓存 / 网关 / 日志库</td><td>可替换、影响局部</td><td>默认 + 例外</td></tr>
+        <tr><td><strong>实验型</strong></td><td>新框架 / 新工具</td><td>高风险、可回滚</td><td>时间盒、隔离、灰度</td></tr>
+      </tbody>
+    </table>
+
+    <p>三类决策的分量差了一个数量级，所以流程也该差一个数量级。战略型决策不可逆、影响多年，值得慢下来：画像、课选、PoC、ADR 走一遍，几个月是正常的；花在这里的时间，会从后面三年的迁移成本里省回来。</p>
+
+    <p>战术型决策可替换、影响局部，用「默认 + 例外」就够：默认是什么、什么条件下才允许破例，两句话能说完。实验型决策风险高但可回滚，用时间盒和隔离控制——给它两周和一个独立的环境，跑不通就撤，不占用主干。</p>
+
+    <p><strong>先判断这是哪类决策，再决定花多少时间。用战略决策的流程选一个日志库，是浪费；用战术决策的随意选主数据库，是灾难。</strong></p>
+
+    <h3>2.2 「最好」与「最合适」</h3>
+
+    <table>
+      <thead>
+        <tr><th>标准</th><th>内容</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>最好</strong></td><td>benchmark 最高、功能最多、社区最热</td></tr>
+        <tr><td><strong>最合适</strong></td><td>满足硬约束、团队能维护、TCO 可接受、能退出</td></tr>
+      </tbody>
+    </table>
+
+    <p>这两列很少指向同一个东西，原因在于它们优化的目标不同。前者优化的是「在别人的场景里的表现」，后者优化的是「在你的约束下的存活率」。</p>
+
+    <p><strong>选型的敌人不是「差方案」，是「看起来最好的方案」。</strong>差方案一眼就被排除，没人会为它辩护；而看起来最好的方案几乎每一项都快，只有一项慢——它最难运维，或者最难招人，或者锁定最深。偏偏这一项，恰好是三年成本的主要来源。</p>
+
+    <h3>2.3 谁参与</h3>
+
+    <table>
+      <thead>
+        <tr><th>角色</th><th>关心什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>业务方</td><td>需求与优先级</td></tr>
+        <tr><td>架构 / 技术负责人</td><td>边界与取舍</td></tr>
+        <tr><td>一线研发</td><td>上手成本、可维护性</td></tr>
+        <tr><td>运维 / SRE</td><td>部署、监控、故障</td></tr>
+        <tr><td>安全 / 合规</td><td>数据、许可</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表不是为了开一个更大的会，而是为了在结论出来的那一刻，每个相关方都已经在桌上签过字。评审时漏掉的角色，会在上线后以「这个我们运维不了」的形式回来找你。</p>
+
+    <p><strong>一个人拍板的选型，落地时往往没人认。</strong>不是因为他们反对，是因为他们没有参与推导过程，于是也没有义务承担后果。</p>
+
+    <h2>三、六个硬约束</h2>
+
+    <p>硬约束和评估维度是两套东西，混在一起就会出问题。评估维度回答「哪个更好」，硬约束回答「哪个根本不能进考场」。把这两件事写在同一张表里打分，等于允许一个不合规的方案用高分翻盘。</p>
+
+    <h3>3.1 约束清单</h3>
+
+    <table>
+      <thead>
+        <tr><th>约束</th><th>要回答的问题</th><th>不满足的后果</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>业务</strong></td><td>读写比、延迟、一致性、峰值</td><td>功能不匹配 / 性能不达标</td></tr>
+        <tr><td><strong>团队</strong></td><td>会不会、有没有人运维、招聘难度</td><td>上线即负债</td></tr>
+        <tr><td><strong>规模</strong></td><td>数据量、QPS、增长曲线</td><td>半年后重构</td></tr>
+        <tr><td><strong>一致性</strong></td><td>强一致 / 最终一致 / 可丢</td><td>数据错误、对账成本</td></tr>
+        <tr><td><strong>成本</strong></td><td>License、机器、人力、迁移</td><td>预算超支、被迫替换</td></tr>
+        <tr><td><strong>时间 / 合规</strong></td><td>上线窗口、数据驻留、审计</td><td>项目延期、违规</td></tr>
+      </tbody>
+    </table>
+
+    <p>六条里，团队和一致性最容易被低估。团队这一条之所以是硬约束，是因为它无法靠一个季度的努力补上：招人、培养、踩坑、建规范，周期以年计。一致性这一条之所以硬，是因为它属于「事后无法补救」的类别——数据的正确性出了问题，只能靠对账和人工修复，而这些成本通常远高于当初选一个保守方案。</p>
+
+    <h3>3.2 硬门槛示例</h3>
+
+    <pre><code>团队 3 人，没有 K8s 运维 → 不上 K8s / 服务网格
+强事务 / 资金 → 不上最终一致的文档库做核心账本
+数据不能出境 → 不用境外托管
+上线 2 周 → 不上需要 3 个月改造的方案</code></pre>
+
+    <p>这四个例子的共同点，是它们都能在十分钟内判定，不需要做 PoC，也不需要打分。团队规模写在组织架构里，一致性要求写在业务规则里，数据驻留写在合规条款里，上线窗口写在排期表里——全是可以直接查的事实。</p>
+
+    <p><strong>硬门槛不参与加权评分。不满足就是出局，不是「扣 10 分」。</strong>扣分和出局的差别不是修辞：扣分意味着它可以用别的维度把分数补回来，出局意味着它连被比较的机会都没有。只要允许补分，最终入选的一定是那个「性能极强但团队运维不了」的方案。</p>
+
+    <h3>3.3 硬门槛决策树</h3>
+
+    <p>把上面的规则画成流程，是一条越走越窄的漏斗：候选进来是一批，每过一层就少一批，最后只剩一个结论，以及一份关于为什么排除其他人的记录。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 430" role="img" aria-label="候选经过硬门槛淘汰、加权评分、PoC 验证后收敛为一次决策的漏斗">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">候选进得宽、出得窄：每一层都是一次淘汰，不是一次加分</text>
+
+        <rect x="60" y="52" width="560" height="52" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="340" y="74" text-anchor="middle" font-size="10" fill="#5a6068">候选池　2~4 个（至少一个保守选项）</text>
+        <text x="340" y="92" text-anchor="middle" font-size="8.5" fill="#8a9199">候选越多，会议越长，结论越模糊</text>
+
+        <line x1="340" y1="104" x2="340" y2="120" stroke="#c9cfd8" stroke-width="1.2"/>
+
+        <rect x="105" y="120" width="470" height="52" rx="4" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.6"/>
+        <text x="340" y="142" text-anchor="middle" font-size="10" fill="#b06a6a">硬门槛淘汰　合规 / 团队 / 规模 / 部署 / 成本 / 时间</text>
+        <text x="340" y="160" text-anchor="middle" font-size="8.5" fill="#8a9199">不满足就是出局，不是扣十分</text>
+        <line x1="105" y1="146" x2="62" y2="146" stroke="#d98b8b" stroke-width="1"/>
+        <path d="M62 146 L70 142 L70 150 Z" fill="#d98b8b"/>
+        <text x="100" y="136" text-anchor="end" font-size="8.5" fill="#b06a6a">出局</text>
+
+        <line x1="340" y1="172" x2="340" y2="188" stroke="#c9cfd8" stroke-width="1.2"/>
+
+        <rect x="160" y="188" width="360" height="52" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="340" y="210" text-anchor="middle" font-size="10" fill="#5a6068">加权评分　只对通过门槛的候选</text>
+        <text x="340" y="228" text-anchor="middle" font-size="8.5" fill="#8a9199">权重按业务定，评分要有证据</text>
+
+        <line x1="340" y1="240" x2="340" y2="256" stroke="#c9cfd8" stroke-width="1.2"/>
+
+        <rect x="205" y="256" width="270" height="52" rx="4" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.6"/>
+        <text x="340" y="278" text-anchor="middle" font-size="10" fill="#b06a6a">PoC 验证　真实负载 + 失败态</text>
+        <text x="340" y="296" text-anchor="middle" font-size="8.5" fill="#8a9199">不通过就回到候选池</text>
+        <line x1="205" y1="282" x2="162" y2="282" stroke="#d98b8b" stroke-width="1"/>
+        <path d="M162 282 L170 278 L170 286 Z" fill="#d98b8b"/>
+        <text x="200" y="272" text-anchor="end" font-size="8.5" fill="#b06a6a">否决</text>
+
+        <line x1="340" y1="308" x2="340" y2="324" stroke="#c9cfd8" stroke-width="1.2"/>
+
+        <rect x="245" y="324" width="190" height="52" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="340" y="346" text-anchor="middle" font-size="10" fill="#3f9a63">ADR + 上线</text>
+        <text x="340" y="364" text-anchor="middle" font-size="8.5" fill="#8a9199">写清复评触发</text>
+
+        <text x="660" y="76" font-size="9" fill="#8a9199">① 候选不要十个：2~4 个，含一个保守选项</text>
+        <text x="660" y="146" font-size="9" fill="#8a9199">② 门槛是布尔值：不过就出局，不接受补分</text>
+        <text x="660" y="214" font-size="9" fill="#8a9199">③ 权重按业务定，默认权重只是起点</text>
+        <text x="660" y="282" font-size="9" fill="#8a9199">④ PoC 验的是失败态，不是「能跑通」</text>
+        <text x="660" y="350" font-size="9" fill="#8a9199">⑤ 没有复评触发，选型会变成技术债</text>
+
+        <text x="40" y="412" font-size="10" fill="#8a9199">最贵的错不是选错组件，是让不该进入评分的候选进了评分。</text>
+      </svg>
+      <figcaption>硬门槛是阀门，评分只负责给活下来的候选排序</figcaption>
+    </figure>
+
+    <p>图里有两个容易被忽略的出口：硬门槛那一层的「出局」，和 PoC 那一层的「否决」。它们看着像失败，其实是这个流程最有价值的部分——每一次否决都在省下一段未来的返工，而且它还留下了一个可以复用的结论：这个方案在什么条件下才值得重新考虑。</p>
+
+    <h2>四、七步选型流程</h2>
+
+    <p>把上面几节的内容排成一条时间线，就是七步。顺序本身比每一步的细节更重要，因为最常见的错误不是某一步做得不细，而是顺序颠倒：先做了评分，才发现有个候选根本不合规；先做了 PoC，才想起来团队没人会运维。</p>
+
+    <pre><code>需求画像 → 候选 2~4 个 → 硬门槛淘汰 → 加权评分 → PoC 验证 → ADR 决策 → 复评触发</code></pre>
+
+    <h3>4.1 需求画像</h3>
+
+    <pre><code>业务场景 / 读写比 / 延迟 / 一致性
+数据量 / 增长 / 峰值
+团队技能 / 运维能力
+预算 / 时间 / 合规</code></pre>
+
+    <p>需求画像不是需求文档。需求文档写的是「要做什么」，画像写的是「在什么条件下做」——读写比决定了缓存的必要性，增长曲线决定了要不要提前分片，团队技能决定了哪些方案在纸面上再漂亮也没有落地可能。</p>
+
+    <h3>4.2 候选清单</h3>
+
+    <ul>
+      <li><strong>2~4 个，不要 10 个。</strong>候选数量超过四个，讨论就会退化成对参数的逐项比较，而不是对取舍的比较。</li>
+      <li><strong>至少一个「保守选项」。</strong>它的作用是提供一个可以随时退回去的基线，也让激进的方案必须证明自己真的更好。</li>
+      <li><strong>至少一个「新选项」，但要有明确收益。</strong>收益要能说成具体的数字或能力，不能只是「更现代」。</li>
+      <li><strong>记录为什么排除其它候选。</strong>排除理由和选择理由一样重要，半年后有人问「当时为什么不考虑 X」，这份记录就是答案。</li>
+    </ul>
+
+    <h3>4.3 硬门槛</h3>
+
+    <pre><code>License / 合规
+语言 / 生态
+部署环境
+规模上限
+团队能力</code></pre>
+
+    <p>这一层的正确做法是「一次性判死」，不要逐项讨论。任何一条不满足，候选就直接出局，不要写「待评估」——待评估的候选永远会活到最后一轮，然后在最关键的时候制造麻烦。</p>
+
+    <h3>4.4 加权评分</h3>
+
+    <ul>
+      <li><strong>只对通过硬门槛的候选评分。</strong>这一条是第一节那句话的执行版本。</li>
+      <li><strong>权重按业务定，不照抄。</strong>后面 5.1 的默认权重只是起点，不是答案。</li>
+      <li><strong>评分要有证据。</strong>证据指文档、PoC 数据、生产案例，不是印象分。写不出证据的那一格，应该留空，而不是凭感觉填一个 7 分。</li>
+    </ul>
+
+    <h3>4.5 PoC</h3>
+
+    <ul>
+      <li><strong>时间盒 1~2 周。</strong>没有时间盒的 PoC 会变成半成品上线。</li>
+      <li><strong>真实数据、真实负载。</strong>用玩具数据跑出来的结论，只在玩具世界里成立。</li>
+      <li><strong>测失败态、运维步骤、成本。</strong>这三样才是上线之后每天都要面对的东西。</li>
+      <li><strong>有明确的通过 / 否决标准。</strong>标准要在动手之前写下来，否则事后总能自圆其说。</li>
+    </ul>
+
+    <h3>4.6 ADR</h3>
+
+    <ul>
+      <li><strong>记录背景、选项、决策、理由、后果。</strong>五段缺一段，这份记录就只能当摆设。</li>
+      <li><strong>写清「什么情况下复评」。</strong>这是它区别于会议纪要的唯一之处。</li>
+      <li><strong>指定 owner。</strong>没有人的决策，等于没有决策。</li>
+    </ul>
+
+    <h3>4.7 复评</h3>
+
+    <pre><code>数据量翻 10 倍
+成本超预算
+团队变化
+版本 EOL
+故障频发
+业务模式变化</code></pre>
+
+    <p>这六条是触发信号，不是日程表。复评不该按季度机械执行，而该在这些信号出现时被唤醒——但前提是信号被提前写下来了，否则没人会注意到它已经出现。</p>
+
+    <p><strong>没有复评触发的选型，会变成技术债。</strong>技术债的本质不是选错了，是选完之后没人再回头看。</p>
+
+    <h2>五、评估维度与权重</h2>
+
+    <p>权重表是全篇最容易被误用的东西。它的本意是提供一个起点、一套共同语言，让评审时大家讨论的是同几个维度；它不是一个标准答案，更不是一个可以外包判断力的公式。</p>
+
+    <h3>5.1 默认权重（可调）</h3>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>权重</th><th>看什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>功能匹配</td><td>30%</td><td>核心场景是否覆盖，边界是否清楚</td></tr>
+        <tr><td>性能 / 容量</td><td>20%</td><td>P99、吞吐、扩展方式</td></tr>
+        <tr><td>成熟度 / 社区</td><td>15%</td><td>版本节奏、CVE、文档、案例</td></tr>
+        <tr><td>运维 / 可观测</td><td>15%</td><td>部署、备份、升级、监控、故障恢复</td></tr>
+        <tr><td>TCO</td><td>10%</td><td>许可、机器、人力、迁移</td></tr>
+        <tr><td>锁定 / 退出</td><td>10%</td><td>协议、数据导出、API、许可</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>权重不是真理。</strong>核心交易系统可以把「一致性 / 成熟度」提到 40%；内部工具可以把「TCO / 速度」提到 40%。调整权重的过程本身也是有用的：它逼着团队把「我们到底在乎什么」说出来，而这个共识往往比分数更值钱。</p>
+
+    <h3>5.2 成熟度信号</h3>
+
+    <pre><code>稳定版本 / 发布节奏
+CVE 响应
+文档质量
+生产案例
+商业支持
+社区活跃度（不是 star 数）</code></pre>
+
+    <p>成熟度看的是「它出了事之后谁在修、多久修好」，而不是「它有多受欢迎」。一个版本节奏稳定、CVE 响应及时、有真实生产案例的组件，比一个有十万 star 但半年没发版的项目更值得托付。</p>
+
+    <h3>5.3 运维信号</h3>
+
+    <pre><code>部署方式（单机 / 集群 / Operator）
+备份 / 恢复
+升级 / 回滚
+监控指标
+故障模式</code></pre>
+
+    <p>运维信号是可以提前试出来的：把组件装一遍，做一次升级，故意破坏一个节点，看看恢复要几步、要多久。这个动作花半天，能省掉上线后几个月的救火。</p>
+
+    <h3>5.4 锁定信号</h3>
+
+    <pre><code>是否标准协议（SQL / AMQP / S3 / OTel）
+数据能否导出
+API 是否专有
+许可是否限制
+迁移成本</code></pre>
+
+    <p>锁定不是非黑即白。用标准协议、数据能整表导出、API 有公开规范，替换成本就从「重写」降到「改写适配层」；反过来，专有 API 加不可导出的数据，等于把未来的议价权交了出去。</p>
+
+    <h2>六、TCO：总拥有成本</h2>
+
+    <p>TCO 是全篇最容易被算错的一项。算错的原因很简单：能写进采购单的东西看得见，看不见的东西不记账。</p>
+
+    <h3>6.1 公式</h3>
+
+    <pre><code>TCO = License + 基础设施 + 人力 + 迁移 + 故障 + 学习 + 锁定 + 退出</code></pre>
+
+    <p>八项里，只有第一项和第三项的前半部分容易估。剩下六项，通常要靠有经验的人按项目规模拍，而且往往拍到偏低——因为人对「未来会花多少」的直觉，总是比实际乐观。</p>
+
+    <h3>6.2 隐性成本</h3>
+
+    <table>
+      <thead>
+        <tr><th>成本</th><th>例子</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>人力</strong></td><td>专职运维、7×24、培训</td></tr>
+        <tr><td><strong>迁移</strong></td><td>数据迁移、双跑、回滚</td></tr>
+        <tr><td><strong>故障</strong></td><td>停机、数据修复、口碑</td></tr>
+        <tr><td><strong>学习</strong></td><td>团队上手、踩坑</td></tr>
+        <tr><td><strong>锁定</strong></td><td>替换时的重写、迁移</td></tr>
+        <tr><td><strong>退出</strong></td><td>合同、数据导出、并行期</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>开源不等于免费，托管不等于昂贵。</strong>开源的第一年可能确实只花了机器钱，但第二年团队里就多了一个只懂这套东西的人，第三年这个人离职，成本一次性爆出来。反过来，托管服务的账单每个月都明明白白，看着刺眼，却没有隐藏的第二次账单。</p>
+
+    <p>算三年 TCO，不要只看第一年。第一年是导入期，成本和收益都不真实；第三年才是稳态，那时候的运维人力和故障成本，才是这套技术的真实价格。</p>
+
+    <h3>6.3 成本判断</h3>
+
+    <pre><code>小团队 + 非核心 → 托管 / 少组件，人力最贵
+大团队 + 核心   → 自建 / 可控，长期成本更低</code></pre>
+
+    <p>这两句话背后是同一笔账：人力的单价远高于机器。小团队多养一个组件的运维，等于把最稀缺的资源投在最不核心的事情上；而大团队如果核心系统长期托管，付出的溢价迟早会超过自建成本。</p>
+
+    <h2>七、PoC 与基准测试</h2>
+
+    <p>PoC 的目的是「用最小的代价换一个可信的结论」。它最怕的不是失败，是跑出一个漂亮但没有意义的结论——那种结论会把错误的选择延长三年。</p>
+
+    <h3>7.1 PoC 模板</h3>
+
+    <pre><code>假设：在 X 负载下，Y 指标是否可接受
+数据：真实规模 / 分布 / 增长
+负载：读写比 / 并发 / 请求大小
+指标：P99 / 吞吐 / 错误率 / 成本 / 运维步骤
+失败态：依赖挂 / 扩容 / 备份恢复 / 降级
+时间盒：1~2 周
+结论：通过 / 否决 / 有条件通过</code></pre>
+
+    <p>第一行决定了整个 PoC 的成败。「是否可接受」是一个可判定的命题，「能不能跑」不是——后者几乎所有成熟组件都能通过，测完等于没测。</p>
+
+    <h3>7.2 避免 Demo 欺骗</h3>
+
+    <table>
+      <thead>
+        <tr><th>欺骗</th><th>对策</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>厂商 benchmark</td><td>自己压，同负载</td></tr>
+        <tr><td>小数据</td><td>生产同量级 / 同分布</td></tr>
+        <tr><td>只测 happy path</td><td>注入故障 / 慢依赖</td></tr>
+        <tr><td>只看平均</td><td>看 P99 / 长尾</td></tr>
+        <tr><td>忽略运维</td><td>记录部署 / 升级 / 备份步骤</td></tr>
+        <tr><td>忽略成本</td><td>算机器 / 人力 / 迁移</td></tr>
+      </tbody>
+    </table>
+
+    <p>这六种欺骗，有一半不是故意的。厂商的 benchmark 是给他们自己的硬件和负载做的，小数据是为了让演示跑得快，happy path 是因为故障注入麻烦——每一条单独看都合理，合起来就成了一个必然通过的测试。</p>
+
+    <h3>7.3 基准规则</h3>
+
+    <pre><code>同一 payload / 读写比 / 缓存命中
+预热后再计时
+固定数据集 / 查询集
+单变量对比
+记录版本 / 配置 / 硬件</code></pre>
+
+    <p>这五条是让数字可比的最低要求。少任何一条，两个方案的差距都可能来自环境而不是方案本身；而一旦数字不可比，评审就会退化成各自引用对自己有利的那一组数据。</p>
+
+    <p><strong>PoC 不是「跑通」，是「证明在你的约束下可接受」。</strong></p>
+
+    <h2>八、ADR 与退出策略</h2>
+
+    <p>ADR 和退出策略是一对：前者记录你为什么来，后者保证你随时能走。少了任何一个，这次选型都会在一年后变成一段没人说得清的历史。</p>
+
+    <h3>8.1 ADR 模板</h3>
+
+    <pre><code>ADR-XXX：选择 X 作为 Y
+
+Context：业务 / 团队 / 规模 / 约束
+Options：A / B / C，各自优缺点
+Decision：选 X
+Why：硬门槛 / 评分 / PoC 结果
+Consequences：正面 / 负面 / 风险
+Revisit triggers：数据量 / 成本 / 版本 / 团队变化
+Owner：</code></pre>
+
+    <p>七段里最常被跳过的是 Consequences 和 Revisit triggers：大家喜欢写「因为 A 更快所以选 A」，不喜欢写「选了 A 之后，我们将失去什么」。而恰恰是后者，才是这份文档在两年后仍然有价值的原因。</p>
+
+    <h3>8.2 退出策略</h3>
+
+    <table>
+      <thead>
+        <tr><th>手段</th><th>作用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>标准协议</strong></td><td>SQL / AMQP / S3 / OTel，降低替换成本</td></tr>
+        <tr><td><strong>数据导出</strong></td><td>随时能迁走</td></tr>
+        <tr><td><strong>抽象边界</strong></td><td>Repository / Messaging / Storage 接口</td></tr>
+        <tr><td><strong>双跑 / 灰度</strong></td><td>新老并行，可回滚</td></tr>
+        <tr><td><strong>合同条款</strong></td><td>许可 / 托管退出</td></tr>
+        <tr><td><strong>契约测试</strong></td><td>替换后行为一致</td></tr>
+      </tbody>
+    </table>
+
+    <p>这六种手段的成本都很低，但都需要在选型当时就做。等到想换的那一天再去补抽象层，成本会翻几倍——因为你面对的不是一个接口，而是一百个已经直接调用它内部实现的地方。</p>
+
+    <h3>8.3 可逆性评分</h3>
+
+    <pre><code>标准协议 +2
+数据易导出 +2
+抽象边界清晰 +2
+社区 / 商业支持 +1
+专有 API -2
+数据难导出 -2
+许可限制 -1</code></pre>
+
+    <p>这是一个粗尺子，用来在候选之间快速区分「以后换得起」和「以后换不起」。它的分数不需要精确，只需要能把手感不同的方案分开。</p>
+
+    <p><strong>高分不一定选，低分要谨慎。</strong>可逆性只是加分项之一，不构成选择理由；但低可逆性的方案，需要其他维度明显更强才值得冒险。</p>
+
+    <h2>九、八种反模式</h2>
+
+    <p>反模式的共同点，是它们都不是技术问题。技术方案可以讨论对错，而这些问题的根源在动机：想证明自己、想跟上潮流、想省事、想不被质疑。</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>反模式</th><th>症状</th><th>对策</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>技术履历驱动</td><td>「我想用 X」</td><td>先问业务问题</td></tr>
+        <tr><td>2</td><td>跟风</td><td>大厂用什么我用什么</td><td>看约束是否相同</td></tr>
+        <tr><td>3</td><td>benchmark 挑樱桃</td><td>只看对自己有利的数字</td><td>自己 PoC</td></tr>
+        <tr><td>4</td><td>过度设计</td><td>10 人团队上服务网格</td><td>阶段匹配</td></tr>
+        <tr><td>5</td><td>单点押注</td><td>全栈绑一个厂商</td><td>标准协议 / 退出</td></tr>
+        <tr><td>6</td><td>忽略团队</td><td>选了没人会运维的组件</td><td>团队是硬约束</td></tr>
+        <tr><td>7</td><td>忽略运维</td><td>Demo 好，上线天天救火</td><td>运维评分</td></tr>
+        <tr><td>8</td><td>永不复评</td><td>三年前的选择套今天</td><td>复评触发</td></tr>
+      </tbody>
+    </table>
+
+    <p>再加四个，它们更像是流程上的病：</p>
+
+    <pre><code>⑨ 按 star 数选型
+⑩ 组件越多越「架构」
+⑪ 评估一年不落地
+⑫ 没有 ADR，换了人都不知道为什么</code></pre>
+
+    <p>第 ⑪ 条尤其常见，而且它有一种隐蔽的正确感：团队一直在认真评估，一直没上线。拖到一年之后，业务窗口过去了，最初的问题也变了，评估结论自然作废——于是再评估一轮。</p>
+
+    <h2>十、选型总矩阵</h2>
+
+    <p>从这里开始，内容从「怎么选」转到「各类组件通常怎么选」。下面这些表的作用是提供一个默认起点，不是提供判决书——每一行的默认值，都建立在「团队规模中等、业务不极端、约束不特殊」这个前提上。</p>
+
+    <h3>10.1 按数据 / 负载</h3>
+
+    <table>
+      <thead>
+        <tr><th>需求</th><th>默认</th><th>例外 / 升级</th><th>红线</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>强事务 OLTP</td><td>MySQL / PostgreSQL</td><td>分布式数据库</td><td>用文档库做账本</td></tr>
+        <tr><td>复杂查询 / 分析</td><td>PostgreSQL / 数仓</td><td>ClickHouse / Doris</td><td>用 MySQL 硬扛大聚合</td></tr>
+        <tr><td>文档 / 半结构化</td><td>MongoDB</td><td>—</td><td>无界数组 / 强事务</td></tr>
+        <tr><td>高写宽表</td><td>Cassandra / HBase</td><td>—</td><td>用关系型硬扛</td></tr>
+        <tr><td>全文搜索</td><td>ES / OpenSearch</td><td>Meilisearch</td><td>搜索库当主库</td></tr>
+        <tr><td>向量检索</td><td>Milvus</td><td>pgvector / Qdrant / ES</td><td>向量库替代关系型</td></tr>
+        <tr><td>时序</td><td>IoTDB / InfluxDB</td><td>TimescaleDB</td><td>MySQL 存高频点位</td></tr>
+        <tr><td>对象</td><td>S3 / MinIO</td><td>Ceph</td><td>NAS 扛海量对象</td></tr>
+        <tr><td>消息</td><td>Kafka</td><td>RocketMQ / RabbitMQ / Pulsar</td><td>MQ 当数据库</td></tr>
+        <tr><td>缓存</td><td>Redis</td><td>Memcached / Caffeine</td><td>缓存当唯一存储</td></tr>
+        <tr><td>调度</td><td>XXL-JOB</td><td>ElasticJob / Temporal</td><td>cron 管百万任务</td></tr>
+        <tr><td>工作流</td><td>状态机 / 自研</td><td>Temporal / Camunda</td><td>工作流引擎写 CRUD</td></tr>
+      </tbody>
+    </table>
+
+    <p>这一列「红线」比另外两列更值得记住。默认值选错了，最多是麻烦；红线踩了，通常是事故——用文档库做核心账本、把缓存当唯一存储、把消息队列当数据库，这三种错法的共同点，是把「性能或便利」建立在了「数据正确性」之上。</p>
+
+    <h3>10.2 按团队 / 阶段</h3>
+
+    <table>
+      <thead>
+        <tr><th>阶段</th><th>默认策略</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>初创</strong></td><td>托管优先、组件少、单体 + MySQL + Redis</td></tr>
+        <tr><td><strong>增长</strong></td><td>找瓶颈再拆、缓存 / 读写分离 / 队列、可观测</td></tr>
+        <tr><td><strong>规模化</strong></td><td>多 AZ、分片、治理、平台团队、TCO</td></tr>
+        <tr><td><strong>多团队</strong></td><td>平台化、契约、黄金路径、避免一套团队一套</td></tr>
+      </tbody>
+    </table>
+
+    <p>四行的顺序不能颠倒。初创阶段上规模化阶段的技术，通常不是「提前布局」，而是给一个还没有瓶颈的系统同时装上了四个瓶颈——每个组件都要部署、要监控、要值班，而这些成本在业务跑起来之前就已经开始付了。</p>
+
+    <h2>十一、应用层：语言、Web、ORM、RPC</h2>
+
+    <p>应用层的选型有一个特点：候选之间的差距，往往小于团队熟练度的差距。同样的框架，熟的人写出来和生的人写出来，性能和维护成本能差一倍。</p>
+
+    <h3>11.1 语言与运行时</h3>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>默认</th><th>例外</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>业务后端</td><td>Java</td><td>Kotlin（团队偏好）、Go（基础设施）</td></tr>
+        <tr><td>高并发网关 / agent</td><td>Go</td><td>Java 虚拟线程、Rust（极端）</td></tr>
+        <tr><td>AI / 数据</td><td>Python</td><td>Java（在线服务）</td></tr>
+        <tr><td>BFF</td><td>Node / Java</td><td>—</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据</strong>：团队、生态、招聘、性能需求、运维能力。多语言要有平台团队，否则别铺开——每一种语言都是一套构建、一套依赖管理、一套排障方法，没有平台支撑的多语言，最后会变成多个互不相通的小作坊。</p>
+
+    <h3>11.2 Web 框架</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Spring Boot</td><td>Java 业务默认</td><td>启动 / 内存偏大</td></tr>
+        <tr><td>Quarkus / Micronaut</td><td>启动 / 内存 / 原生敏感</td><td>生态 / 经验少</td></tr>
+        <tr><td>Vert.x</td><td>高并发 / 响应式</td><td>编程模型复杂</td></tr>
+        <tr><td>Servlet / 自研</td><td>特殊</td><td>重复造轮子</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：为「新」而新；团队不熟还硬上响应式。响应式框架的收益是省线程，代价是整个团队要换一套思维方式——如果团队还没建立索引、缓存、连接池这一层的基本功，上响应式只会把问题藏得更深。</p>
+
+    <h3>11.3 ORM / 数据访问</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>MyBatis</td><td>SQL 可控 / 复杂查询</td><td>手写 SQL 多</td></tr>
+        <tr><td>JPA / Hibernate</td><td>CRUD / 领域模型</td><td>复杂查询 / 性能坑</td></tr>
+        <tr><td>jOOQ</td><td>类型安全 SQL</td><td>学习 / 生成成本</td></tr>
+        <tr><td>JdbcTemplate</td><td>简单 / 批处理</td><td>手工映射</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据</strong>：SQL 复杂度、动态查询、团队习惯、性能要求。<strong>不要一个项目混三套。</strong>混用的代价不是代码多，而是没人说得清某条 SQL 是谁生成的、走没走索引、慢查询该去哪一层改。</p>
+
+    <h3>11.4 RPC / 服务调用</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>REST / OpenFeign</td><td>内外通用 / 简单</td><td>性能 / 契约</td></tr>
+        <tr><td>Dubbo</td><td>Java 生态 / 治理</td><td>生态绑定</td></tr>
+        <tr><td>gRPC</td><td>跨语言 / 高性能 / 流式</td><td>调试 / 网关支持</td></tr>
+        <tr><td>消息</td><td>异步 / 解耦</td><td>最终一致</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：内部 RPC 直接暴露公网；没有超时、重试、幂等。前两条是安全问题，第三条是可用性问题——没有超时的调用不是「等久一点」，而是把自己线程池的命交给对方。</p>
+
+    <h2>十二、接入与治理：注册配置、网关</h2>
+
+    <p>接入层的东西平时不出现在业务代码里，所以它们的选型常常被当成「基础设施的小事」。但接入层一旦选错，代价是全公司范围的：注册中心跑两套，等于所有服务都要考虑自己该注册到哪一边。</p>
+
+    <h3>12.1 注册中心 / 配置中心</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Nacos</td><td>Java / Spring，配置 + 注册</td><td>规模 / 多租户评估</td></tr>
+        <tr><td>Consul</td><td>多语言 / 服务发现</td><td>运维复杂度</td></tr>
+        <tr><td>etcd</td><td>K8s / 基础设施</td><td>不适合做业务配置中心</td></tr>
+        <tr><td>Apollo</td><td>配置治理 / 审计</td><td>只做配置</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：同时跑两套注册中心；配置中心当业务数据库。配置中心当数据库这条尤其危险，它看起来省了一次发版，实际上把数据的权威源挪到了一个没有事务、没有约束、没有备份策略的地方。</p>
+
+    <h3>12.2 网关</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Nginx / OpenResty</td><td>L7 静态 / 反代</td><td>动态配置 / 插件</td></tr>
+        <tr><td>Spring Cloud Gateway</td><td>Java 生态</td><td>性能 / 长连接</td></tr>
+        <tr><td>APISIX / Kong</td><td>插件 / 多租户 / 运维</td><td>引入新组件</td></tr>
+        <tr><td>Envoy</td><td>服务网格 / 东西向</td><td>复杂度</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：网关写业务逻辑；网关重试放大；鉴权失败放行。网关写业务逻辑是最常见的一条，它一开始只是「顺手在这里加个判断」，两年后网关变成了一个没人敢动的业务大杂烩，而它同时又是所有流量的入口。</p>
+
+    <h2>十三、消息与缓存</h2>
+
+    <p>消息和缓存是两类最容易被当成「银弹」的组件。它们的收益很直观——解耦、提速——而代价往往延迟显现，因此选型时特别容易只看收益那一面。</p>
+
+    <h3>13.1 消息队列</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Kafka</td><td>高吞吐 / 事件日志 / 流</td><td>延迟 / 运维</td></tr>
+        <tr><td>RocketMQ</td><td>事务 / 延迟 / 重试</td><td>生态</td></tr>
+        <tr><td>RabbitMQ</td><td>复杂路由 / 低延迟</td><td>堆积 / 镜像</td></tr>
+        <tr><td>Pulsar</td><td>多租户 / 队列 + 流</td><td>运维复杂度</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：MQ 当数据库 / 唯一事实源；没有幂等；无限重试。这三条经常一起出现：因为没有幂等，所以重试要小心；因为怕丢消息，干脆把它当数据库存着；因为当数据库用，重试就更不敢停。</p>
+
+    <h3>13.2 缓存</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Redis</td><td>数据结构 / 分布式缓存</td><td>大 key / 热 key / 持久化</td></tr>
+        <tr><td>Memcached</td><td>简单 KV</td><td>无持久化 / 无数据结构</td></tr>
+        <tr><td>Caffeine</td><td>本地缓存</td><td>一致性 / 容量</td></tr>
+        <tr><td>多级缓存</td><td>高并发读</td><td>一致性 / 失效</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：缓存当唯一存储；无 TTL；大 key；把分布式锁当万能。这四条对应四种典型事故：缓存清空后数据凭空消失、内存被永不失效的 key 吃满、单次读取把一个分片卡住十秒、以及锁的持有者挂掉后整个流程停摆。</p>
+
+    <h2>十四、数据存储：关系型、NoSQL、搜索、向量</h2>
+
+    <p>存储选型有一条比其它领域更硬的规则：先看查询形态，再看性能指标。因为存储的性能可以靠扩容和索引补，而查询形态不匹配，是补不了的。</p>
+
+    <h3>14.1 关系型</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>MySQL</td><td>简单 OLTP / 生态成熟</td><td>复杂查询 / 分析弱</td></tr>
+        <tr><td>PostgreSQL</td><td>复杂查询 / JSON / 地理 / 扩展</td><td>vacuum / 连接模型</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据</strong>：查询形态、扩展需求、团队、云厂商。<strong>别用 benchmark 选型，用 SQL 形态选型。</strong>把系统里最重的十条 SQL 拿出来，看它们能不能在这个库里自然地写出来——这一条比任何 TPS 数字都有说服力。</p>
+
+    <h3>14.2 文档 / 宽表</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>MongoDB</td><td>半结构化 / 嵌套</td><td>事务 / 无界数组</td></tr>
+        <tr><td>Cassandra</td><td>高写 / 多地域</td><td>查询受限</td></tr>
+        <tr><td>HBase</td><td>海量宽表</td><td>运维 / 生态</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：强事务核心账本；无界数组；把 Mongo 当 MySQL。无界数组是最隐蔽的一条：它在数据少的时候完全正常，等到某个文档涨到几十兆，读取、更新、备份会同时出问题。</p>
+
+    <h3>14.3 搜索</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>ES / OpenSearch</td><td>全文 / 聚合 / 日志</td><td>运维 / 资源</td></tr>
+        <tr><td>Meilisearch</td><td>轻量搜索</td><td>规模 / 功能</td></tr>
+        <tr><td>向量库</td><td>语义</td><td>见 14.4</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：搜索库当主库；没有索引生命周期。搜索库当主库的后果是数据权威源发生漂移：主库和搜索库稍有不同步，业务就会在「查得到但打不开」和「打得开但搜不到」之间来回摇摆。</p>
+
+    <h3>14.4 向量</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Milvus</td><td>大规模 / 原生分布式</td><td>运维 / 内存</td></tr>
+        <tr><td>pgvector</td><td>中小规模 / 已有 PostgreSQL</td><td>规模 / 索引</td></tr>
+        <tr><td>ES 向量</td><td>全文 + 向量混合</td><td>资源 / 召回</td></tr>
+        <tr><td>Qdrant / Chroma</td><td>轻量 / 嵌入式</td><td>规模 / 生态</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>判据</strong>：向量数、延迟、召回、混合检索、团队。向量检索的规模拐点通常比想象中来得晚——百万级以内，已有数据库的向量扩展往往就够了，为了这个量级单独引入一套分布式向量库，运维成本远大于收益。</p>
+
+    <h2>十五、存储与调度：对象、时序、调度</h2>
+
+    <p>这一层的共同点是「容易被低估」：它们都是成熟到「感觉没什么可选」的领域，所以选型往往只有一句话，而这一句话决定了后面几年数据能不能迁走、任务能不能重跑。</p>
+
+    <h3>15.1 对象存储</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>S3</td><td>云上标准</td><td>成本 / 出口</td></tr>
+        <tr><td>MinIO</td><td>自建 S3 兼容</td><td>运维 / 规模</td></tr>
+        <tr><td>Ceph</td><td>自建统一存储</td><td>复杂度</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：NAS 扛海量小对象；把对象存储当文件系统随机写。后一条是因为对象存储的语义是「整对象读写」，文件系统那种「打开、seek、改一个字节」的用法，在这里会变成一次完整的重写。</p>
+
+    <h3>15.2 时序</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>IoTDB</td><td>IoT / 高写入</td><td>查询 / 生态</td></tr>
+        <tr><td>InfluxDB</td><td>指标 / 监控</td><td>集群 / 许可</td></tr>
+        <tr><td>TimescaleDB</td><td>SQL + 时序</td><td>规模</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：MySQL 存高频点位；不降采样、不做保留策略。时序数据的量级增长是线性的、可预测的，所以「不降采样」这件事的后果也是可预测的：硬盘在某个时间点被填满，而且填满的速度会越来越快。</p>
+
+    <h3>15.3 调度</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>XXL-JOB</td><td>业务定时任务</td><td>百万级要改造</td></tr>
+        <tr><td>ElasticJob</td><td>分片 / 弹性</td><td>ZK 依赖</td></tr>
+        <tr><td>Quartz</td><td>单应用</td><td>集群 / 规模</td></tr>
+        <tr><td>K8s CronJob</td><td>基础设施任务</td><td>业务治理弱</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：cron 管百万任务；没有幂等、重试、补偿。定时任务是最容易长出「没人知道它为什么存在」的地方——它不在任何请求链路上，平时也不出错，所以清理它的人要么不敢动，要么动了才发现有人依赖它的副作用。</p>
+
+    <h2>十六、平台与运维：容器、可观测、CI/CD、工作流</h2>
+
+    <p>这一节的每一张表，都可以用同一句话概括：平台型组件的门槛不在安装，在运营。装一个集群是一天的事，把它稳定运行三年、并且在出故障时能定位，是另一回事。</p>
+
+    <h3>16.1 容器与编排</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>K8s</td><td>规模化 / 平台化</td><td>平台团队 / 复杂度</td></tr>
+        <tr><td>Docker Compose</td><td>开发 / 小规模</td><td>生产编排弱</td></tr>
+        <tr><td>裸机 / VM</td><td>特殊 / 高性能</td><td>运维成本</td></tr>
+        <tr><td>Serverless</td><td>突发 / 事件</td><td>冷启动 / 锁定</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：没有平台团队硬上 K8s；没有资源限制、没有探针。第二条是很多人踩过的坑：资源不设上限，容器会把节点吃满；探针不配，挂了也不会重启——于是有了 K8s，可用性却不如虚机。</p>
+
+    <h3>16.2 可观测</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>默认</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>指标</td><td>Prometheus + Grafana</td></tr>
+        <tr><td>追踪</td><td>OpenTelemetry + Jaeger / Tempo</td></tr>
+        <tr><td>日志</td><td>Loki / ELK</td></tr>
+        <tr><td>告警</td><td>Alertmanager / SLO</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：一上来全自建；没有 SLO；日志全量存。全量日志是一个看起来豪爽、算起来肉疼的决定：它让存储成本随流量线性增长，而绝大多数日志永远不会被查询第二次。</p>
+
+    <h3>16.3 CI/CD</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>GitLab CI / GitHub Actions</td><td>大多数团队</td><td>托管 / 网络</td></tr>
+        <tr><td>Jenkins</td><td>存量 / 复杂流水线</td><td>维护</td></tr>
+        <tr><td>Argo CD</td><td>K8s / GitOps</td><td>学习 / 权限</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：手工发布；没有回滚；密钥进流水线日志。第三条是最安静的一条：密钥一旦进了日志，就等于进了所有人的 grep 历史，而且通常没人会主动去删。</p>
+
+    <h3>16.4 工作流</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>适合</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>状态机 / 自研</td><td>简单流程</td><td>重复造轮子</td></tr>
+        <tr><td>Temporal</td><td>长流程 / Saga / 重试</td><td>运维 / 学习</td></tr>
+        <tr><td>Camunda</td><td>BPMN / 人工审批</td><td>复杂度</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：工作流引擎写 CRUD；没有幂等、补偿。工作流引擎是为「跨越很长时间、跨越很多系统、中途可能停很久」的流程准备的；如果业务只是三个表的增删改查，把它塞进引擎里，收益是零，代价是每一处改动都要重新部署流程定义。</p>
+
+    <h2>十七、AI 与 LLM 组件</h2>
+
+    <p>这一块的选型规则和其它领域没有本质区别，只是节奏更快：模型和工具的迭代周期以月计，所以「一次选型管三年」在这里尤其不成立。</p>
+
+    <table>
+      <thead>
+        <tr><th>决策</th><th>默认</th><th>例外</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>模型</td><td>调 API</td><td>数据敏感 / 成本 / 定制 → 自建、私有化</td></tr>
+        <tr><td>接入</td><td>AI 网关</td><td>单模型 / 小规模 → 直连</td></tr>
+        <tr><td>向量库</td><td>pgvector / Milvus</td><td>规模 / 混合检索决定</td></tr>
+        <tr><td>评测</td><td>离线集 + 灰度</td><td>无评测不上线</td></tr>
+        <tr><td>成本</td><td>配额 / 预算 / 缓存</td><td>无上限 = 账单事故</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>红线</strong>：没有评测；没有成本护栏；把敏感数据发到不可控服务；自训模型但没有数据也没有团队。第一条和第五条其实是同一个问题：这类系统的输出是不确定的，如果没有评测集和成本上限，你既不知道它变差了，也不知道它花了多少。</p>
+
+    <h2>十八、按阶段选型</h2>
+
+    <p>前面所有表格都可以浓缩成一句话：同一问题，阶段不同答案不同。这一节把这句话摊开成表。</p>
+
+    <table>
+      <thead>
+        <tr><th>阶段</th><th>团队</th><th>默认策略</th><th>避免</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>初创</td><td>3~10 人</td><td>托管、少组件、单体、MySQL + Redis</td><td>微服务 / K8s / 自建中间件</td></tr>
+        <tr><td>增长</td><td>10~50 人</td><td>找瓶颈再拆、缓存 / 读写分离 / 队列</td><td>提前分片 / 过度治理</td></tr>
+        <tr><td>规模化</td><td>50+ 人</td><td>多 AZ、分片、平台、SLO</td><td>一套团队一套</td></tr>
+        <tr><td>多团队</td><td>平台团队</td><td>黄金路径、契约、内部平台</td><td>无治理的自治</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>同一问题，阶段不同答案不同。</strong>不要拿大厂架构套 5 人团队。反过来也一样：50 人团队继续用 5 人时的做法，问题会从「过度设计」翻到另一个极端，而这正是下一篇要展开的另一半。</p>
+
+    <h2>十九、常见误区</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误区</th><th>实际</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>选最强的</td><td>最强往往最贵、最难维护</td></tr>
+        <tr><td>2</td><td>看 star 数</td><td>star 不等于生产可用</td></tr>
+        <tr><td>3</td><td>大厂用什么我用什么</td><td>约束不同</td></tr>
+        <tr><td>4</td><td>benchmark 决定一切</td><td>你的负载才是真的</td></tr>
+        <tr><td>5</td><td>开源免费</td><td>人力、迁移、故障更贵</td></tr>
+        <tr><td>6</td><td>组件越多越架构</td><td>每多一个都是运维负债</td></tr>
+        <tr><td>7</td><td>一次选型管终身</td><td>版本、成本、团队都会变</td></tr>
+        <tr><td>8</td><td>PoC 跑通就上线</td><td>没测失败态、没测运维</td></tr>
+        <tr><td>9</td><td>忽略退出</td><td>锁定后换不起</td></tr>
+        <tr><td>10</td><td>没有 ADR</td><td>换人不知道为什么</td></tr>
+        <tr><td>11</td><td>团队不会也能上</td><td>上线即救火</td></tr>
+        <tr><td>12</td><td>过度设计</td><td>10 人团队上服务网格</td></tr>
+      </tbody>
+    </table>
+
+    <p>十二条里，第 6、7、12 条其实是同一个病的三个症状：把「组件数量」和「架构水平」当成了一回事。组件数量增加的是系统的表面能力，减少的是团队的理解能力和变更速度，而后者才是架构真正要解决的问题。</p>
+
+    <h2>二十、自测</h2>
+
+    <p>下面这份清单可以用来检查一次选型是否做完整。任何一项答不上来，都说明那一层还没想清楚。</p>
+
+    <pre><code>[ ] 硬门槛和加权评分有什么区别？
+[ ] 六个硬约束是什么？
+[ ] 七步流程？
+[ ] TCO 包含哪些隐性成本？
+[ ] PoC 要验证什么？怎么避免 Demo 欺骗？
+[ ] ADR 要写什么？
+[ ] 退出策略有哪些手段？
+[ ] 为什么说「阶段决定答案」？
+[ ] MySQL 与 PostgreSQL 怎么选？
+[ ] Kafka / RocketMQ / RabbitMQ 怎么选？
+[ ] Milvus / pgvector 怎么选？
+[ ] 什么时候不该上 K8s / 微服务？</code></pre>
+
+    <h2>二十一、附录</h2>
+
+    <p>附录部分是可以在评审现场直接拿来用的表单。它们不提供答案，只提供格式——格式的价值在于，它让「没写」和「写了但空着」看起来完全不同。</p>
+
+    <h3>附录 A · 选型评分表</h3>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>权重</th><th>候选 A</th><th>候选 B</th><th>候选 C</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>功能匹配</td><td>30%</td><td></td><td></td><td></td></tr>
+        <tr><td>性能 / 容量</td><td>20%</td><td></td><td></td><td></td></tr>
+        <tr><td>成熟度 / 社区</td><td>15%</td><td></td><td></td><td></td></tr>
+        <tr><td>运维 / 可观测</td><td>15%</td><td></td><td></td><td></td></tr>
+        <tr><td>TCO</td><td>10%</td><td></td><td></td><td></td></tr>
+        <tr><td>锁定 / 退出</td><td>10%</td><td></td><td></td><td></td></tr>
+        <tr><td><strong>合计</strong></td><td>100%</td><td></td><td></td><td></td></tr>
+      </tbody>
+    </table>
+
+    <p>硬门槛单独列，不满足直接出局；评分只用于通过门槛的候选。这张表最好打印出来，在每个空格里写证据来源——写不出的一条，就是这次选型真正的风险点。</p>
+
+    <h3>附录 B · PoC 模板</h3>
+
+    <pre><code>假设：
+数据：
+负载：
+指标（P99 / 吞吐 / 错误 / 成本）：
+失败态：
+运维步骤：
+时间盒：
+结论：通过 / 否决 / 有条件</code></pre>
+
+    <h3>附录 C · ADR 模板</h3>
+
+    <pre><code>ADR-XXX
+
+Context
+Options
+Decision
+Why
+Consequences
+Revisit triggers
+Owner</code></pre>
+
+    <h3>附录 D · 20 问选型清单</h3>
+
+    <ol>
+      <li>这是战略、战术还是实验决策？</li>
+      <li>硬约束是什么？</li>
+      <li>团队会运维吗？</li>
+      <li>数据量、增长多少？</li>
+      <li>一致性要求？</li>
+      <li>延迟、P99 目标？</li>
+      <li>预算、TCO？</li>
+      <li>候选为什么是这 2~4 个？</li>
+      <li>排除了谁，为什么？</li>
+      <li>成熟度证据？</li>
+      <li>生产案例？</li>
+      <li>运维、备份、升级？</li>
+      <li>监控、告警？</li>
+      <li>故障模式？</li>
+      <li>锁定、退出？</li>
+      <li>PoC 通过标准？</li>
+      <li>失败态测了吗？</li>
+      <li>ADR 谁负责？</li>
+      <li>复评触发？</li>
+      <li>最坏情况怎么退？</li>
+    </ol>
+
+    <h3>附录 E · 默认推荐速查</h3>
+
+    <table>
+      <thead>
+        <tr><th>类别</th><th>默认</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Web</td><td>Spring Boot</td></tr>
+        <tr><td>ORM</td><td>MyBatis / JPA（按 SQL 复杂度）</td></tr>
+        <tr><td>RPC</td><td>REST / Feign；跨语言 gRPC</td></tr>
+        <tr><td>注册配置</td><td>Nacos</td></tr>
+        <tr><td>网关</td><td>Nginx / Spring Cloud Gateway</td></tr>
+        <tr><td>MQ</td><td>Kafka；事务 / 延迟场景 RocketMQ</td></tr>
+        <tr><td>缓存</td><td>Redis</td></tr>
+        <tr><td>OLTP</td><td>MySQL；复杂查询 PostgreSQL</td></tr>
+        <tr><td>文档</td><td>MongoDB</td></tr>
+        <tr><td>搜索</td><td>ES / OpenSearch</td></tr>
+        <tr><td>向量</td><td>Milvus / pgvector</td></tr>
+        <tr><td>对象</td><td>S3 / MinIO</td></tr>
+        <tr><td>时序</td><td>IoTDB / InfluxDB</td></tr>
+        <tr><td>调度</td><td>XXL-JOB</td></tr>
+        <tr><td>容器</td><td>K8s（有平台团队）</td></tr>
+        <tr><td>可观测</td><td>Prometheus + Grafana + OpenTelemetry</td></tr>
+        <tr><td>CI/CD</td><td>GitLab CI / GitHub Actions</td></tr>
+        <tr><td>工作流</td><td>状态机；长流程 Temporal</td></tr>
+        <tr><td>AI</td><td>API + 网关 + 向量库 + 评测</td></tr>
+      </tbody>
+    </table>
+
+    <p>速查表的用法是「先照做，再解释」。如果某个默认值在你的场景里不成立，第一步不是直接换掉它，而是先写清楚它为什么不成立——那句话通常就是一条硬门槛，或者一条复评触发。</p>
+
+    <h2>二十二、下一篇</h2>
+
+    <p>这一篇讲的是「在一堆候选里，怎么选出一个能落地、能维护、能退出的」。</p>
+
+    <p>而下一篇换一个方向：不是选哪个，而是<strong>该不该现在做</strong>——过度设计。同一个技术方案，在小团队里是负担，在合适的规模上是必需品；判断的依据不是它复不复杂，是触发条件到了没有。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

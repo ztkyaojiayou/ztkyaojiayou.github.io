@@ -1,0 +1,1396 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>分布式基础：跨机器之后少了什么 - 架构复盘与方法论</title>
+  <meta name="description" content="分布式不是把单体拆成很多服务，而是多台机器、多个服务、网络不可靠时，怎么让业务仍然正确、可用、可运维。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>分布式基础——跨机器之后少了什么</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 10 篇</div>
+
+    <div class="takeaway">
+      <p>分布式不是<strong>「把单体拆成很多服务」</strong>。它是：多台机器、多个服务、网络不可靠时，怎么让业务仍然正确、可用、可运维。</p>
+      <p>跨机器之后，多的不是网络，<strong>少的是三样确定性</strong>：一个唯一的裁判、一把全局的锁、一份全局的日志。</p>
+      <p>所以十三个主题其实只回答<strong>五个问题</strong>：一致性怎么取舍、跨服务怎么保证正确、服务怎么拆怎么找、服务之间怎么调、出问题怎么发现怎么容灾。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、跨机器之后，少了三样东西</h2>
+
+    <p>把一个单体拆成几十个服务，看起来是「架构升级」。但拆完之后真正改变的东西，常常被忽略：单机的时候，很多能力是白送的。一个数据库就是唯一的裁判，谁先提交、谁后提交，它说了算；一把行锁就能把并发排好队；一份事务日志就能兜住「要么全做、要么全不做」。这些能力在跨机器之后<strong>不是变难了，是不存在了</strong>。</p>
+
+    <p>于是每一个原本白送的能力，都要在分布式里重新造一个近似品。而每一个近似品都要付代价：一致性要拿可用性去买，原子性要拿阻塞去买，可靠投递要拿幂等去买。理解分布式，本质上就是理解这些代价怎么定价、什么时候值得付。</p>
+
+    <p>这篇不打算穷举组件，而是把这十几个主题挂到五个问题上——先有问题，细节才有地方放：</p>
+
+    <ol>
+      <li><strong>多副本怎么取舍</strong>——CAP / BASE</li>
+      <li><strong>跨服务怎么保证正确</strong>——事务 / 幂等 / 锁 / ID</li>
+      <li><strong>服务怎么拆、怎么找</strong>——拆分 / 注册 / 配置 / 网关</li>
+      <li><strong>服务之间怎么调</strong>——RPC / 超时 / 重试 / 熔断</li>
+      <li><strong>出问题怎么发现、怎么容灾</strong>——链路追踪 / 消息最终一致 / 多活</li>
+    </ol>
+
+    <figure>
+      <svg viewBox="0 0 960 360" role="img" aria-label="单机白送的三样确定性，跨机器后全部失效，引出五类问题">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">单机白送的三样东西，跨机器后一样都不剩</text>
+
+        <text x="40" y="56" font-size="9" fill="#8a9199">单机</text>
+
+        <rect x="40" y="66" width="210" height="54" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="58" y="88" font-size="10" fill="#b06a6a">唯一的裁判</text>
+        <text x="58" y="106" font-size="8" fill="#8a9199">谁先提交，它说了算</text>
+
+        <rect x="40" y="134" width="210" height="54" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="58" y="156" font-size="10" fill="#b06a6a">一把全局锁</text>
+        <text x="58" y="174" font-size="8" fill="#8a9199">并发靠它排队</text>
+
+        <rect x="40" y="202" width="210" height="54" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="58" y="224" font-size="10" fill="#b06a6a">一份全局日志</text>
+        <text x="58" y="242" font-size="8" fill="#8a9199">回滚与恢复靠它</text>
+
+        <line x1="266" y1="161" x2="360" y2="161" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M360 161 L352 156 L352 166 Z" fill="#c9cfd8"/>
+        <text x="313" y="150" text-anchor="middle" font-size="9" fill="#b06a6a">跨机器</text>
+        <text x="313" y="182" text-anchor="middle" font-size="8" fill="#8a9199">全都要自己造</text>
+
+        <rect x="382" y="64" width="538" height="42" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="398" y="90" font-size="9.5" fill="#2c3e50">① 多副本怎么取舍</text>
+        <text x="904" y="90" text-anchor="end" font-size="8.5" fill="#8a9199">CAP / BASE / PACELC</text>
+
+        <rect x="382" y="114" width="538" height="42" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="398" y="140" font-size="9.5" fill="#2c3e50">② 跨服务怎么保证正确</text>
+        <text x="904" y="140" text-anchor="end" font-size="8.5" fill="#8a9199">事务 / 幂等 / 锁 / ID</text>
+
+        <rect x="382" y="164" width="538" height="42" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="398" y="190" font-size="9.5" fill="#2c3e50">③ 服务怎么拆、怎么找</text>
+        <text x="904" y="190" text-anchor="end" font-size="8.5" fill="#8a9199">拆分 / 注册 / 配置 / 网关</text>
+
+        <rect x="382" y="214" width="538" height="42" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="398" y="240" font-size="9.5" fill="#2c3e50">④ 服务之间怎么调</text>
+        <text x="904" y="240" text-anchor="end" font-size="8.5" fill="#8a9199">RPC / 超时 / 重试 / 熔断</text>
+
+        <rect x="382" y="264" width="538" height="42" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="398" y="290" font-size="9.5" fill="#3f9a63">⑤ 出问题怎么发现、怎么容灾</text>
+        <text x="904" y="290" text-anchor="end" font-size="8.5" fill="#8a9199">追踪 / 消息 / 多活</text>
+
+        <text x="40" y="340" font-size="10" fill="#8a9199">左边是三样确定性，右边是它们消失之后必须回答的五个问题。</text>
+      </svg>
+      <figcaption>先把问题列出来，再去记方案——顺序反了，方案就只是一堆名词</figcaption>
+    </figure>
+
+    <p>读下面每一节的时候，都可以回来确认：这一节在回答五问里的哪一问。如果某一节的内容挂不到任何一问上，通常说明它还没被理解透，只是被记住了。</p>
+
+    <h2>二、CAP、BASE 与一致性取舍</h2>
+
+    <p>一句话：网络一定会分区；分区的时候，你只能在「一致」和「可用」之间选一个。</p>
+
+    <p>类比是这样的：三个人开会，网络断了。你可以选择「等网络恢复再继续」——保住一致，暂时不可用；也可以选择「各自先干，回头再对」——保住可用，暂时不一致。这两个选择没有高下，只有你更怕哪一种后果。</p>
+
+    <h3>CAP 到底是什么</h3>
+
+    <table>
+      <thead>
+        <tr><th>字母</th><th>意思</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>C</strong> Consistency</td><td>所有节点看到同一份数据</td></tr>
+        <tr><td><strong>A</strong> Availability</td><td>每个请求都能得到响应（不保证最新）</td></tr>
+        <tr><td><strong>P</strong> Partition tolerance</td><td>网络分区时系统还能继续运行</td></tr>
+      </tbody>
+    </table>
+
+    <p>有三点必须说清楚：</p>
+
+    <ul>
+      <li>分布式系统里，<strong>P 不是可选项</strong>；</li>
+      <li>网络分区时，只能在 C 和 A 之间选；</li>
+      <li>没有分区时，可以同时有 C 和 A（但会有延迟）。</li>
+    </ul>
+
+    <p>所以「CAP 三选二」这个说法并不准确。更准确的说法是：<strong>P 必选，分区时选 C 或 A。</strong>为什么 P 必选？因为分区不是你能决定的东西——它由网线、交换机、机房和别人的运维决定。你能选的只有：分区发生的那一刻，是拒绝服务保住数据一致，还是继续服务接受数据可能不一致。</p>
+
+    <h3>BASE</h3>
+
+    <table>
+      <thead>
+        <tr><th>字母</th><th>意思</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>BA</strong> Basically Available</td><td>基本可用（允许降级 / 延迟）</td></tr>
+        <tr><td><strong>S</strong> Soft state</td><td>软状态（允许中间状态）</td></tr>
+        <tr><td><strong>E</strong> Eventually consistent</td><td>最终一致</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>BASE 不是「不要一致性」，而是「接受短暂不一致，换可用性和性能」。</strong>这两句话听起来接近，工程含义却差很远：前者等于不管，后者意味着必须有人在后面把不一致收敛掉——用补偿、用重试、用对账。选了 BASE 而没有配套收敛机制，等于把一致性变成了「迟早会出错」。</p>
+
+    <h3>PACELC</h3>
+
+    <pre><code>有分区(P)时,在 A 和 C 之间选;
+没有分区(E)时,在 L(延迟)和 C(一致性)之间选。</code></pre>
+
+    <p><strong>即使没有分区，强一致也要付出延迟代价。</strong>这一条比 CAP 更贴近日常：绝大多数时间里网络是好的，而你为了强一致付出的每一次跨节点确认，都在增加响应时间。所以同城两个机房做同步复制还算可行，跨城同步复制往往就没人敢做了。</p>
+
+    <h3>一致性模型</h3>
+
+    <table>
+      <thead>
+        <tr><th>模型</th><th>通俗解释</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>强一致（线性一致）</td><td>像只有一份数据，读写都按顺序</td></tr>
+        <tr><td>顺序一致</td><td>所有节点看到相同顺序，但不一定实时</td></tr>
+        <tr><td>因果一致</td><td>有因果关系的操作按顺序</td></tr>
+        <tr><td>最终一致</td><td>暂时不一致，最后会一致</td></tr>
+        <tr><td>读己之写</td><td>自己写完，自己一定能读到</td></tr>
+        <tr><td>单调读</td><td>不会读到更旧的数据</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表的价值不在于背下来，而在于谈判：业务说「要强一致」的时候，真正的问题是——你能不能接受「读己之写」这一档？很多时候业务实际需要的只是「我改完能立刻看见」，而不是「全世界同时看见」。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>主从延迟读到旧数据</td><td>最终一致</td></tr>
+        <tr><td>切换后数据回退</td><td>异步复制</td></tr>
+        <tr><td>双写冲突</td><td>多主 / 多活</td></tr>
+        <tr><td>强一致导致延迟高</td><td>同步复制 / 共识</td></tr>
+      </tbody>
+    </table>
+
+    <p>这四种现象没有一种是「故障」，它们都是所选一致性档位的正常输出。把它们当故障去查，往往查不出根因，只会得到一句「这里本来就是这样」。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>为什么 P 不是可选项？</li>
+      <li>CAP 和 BASE 的关系？</li>
+      <li>强一致为什么牺牲延迟？</li>
+      <li>读己之写怎么实现？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：CAP 是三选二。</strong>P 必选，分区时选 C 或 A。</li>
+      <li><strong>误区 2：BASE 就是不要一致性。</strong>是最终一致，而且需要有人负责收敛。</li>
+      <li><strong>误区 3：最终一致很快。</strong>可能几毫秒，也可能几小时。</li>
+      <li><strong>误区 4：强一致一定更好。</strong>代价是延迟和可用性。</li>
+      <li><strong>误区 5：没有分区就没有取舍。</strong>PACELC：还要在延迟和一致性之间选。</li>
+    </ul>
+
+    <h2>三、分布式事务：五种方案</h2>
+
+    <p>一句话：分布式事务不是「一个万能方案」，而是几种<strong>不同代价</strong>的补偿与协调方案。</p>
+
+    <p>先记住三个画面，后面所有细节都挂在这三个画面上：2PC 像婚礼司仪问所有人「准备好了吗」，都准备好了才开席；TCC 像先试菜、再确认、不行就取消；Saga 像一连串本地操作，失败了就一步步撤销。</p>
+
+    <p>这一节只做速览。2PC 的三条致命问题、3PC 与 XA、Saga 的编排与编舞、TCC 的空回滚与悬挂，以及完整的决策表与两个案例，会在下一篇里展开。</p>
+
+    <h3>2PC（两阶段提交）</h3>
+
+    <pre><code>① Prepare:协调者问所有参与者「能提交吗」
+② Commit:都 OK 就提交;有一个不 OK 就回滚</code></pre>
+
+    <p>它的问题来自「准备」这两个字的字面意思：参与者在 Prepare 阶段就真的把资源锁住了，然后等协调者拍板。</p>
+
+    <ul>
+      <li>同步阻塞——锁在等，别人进不来；</li>
+      <li>协调者单点——协调者挂了，没人拍板；</li>
+      <li>参与者 / 协调者宕机，可能一直等；</li>
+      <li>不适合长事务 / 微服务。</li>
+    </ul>
+
+    <h3>TCC（Try-Confirm-Cancel）</h3>
+
+    <pre><code>Try:     预留资源(冻结库存/预扣款)
+Confirm: 确认使用
+Cancel:  释放预留</code></pre>
+
+    <p>要点在于它其实是业务层面的两阶段，而不是数据库层面的：</p>
+
+    <ul>
+      <li>业务层面的两阶段；</li>
+      <li>需要处理：空回滚、悬挂、幂等；</li>
+      <li>适合金融 / 订单 / 库存等强业务场景；</li>
+      <li>开发成本高。</li>
+    </ul>
+
+    <p>为什么它一定要处理空回滚和悬挂？因为这三个方法都是独立的服务调用，网络会让它们的到达顺序失去保证：Cancel 可能比 Try 先到（此时没有东西可释放，就是空回滚），Try 也可能在 Cancel 之后才到（此时预留必须被拒绝，否则资源就被冻在一个永远等不到确认的单子上，这就是悬挂）。</p>
+
+    <h3>Saga</h3>
+
+    <pre><code>T1 → T2 → T3 ...
+失败 → 执行 C3 → C2 → C1(补偿)</code></pre>
+
+    <p>两种编排方式：</p>
+
+    <ul>
+      <li>编排（choreography）：服务之间发事件；</li>
+      <li>编排器（orchestration）：一个协调器指挥。</li>
+    </ul>
+
+    <p>它的问题是：</p>
+
+    <ul>
+      <li>没有隔离性；</li>
+      <li>补偿可能失败；</li>
+      <li>需要语义锁 / 幂等。</li>
+    </ul>
+
+    <h3>本地消息表</h3>
+
+    <pre><code>业务表 + 消息表,在同一个本地事务里写
+后台任务扫描消息表,发 MQ
+消费端幂等</code></pre>
+
+    <p><strong>优点：</strong>不依赖分布式事务；可靠；可重试。<strong>代价：</strong>表、任务、延迟、清理，四样都得有人管。</p>
+
+    <p>它真正解决的其实是一个比「分布式事务」更小的问题：本地写库与对外发消息不能原子。之所以它够用，是因为绝大多数业务真正需要的不是「跨库原子」，而是「消息一定发出去，重复了也没关系」。</p>
+
+    <h3>事务消息（RocketMQ）</h3>
+
+    <pre><code>① 发半消息(half message)
+② 执行本地事务
+③ 提交/回滚半消息
+④ Broker 回查本地事务状态</code></pre>
+
+    <p><strong>本质：</strong>本地事务 + 消息确认 + 回查。<strong>消费端仍要幂等。</strong>换句话说，它是把本地消息表里「那张表」和「那个扫描任务」搬到了 MQ 里，业务方省了一张表，但仍然要自己把回查逻辑写对。</p>
+
+    <h3>方案对比</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>一致性</th><th>隔离性</th><th>性能</th><th>复杂度</th><th>适合</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>2PC / XA</td><td>强</td><td>有</td><td>低</td><td>中</td><td>少量强一致</td></tr>
+        <tr><td>TCC</td><td>最终</td><td>业务控制</td><td>中</td><td>高</td><td>金融 / 库存</td></tr>
+        <tr><td>Saga</td><td>最终</td><td>无</td><td>高</td><td>高</td><td>长流程</td></tr>
+        <tr><td>本地消息表</td><td>最终</td><td>无</td><td>高</td><td>中</td><td>大多数业务</td></tr>
+        <tr><td>事务消息</td><td>最终</td><td>无</td><td>高</td><td>中</td><td>已有 MQ 且支持半消息</td></tr>
+      </tbody>
+    </table>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>2PC 一直阻塞</td><td>协调者 / 参与者宕机</td></tr>
+        <tr><td>TCC 悬挂</td><td>Cancel 先于 Try</td></tr>
+        <tr><td>TCC 空回滚</td><td>Try 没执行，Cancel 来了</td></tr>
+        <tr><td>Saga 补偿失败</td><td>补偿不幂等 / 下游不可用</td></tr>
+        <tr><td>消息重复</td><td>消费端没幂等</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>2PC 为什么阻塞？</li>
+      <li>TCC 的空回滚 / 悬挂是什么？</li>
+      <li>Saga 为什么没有隔离性？</li>
+      <li>本地消息表和事务消息的区别？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：2PC 能解决所有分布式事务。</strong>阻塞、单点、性能问题都在。</li>
+      <li><strong>误区 2：TCC 就是 Try / Confirm / Cancel 三个方法。</strong>还要处理空回滚、悬挂、幂等。</li>
+      <li><strong>误区 3：Saga 没有隔离性也没关系。</strong>业务要能接受中间状态。</li>
+      <li><strong>误区 4：本地消息表能 exactly-once。</strong>是 at-least-once 加幂等。</li>
+      <li><strong>误区 5：事务消息能保证消费端不重复。</strong>消费端仍要幂等。</li>
+    </ul>
+
+    <h2>四、幂等、去重与状态机</h2>
+
+    <p>一句话：幂等是「同一个请求执行一次和执行多次，结果一样」。类比很容易懂——同一张发票只能报销一次，你提交两次，财务不会给你打两次钱。</p>
+
+    <h3>为什么需要幂等</h3>
+
+    <p>分布式里，重复几乎不可避免：</p>
+
+    <ul>
+      <li>用户重复点击；</li>
+      <li>网络超时重试；</li>
+      <li>MQ 重复投递；</li>
+      <li>服务重试；</li>
+      <li>补偿 / 对账重跑。</li>
+    </ul>
+
+    <p><strong>不幂等的后果就一句话：重复扣款、重复发货、重复积分。</strong>而这三样是用户会投诉、财务会对不上账、事后要人工退款的那一类问题。</p>
+
+    <h3>常见方案</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>做法</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>唯一业务键</td><td>订单号 / 请求号 + 唯一索引</td></tr>
+        <tr><td>去重表</td><td>记录已处理请求</td></tr>
+        <tr><td>状态机</td><td>只允许合法状态迁移</td></tr>
+        <tr><td>版本号 / 乐观锁</td><td>更新时带版本</td></tr>
+        <tr><td>Redis SETNX</td><td>短期去重</td></tr>
+        <tr><td>Token</td><td>先申请，再提交</td></tr>
+      </tbody>
+    </table>
+
+    <h3>唯一索引</h3>
+
+    <pre><code>CREATE TABLE payment (
+  request_id VARCHAR(64) NOT NULL,
+  ...
+  UNIQUE KEY uk_request (request_id)
+);</code></pre>
+
+    <p>重复请求插入会失败，应用把它翻译成「已处理」而不是「系统错误」。</p>
+
+    <p><strong>这是最可靠的一道防线</strong>，因为它不依赖任何中间件的可用性——数据库还在，防线就还在。</p>
+
+    <h3>状态机</h3>
+
+    <pre><code>待支付 → 已支付 → 已发货 → 已完成</code></pre>
+
+    <p>重复的「支付成功」事件到达时，分两种情况：</p>
+
+    <ul>
+      <li>如果已经是「已支付」，忽略；</li>
+      <li>如果状态不允许，拒绝。</li>
+    </ul>
+
+    <p><strong>状态机比「if 判断」更清晰</strong>——因为它把「哪些迁移合法」变成了一份可以评审、可以测试、可以画出来的东西，而不是散落在服务里的若干分支。</p>
+
+    <h3>幂等键</h3>
+
+    <pre><code>幂等键 = 业务唯一标识(订单号 + 操作类型)</code></pre>
+
+    <ul>
+      <li>同一个键，只处理一次；</li>
+      <li>结果要保存，重复请求返回同一结果；</li>
+      <li>注意过期 / 清理。</li>
+    </ul>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>重复扣款</td><td>没幂等</td></tr>
+        <tr><td>重复发货</td><td>消息重复</td></tr>
+        <tr><td>状态倒退</td><td>没状态机</td></tr>
+        <tr><td>去重表膨胀</td><td>没清理</td></tr>
+        <tr><td>并发重复</td><td>先查后插有窗口</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>幂等和去重的区别？</li>
+      <li>唯一索引和 Redis SETNX 怎么选？</li>
+      <li>状态机怎么处理重复事件？</li>
+      <li>幂等键怎么设计？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：MQ 不会重复。</strong>大多数是 at-least-once。</li>
+      <li><strong>误区 2：先查后插能防重。</strong>并发下有窗口。</li>
+      <li><strong>误区 3：幂等就是加个 Redis。</strong>还要唯一键、状态机、结果保存。</li>
+      <li><strong>误区 4：幂等只针对写接口。</strong>支付、退款、发货、积分都要。</li>
+      <li><strong>误区 5：幂等键可以随便设。</strong>要能唯一标识一次业务操作。</li>
+    </ul>
+
+    <h2>五、分布式锁</h2>
+
+    <p>一句话：分布式锁是「多个进程抢同一个资源时，保证同一时刻只有一个能进」。它最贴切的类比是厕所门牌：谁先挂上谁用；到时间自动摘，防止有人晕在里面；出来时确认门牌上写的是自己的名字，别把别人的摘了。</p>
+
+    <h3>三种实现</h3>
+
+    <table>
+      <thead>
+        <tr><th>实现</th><th>原理</th><th>优点</th><th>缺点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Redis</td><td><code>SET NX PX</code></td><td>性能高、常用</td><td>主从切换 / 时钟 / GC 问题</td></tr>
+        <tr><td>ZK / etcd</td><td>临时顺序节点 / lease</td><td>CP，较可靠</td><td>性能低、运维复杂</td></tr>
+        <tr><td>DB</td><td>唯一键 / 行锁</td><td>简单</td><td>性能差、DB 压力</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Redis 锁的最小实现</h3>
+
+    <pre><code>SET lock:order:123 &lt;unique-value&gt; NX PX 30000</code></pre>
+
+    <p>释放时不能直接删，要先确认是不是自己的锁：</p>
+
+    <pre><code>if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+else
+    return 0
+end</code></pre>
+
+    <p>四个要点，缺一不可：</p>
+
+    <ul>
+      <li>唯一值：防止误删别人的锁；</li>
+      <li>过期：防止死锁；</li>
+      <li>Lua：保证「比较 + 删除」是原子的，否则比较完、删除前锁刚好过期被抢，你还是删了别人的；</li>
+      <li>续期：业务没跑完时延长。</li>
+    </ul>
+
+    <h3>Redlock</h3>
+
+    <pre><code>向多个独立 Redis 实例加锁
+多数成功 + 总耗时 &lt; 锁有效期 → 成功</code></pre>
+
+    <p>它的争议集中在三点：</p>
+
+    <ul>
+      <li>依赖时钟；</li>
+      <li>GC 停顿 / 网络分区可能出问题；</li>
+      <li>有更简单的方案时不必上。</li>
+    </ul>
+
+    <h3>fencing token</h3>
+
+    <pre><code>每次加锁生成递增 token
+下游只接受 token 更大的请求</code></pre>
+
+    <p><strong>它解决的问题是：</strong>旧锁持有者恢复之后，即使自己以为自己还持锁，也会被下游拒绝。这是一种「不跟时间赛跑，改跟序号赛跑」的思路——既然无法证明锁还在，那就让下游替你把过期的那一方挡掉。</p>
+
+    <h3>ZK / etcd 锁</h3>
+
+    <ul>
+      <li>临时顺序节点 / lease；</li>
+      <li>最小节点获得锁；</li>
+      <li>会话断开自动释放；</li>
+      <li>CP，但性能低于 Redis。</li>
+    </ul>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>误删别人的锁</td><td>没比较 value</td></tr>
+        <tr><td>锁过期业务没跑完</td><td>没续期</td></tr>
+        <tr><td>两个客户端同时持锁</td><td>主从切换 / 脑裂</td></tr>
+        <tr><td>死锁</td><td>没设过期</td></tr>
+        <tr><td>锁失效</td><td>时钟 / GC / 网络</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>Redis 锁怎么防止误删？</li>
+      <li>Redlock 真的安全吗？</li>
+      <li>fencing token 解决什么？</li>
+      <li>Redis / ZK / DB 锁怎么选？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：SETNX 就是分布式锁。</strong>还要过期、唯一值、Lua。</li>
+      <li><strong>误区 2：Redlock 绝对安全。</strong>有争议。</li>
+      <li><strong>误区 3：锁过期就万事大吉。</strong>业务可能没跑完。</li>
+      <li><strong>误区 4：分布式锁能替代数据库约束。</strong>第一道防线仍是 DB 约束与幂等。</li>
+      <li><strong>误区 5：ZK 锁一定比 Redis 好。</strong>CP 更可靠，但性能与运维成本高。</li>
+    </ul>
+
+    <h2>六、分布式 ID</h2>
+
+    <p>一句话：分布式 ID 要「全局唯一、趋势递增、够快、别太重」。类比身份证号——它包含地区、出生日期、顺序码，既不重复，又能大致排序。</p>
+
+    <h3>常见方案</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>优点</th><th>缺点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>UUID</td><td>简单、无协调</td><td>无序、太长、索引不友好</td></tr>
+        <tr><td>数据库自增</td><td>简单、递增</td><td>单点 / 性能 / 分库难</td></tr>
+        <tr><td>Redis INCR</td><td>简单、递增</td><td>依赖 Redis、持久化</td></tr>
+        <tr><td>Snowflake</td><td>趋势递增、性能高</td><td>时钟回拨、worker id</td></tr>
+        <tr><td>Segment / Leaf</td><td>批量、趋势递增</td><td>依赖 DB、需要预分配</td></tr>
+        <tr><td>号段 + 双 buffer</td><td>高吞吐</td><td>实现复杂</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Snowflake</h3>
+
+    <pre><code>64 bit:
+  1 bit 符号
+  41 bit 时间戳(毫秒)
+  10 bit 机器 ID
+  12 bit 序列号</code></pre>
+
+    <p><strong>优点：</strong>本地生成、趋势递增、性能高。</p>
+
+    <p>问题也很固定：</p>
+
+    <ul>
+      <li>时钟回拨；</li>
+      <li>worker id 分配；</li>
+      <li>JS 精度（超过 2^53，前端要字符串）。</li>
+    </ul>
+
+    <p>第三点最容易被忽略：Java 的 long 能装下 64 位，而 JavaScript 的 Number 只有 53 位有效精度，一个很长的 ID 传到前端就会变成另一个数字，而且两个不同的 ID 可能变成同一个——直到对账时才被发现。</p>
+
+    <h3>时钟回拨</h3>
+
+    <pre><code>① 等待时钟追上
+② 用上次时间戳 + 序列号
+③ 切换 worker id
+④ 报警/拒绝服务</code></pre>
+
+    <p><strong>不能直接忽略，否则可能生成重复 ID。</strong>四种处理方式没有哪个更好，只有你更能接受哪种后果：等，会短暂不可用；报错，会让上游看到失败；切 worker id，需要有多余的 id 可用。</p>
+
+    <h3>Segment / Leaf</h3>
+
+    <pre><code>DB 里存一个号段表:
+  biz_tag, max_id, step
+每次取一批(如 1000),本地发号</code></pre>
+
+    <p><strong>优点：</strong>减少 DB 压力，趋势递增。<strong>缺点：</strong>依赖 DB，号段会浪费，需要双 buffer 才不至于每次换号段时抖一下。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>ID 重复</td><td>时钟回拨 / worker id 冲突</td></tr>
+        <tr><td>ID 无序</td><td>UUID / 随机</td></tr>
+        <tr><td>发号慢</td><td>DB / Redis 瓶颈</td></tr>
+        <tr><td>前端精度丢失</td><td>JS Number 2^53</td></tr>
+        <tr><td>号段浪费</td><td>重启 / 预分配</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>Snowflake 的位分配？</li>
+      <li>时钟回拨怎么处理？</li>
+      <li>Segment 和 Snowflake 怎么选？</li>
+      <li>为什么前端要字符串接收 ID？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：Snowflake 不会重复。</strong>时钟回拨 / worker id 冲突会。</li>
+      <li><strong>误区 2：UUID 适合做主键。</strong>无序，索引不友好。</li>
+      <li><strong>误区 3：分布式 ID 一定要全局递增。</strong>趋势递增通常够。</li>
+      <li><strong>误区 4：号段越大越好。</strong>重启浪费、内存占用。</li>
+      <li><strong>误区 5：前端用 Number 接 ID 没问题。</strong>超过 2^53 会丢精度。</li>
+    </ul>
+
+    <h2>七、服务拆分与服务网格</h2>
+
+    <p>一句话：微服务不是「越拆越好」，而是「按业务边界拆，并接受分布式带来的成本」。类比一家大公司拆成小团队：拆得好，各自跑得快；拆不好，沟通成本更高，还会变成「分布式单体」——看起来是多个服务，实际上必须一起发布。</p>
+
+    <h3>单体 vs 微服务</h3>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>单体</th><th>微服务</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>开发</td><td>简单</td><td>边界清晰后简单</td></tr>
+        <tr><td>部署</td><td>一个包</td><td>多个服务</td></tr>
+        <tr><td>数据</td><td>一个库</td><td>每服务一个库</td></tr>
+        <tr><td>事务</td><td>本地事务</td><td>分布式事务</td></tr>
+        <tr><td>排障</td><td>简单</td><td>链路复杂</td></tr>
+        <tr><td>扩展</td><td>整体扩</td><td>按服务扩</td></tr>
+        <tr><td>团队</td><td>共享代码</td><td>独立团队</td></tr>
+      </tbody>
+    </table>
+
+    <h3>什么时候不该拆</h3>
+
+    <ul>
+      <li>业务边界不清；</li>
+      <li>团队很小；</li>
+      <li>没有自动化 / 监控 / 发布能力；</li>
+      <li>拆完还是同步调用链；</li>
+      <li>共享数据库；</li>
+      <li>事务一致性要求高。</li>
+    </ul>
+
+    <p>这六条里，只要命中三条以上，拆分会大概率把原来的问题从「耦合」变成「耦合加延迟」。</p>
+
+    <h3>怎么拆</h3>
+
+    <pre><code>按业务能力/领域边界拆
+每个服务拥有自己的数据
+服务之间通过 API/消息交互
+避免共享数据库
+避免分布式单体</code></pre>
+
+    <p><strong>DDD 的限界上下文</strong>可以作为边界参考，但不要为了 DDD 而 DDD——边界的作用是让改动不外溢，而不是让目录看起来整齐。</p>
+
+    <h3>分布式单体</h3>
+
+    <pre><code>看起来是多个服务
+实际上:
+  共享数据库
+  同步调用链很长
+  必须一起发布
+  一个挂全挂</code></pre>
+
+    <p><strong>这是最糟的形态：付出了微服务的成本，没得到微服务的好处。</strong>它的识别方法也很简单：问一句「这个功能能不能只发布一个服务就上线」，如果答案是不能，那它就是一个单体。</p>
+
+    <h3>服务网格</h3>
+
+    <pre><code>Sidecar 代理(Envoy)
+  → 流量治理、熔断、重试、mTLS、可观测
+  → 业务代码不用改</code></pre>
+
+    <p><strong>适合：</strong>多语言、服务多、治理统一。<strong>代价：</strong>运维复杂、延迟与资源开销。<strong>小团队不一定需要。</strong></p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>分布式单体</td><td>共享库 / 共享 DB / 同步链</td></tr>
+        <tr><td>服务边界错</td><td>频繁跨服务事务</td></tr>
+        <tr><td>发布困难</td><td>版本耦合</td></tr>
+        <tr><td>排障困难</td><td>链路太长</td></tr>
+        <tr><td>服务网格过重</td><td>团队 / 规模不匹配</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>什么时候该拆微服务？</li>
+      <li>什么是分布式单体？</li>
+      <li>服务边界怎么定？</li>
+      <li>服务网格适合什么团队？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：微服务一定比单体好。</strong>成本和复杂度很高。</li>
+      <li><strong>误区 2：拆得越细越好。</strong>服务太细，调用链、事务、运维全部爆炸。</li>
+      <li><strong>误区 3：微服务就是 Spring Cloud。</strong>框架只是工具。</li>
+      <li><strong>误区 4：共享数据库没关系。</strong>会变成分布式单体。</li>
+      <li><strong>误区 5：服务网格是必选项。</strong>小团队可能过度设计。</li>
+    </ul>
+
+    <h2>八、注册中心与配置中心</h2>
+
+    <p>一句话：注册中心是「电话簿」，配置中心是「公告栏」。注册中心像新员工入职登记电话，别人要找人查电话簿；配置中心像公司公告栏，改了大家都能看到，但要保证版本与回滚。</p>
+
+    <h3>注册中心</h3>
+
+    <table>
+      <thead>
+        <tr><th>组件</th><th>一致性</th><th>特点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Eureka</td><td>AP</td><td>自我保护，节点间异步复制</td></tr>
+        <tr><td>Consul</td><td>CP（Raft）</td><td>服务发现 + KV + 健康检查</td></tr>
+        <tr><td>Nacos</td><td>AP / CP 可切</td><td>命名 AP，配置 CP</td></tr>
+        <tr><td>ZK</td><td>CP</td><td>临时节点，Watcher</td></tr>
+        <tr><td>etcd</td><td>CP</td><td>Raft，K8s 生态</td></tr>
+      </tbody>
+    </table>
+
+    <h3>AP vs CP</h3>
+
+    <pre><code>AP:网络分区时,可能返回旧实例列表,但服务可用
+CP:网络分区时,可能拒绝服务,但数据一致</code></pre>
+
+    <p><strong>注册中心通常更看重可用性（AP）</strong>，因为实例列表短暂旧一点可以接受——大不了多失败几次请求。<strong>配置中心通常更看重一致性（CP）</strong>，因为配置错了影响面是整片服务。</p>
+
+    <h3>健康检查</h3>
+
+    <ul>
+      <li>心跳；</li>
+      <li>主动探测；</li>
+      <li>被动摘除；</li>
+      <li>自我保护（Eureka）。</li>
+    </ul>
+
+    <p><strong>坑在这里：</strong>实例已经挂了，但注册中心还没摘，流量打过去失败。所有健康检查都是「有延迟的判断」，延迟窗口里那一部分请求，就是必须靠重试和超时兜住的。</p>
+
+    <h3>配置中心</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>动态刷新</td><td>不重启生效</td></tr>
+        <tr><td>版本 / 回滚</td><td>配置变更可追溯</td></tr>
+        <tr><td>灰度</td><td>按实例 / 分组生效</td></tr>
+        <tr><td>权限 / 审计</td><td>谁改了什么</td></tr>
+        <tr><td>推送 / 长轮询</td><td>实时性</td></tr>
+      </tbody>
+    </table>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>调用到已下线实例</td><td>注册中心未及时摘除</td></tr>
+        <tr><td>配置不生效</td><td>推送失败 / 缓存 / 优先级</td></tr>
+        <tr><td>配置错</td><td>没灰度 / 没回滚</td></tr>
+        <tr><td>注册中心挂</td><td>客户端缓存 / 本地快照</td></tr>
+        <tr><td>脑裂</td><td>CP 组件分区</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>注册中心 AP 和 CP 怎么选？</li>
+      <li>Eureka 自我保护是什么？</li>
+      <li>配置中心怎么保证实时 / 一致？</li>
+      <li>注册中心挂了怎么办？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：注册中心必须强一致。</strong>通常 AP 更实用。</li>
+      <li><strong>误区 2：配置改了马上全生效。</strong>有推送、缓存、优先级。</li>
+      <li><strong>误区 3：注册中心挂了服务就挂了。</strong>客户端通常有缓存。</li>
+      <li><strong>误区 4：健康检查能 100% 准确。</strong>有延迟、有误判。</li>
+      <li><strong>误区 5：Nacos 只有 AP。</strong>命名和配置可以不同模式。</li>
+    </ul>
+
+    <h2>九、网关</h2>
+
+    <p>一句话：网关是「所有流量的统一入口」，负责路由、鉴权、限流、日志、灰度。类比小区大门与前台：所有人先到这里，登记、验证、分流，再进各自楼栋。</p>
+
+    <h3>网关做什么</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>路由</td><td>按路径 / 域名 / Header 转发</td></tr>
+        <tr><td>鉴权</td><td>JWT / OAuth2 / 签名</td></tr>
+        <tr><td>限流</td><td>按 IP / 用户 / 接口</td></tr>
+        <tr><td>熔断 / 重试</td><td>保护后端</td></tr>
+        <tr><td>日志 / 链路</td><td>统一入口</td></tr>
+        <tr><td>灰度</td><td>按 Header / 用户分流</td></tr>
+        <tr><td>协议转换</td><td>HTTP / WebSocket / gRPC</td></tr>
+      </tbody>
+    </table>
+
+    <h3>常见网关</h3>
+
+    <table>
+      <thead>
+        <tr><th>网关</th><th>特点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Spring Cloud Gateway</td><td>WebFlux / Reactor，Java 生态</td></tr>
+        <tr><td>Zuul 1</td><td>阻塞，Servlet，老</td></tr>
+        <tr><td>Nginx / OpenResty</td><td>高性能，Lua 扩展</td></tr>
+        <tr><td>Kong / APISIX</td><td>插件生态</td></tr>
+        <tr><td>Envoy</td><td>服务网格 sidecar</td></tr>
+      </tbody>
+    </table>
+
+    <h3>WebFlux 线程模型</h3>
+
+    <pre><code>少量 EventLoop 线程处理大量连接
+不能阻塞!</code></pre>
+
+    <p><strong>坑：</strong>在 Gateway Filter 里做同步 DB 或 RPC 调用，会把 EventLoop 拖死。原因是 EventLoop 的数量只有 CPU 核数量级，一旦有线程被阻塞，它不是慢一个请求，而是把所有挂在这个线程上的连接一起拖慢。</p>
+
+    <h3>限流</h3>
+
+    <ul>
+      <li>令牌桶 / 漏桶 / 滑动窗口；</li>
+      <li>单机 vs 分布式（Redis Lua）；</li>
+      <li>限流后：429 / 排队 / 降级。</li>
+    </ul>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>502 / 504</td><td>后端不可用 / 超时</td></tr>
+        <tr><td>网关 CPU 高</td><td>阻塞调用 / 大报文</td></tr>
+        <tr><td>限流误杀</td><td>阈值 / 维度不对</td></tr>
+        <tr><td>鉴权失败</td><td>Token / 时钟 / 密钥</td></tr>
+        <tr><td>单点</td><td>网关没做高可用</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>网关和 Nginx 的区别？</li>
+      <li>WebFlux 为什么不能阻塞？</li>
+      <li>分布式限流怎么做？</li>
+      <li>网关怎么做灰度？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：网关只是转发。</strong>还做鉴权、限流、观测。</li>
+      <li><strong>误区 2：网关可以做业务。</strong>会变成新的单体。</li>
+      <li><strong>误区 3：WebFlux 一定比 MVC 快。</strong>场景依赖，阻塞会更糟。</li>
+      <li><strong>误区 4：限流放网关就够了。</strong>服务内部也要保护。</li>
+      <li><strong>误区 5：网关不会挂。</strong>它是单点，要做高可用。</li>
+    </ul>
+
+    <h2>十、RPC 与 REST</h2>
+
+    <p>一句话：REST 是「寄信」，通用但啰嗦；RPC 是「打电话」，高效但耦合；gRPC 是「专线电话」，HTTP/2 加 Protobuf。类比很直白——REST 写清楚地址、格式，谁都能看懂；RPC 是双方约定好暗号，说得快，但换人就得重新对暗号。</p>
+
+    <h3>REST vs RPC</h3>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>REST</th><th>RPC</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>协议</td><td>HTTP + JSON</td><td>自定义 / TCP / HTTP2</td></tr>
+        <tr><td>可读性</td><td>好</td><td>差（二进制）</td></tr>
+        <tr><td>性能</td><td>一般</td><td>高</td></tr>
+        <tr><td>跨语言</td><td>好</td><td>取决于框架</td></tr>
+        <tr><td>治理</td><td>靠网关</td><td>框架内置</td></tr>
+        <tr><td>典型</td><td>OpenFeign</td><td>Dubbo / gRPC</td></tr>
+      </tbody>
+    </table>
+
+    <h3>gRPC</h3>
+
+    <ul>
+      <li>HTTP/2；</li>
+      <li>Protobuf；</li>
+      <li>支持流式；</li>
+      <li>代码生成；</li>
+      <li>跨语言；</li>
+      <li>适合内部服务 / 高性能。</li>
+    </ul>
+
+    <p><strong>代价：</strong>调试不如 JSON 直观，浏览器支持有限。</p>
+
+    <h3>Dubbo</h3>
+
+    <ul>
+      <li>RPC 框架；</li>
+      <li>注册中心；</li>
+      <li>负载均衡；</li>
+      <li>集群容错；</li>
+      <li>序列化（Hessian2 等）；</li>
+      <li>服务治理。</li>
+    </ul>
+
+    <h3>序列化</h3>
+
+    <table>
+      <thead>
+        <tr><th>格式</th><th>可读</th><th>性能</th><th>跨语言</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>JSON</td><td>好</td><td>一般</td><td>好</td></tr>
+        <tr><td>Protobuf</td><td>差</td><td>好</td><td>好</td></tr>
+        <tr><td>Hessian</td><td>差</td><td>好</td><td>Java 为主</td></tr>
+        <tr><td>Kryo</td><td>差</td><td>很好</td><td>Java 为主</td></tr>
+      </tbody>
+    </table>
+
+    <h3>超时与重试</h3>
+
+    <pre><code>超时预算:入口总超时 &gt; 下游超时 + 重试
+重试:只重试幂等操作,指数退避 + jitter,有上限</code></pre>
+
+    <p>三个坑：</p>
+
+    <ul>
+      <li>每层都重试，导致流量放大；</li>
+      <li>超时比调用方还长，导致上游放弃、下游还在跑；</li>
+      <li>重试非幂等操作，导致重复扣款。</li>
+    </ul>
+
+    <p>这一节只是点到为止。超时、重试、幂等这套东西本身就是一条因果链，后面会单独用一篇把它拆开讲。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>超时</td><td>下游慢 / 网络</td></tr>
+        <tr><td>重试风暴</td><td>每层重试</td></tr>
+        <tr><td>序列化不兼容</td><td>字段 / 版本</td></tr>
+        <tr><td>连接池耗尽</td><td>下游慢 / 泄漏</td></tr>
+        <tr><td>负载不均</td><td>负载均衡策略</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>REST 和 RPC 怎么选？</li>
+      <li>gRPC 为什么快？</li>
+      <li>超时预算怎么设？</li>
+      <li>重试怎么防止风暴？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：gRPC 一定比 REST 快。</strong>取决于场景、序列化、网络。</li>
+      <li><strong>误区 2：RPC 就是 Dubbo。</strong>gRPC、Thrift 也是 RPC。</li>
+      <li><strong>误区 3：重试越多越可靠。</strong>可能放大故障。</li>
+      <li><strong>误区 4：超时越长越安全。</strong>会占住线程和连接。</li>
+      <li><strong>误区 5：序列化不重要。</strong>兼容性、性能、安全都相关。</li>
+    </ul>
+
+    <h2>十一、熔断、降级、限流、舱壁</h2>
+
+    <p>一句话：下游慢或挂的时候，上游要能「快速失败、降级、隔离」，别被拖死。三个类比：熔断是保险丝，电流过大自动断；限流是水龙头，开太大就限；舱壁是船舱隔板，一个舱进水不沉整船。</p>
+
+    <h3>雪崩链条</h3>
+
+    <pre><code>下游慢
+  → 上游线程/连接被占满
+  → 上游接口超时
+  → 调用方重试
+  → 流量放大
+  → 更多服务被拖垮</code></pre>
+
+    <p>这条链最值得注意的地方是：它每一环都是「合理的自保动作」。上游超时是对的，调用方重试也是对的，可两件对的事叠在一起就变成了灾难——因为超时把线程留在原地，重试又把请求翻倍送回来。</p>
+
+    <h3>五件套</h3>
+
+    <table>
+      <thead>
+        <tr><th>手段</th><th>作用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>超时</td><td>防止无限等待</td></tr>
+        <tr><td>重试</td><td>处理瞬时故障</td></tr>
+        <tr><td>熔断</td><td>下游持续失败时快速失败</td></tr>
+        <tr><td>降级</td><td>有兜底</td></tr>
+        <tr><td>限流</td><td>保护自己</td></tr>
+        <tr><td>舱壁</td><td>隔离故障</td></tr>
+      </tbody>
+    </table>
+
+    <h3>熔断三状态</h3>
+
+    <pre><code>Closed → 失败率超阈值 → Open
+Open → 等一段时间 → Half-Open
+Half-Open → 试探成功 → Closed;失败 → Open</code></pre>
+
+    <h3>舱壁</h3>
+
+    <ul>
+      <li>线程池隔离；</li>
+      <li>连接池隔离；</li>
+      <li>信号量隔离；</li>
+      <li>不同业务不同池。</li>
+    </ul>
+
+    <p><strong>目的：</strong>一个慢依赖不能占满所有资源。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>熔断不生效</td><td>阈值 / 统计窗口</td></tr>
+        <tr><td>降级没兜底</td><td>没写 fallback</td></tr>
+        <tr><td>限流误杀</td><td>阈值 / 维度</td></tr>
+        <tr><td>线程池打满</td><td>没隔离</td></tr>
+        <tr><td>重试风暴</td><td>每层重试</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>熔断和限流的区别？</li>
+      <li>舱壁怎么隔离？</li>
+      <li>重试预算怎么设？</li>
+      <li>降级怎么做才不丢数据？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：熔断就是重试。</strong>熔断是停止调用，重试是再试一次。</li>
+      <li><strong>误区 2：限流能解决所有过载。</strong>还要降级、扩容、削峰。</li>
+      <li><strong>误区 3：降级就是返回 null。</strong>要有业务兜底与监控。</li>
+      <li><strong>误区 4：一个线程池管所有依赖。</strong>一个慢依赖拖垮全部。</li>
+      <li><strong>误区 5：熔断打开就万事大吉。</strong>还要恢复、半开、告警。</li>
+    </ul>
+
+    <h2>十二、链路追踪与可观测性</h2>
+
+    <p>一句话：可观测性等于指标、日志、链路三样；链路追踪告诉你「一次请求经过了哪些服务、慢在哪」。类比快递单号——一个包裹经过哪些站点、每个站点停了多久，一查就知道。</p>
+
+    <h3>三件套</h3>
+
+    <table>
+      <thead>
+        <tr><th>信号</th><th>回答什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Metrics</td><td>系统整体怎么样（CPU / QPS / RT / 错误率）</td></tr>
+        <tr><td>Logs</td><td>具体发生了什么</td></tr>
+        <tr><td>Traces</td><td>一次请求走了哪些服务、慢在哪</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Trace / Span</h3>
+
+    <pre><code>Trace: 一次完整请求
+Span:  一个服务/一次调用</code></pre>
+
+    <ul>
+      <li>traceId：全局唯一；</li>
+      <li>spanId：当前节点；</li>
+      <li>parentSpanId：父子关系；</li>
+      <li>上下文传播（W3C Trace Context / B3）。</li>
+    </ul>
+
+    <p>上下文传播是这一节真正的难点：traceId 必须在跨线程、跨进程、跨中间件时都能带过去。任何一处没传，链路就断在那里，而断点通常正是出问题的地方。</p>
+
+    <h3>采样</h3>
+
+    <ul>
+      <li>头部采样：入口决定；</li>
+      <li>尾部采样：根据错误 / 延迟决定；</li>
+      <li>采样率：成本与可见性的平衡。</li>
+    </ul>
+
+    <h3>SLI / SLO / error budget</h3>
+
+    <table>
+      <thead>
+        <tr><th>词</th><th>意思</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>SLI</td><td>指标，如成功率 / P99</td></tr>
+        <tr><td>SLO</td><td>目标，如 99.9%</td></tr>
+        <tr><td>error budget</td><td>允许的失败额度</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>没有 SLO，告警就会变成「谁声音大谁有理」。</strong>有了 SLO，讨论就从「这个告警要不要处理」变成「这个月的错误预算还剩多少」，判断依据从情绪换成了数字。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>链路断</td><td>上下文没传</td></tr>
+        <tr><td>指标基数爆炸</td><td>标签太多</td></tr>
+        <tr><td>采样太高 / 太低</td><td>成本 / 可见性</td></tr>
+        <tr><td>日志太多</td><td>级别 / 重复</td></tr>
+        <tr><td>告警疲劳</td><td>阈值 / 没有 SLO</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>Metrics、Logs、Traces 的区别？</li>
+      <li>traceId 怎么跨线程、跨服务传？</li>
+      <li>头部采样和尾部采样？</li>
+      <li>SLI / SLO 怎么定？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：有日志就够了。</strong>还需要指标和链路。</li>
+      <li><strong>误区 2：链路追踪能替代日志。</strong>互补。</li>
+      <li><strong>误区 3：采样越高越好。</strong>成本高。</li>
+      <li><strong>误区 4：告警越多越好。</strong>会疲劳。</li>
+      <li><strong>误区 5：SLO 是运维的事。</strong>业务和研发都要参与。</li>
+    </ul>
+
+    <h2>十三、消息最终一致性</h2>
+
+    <p>一句话：跨服务一致性，常用「本地事务 + 消息 + 幂等 + 补偿」，而不是强一致分布式事务。类比发件箱：业务和「要发的消息」写进同一个账本，再由专人慢慢寄；寄丢了就重寄，收件人按单号去重。</p>
+
+    <h3>本地消息表</h3>
+
+    <pre><code>业务表 + outbox 表,同一个本地事务
+后台任务/CDC 读 outbox 发消息
+消费端幂等</code></pre>
+
+    <h3>事务消息</h3>
+
+    <pre><code>半消息 → 本地事务 → 提交/回滚 → 回查</code></pre>
+
+    <h3>消费端幂等</h3>
+
+    <ul>
+      <li>唯一键；</li>
+      <li>去重表；</li>
+      <li>状态机；</li>
+      <li>版本号。</li>
+    </ul>
+
+    <h3>补偿</h3>
+
+    <pre><code>失败 → 重试(退避) → 死信 → 人工/自动补偿
+对账 → 发现不一致 → 修数据</code></pre>
+
+    <p>这两行是整个「最终一致」里最容易被跳过的一段：重试只是处理「暂时不通」，死信才是承认「这次真的没成」，而人工或自动补偿是最后一层兜底。少了后两段，最终一致就只是「一直重试」。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>消息丢</td><td>发送失败 / 未重试</td></tr>
+        <tr><td>消息重复</td><td>at-least-once</td></tr>
+        <tr><td>顺序乱</td><td>多分区 / 重试</td></tr>
+        <tr><td>outbox 堆积</td><td>后台任务停</td></tr>
+        <tr><td>补偿失败</td><td>不幂等 / 下游不可用</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>本地消息表和事务消息的区别？</li>
+      <li>怎么保证消息不丢？</li>
+      <li>怎么保证不重复？</li>
+      <li>补偿怎么做？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：最终一致等于强一致。</strong>中间有窗口。</li>
+      <li><strong>误区 2：消息发了就完事。</strong>还要重试、对账、补偿。</li>
+      <li><strong>误区 3：MQ 保证 exactly-once。</strong>端到端仍要幂等。</li>
+      <li><strong>误区 4：outbox 不用清理。</strong>会膨胀。</li>
+      <li><strong>误区 5：补偿就是重试。</strong>还要修数据、对账。</li>
+    </ul>
+
+    <h2>十四、多活与容灾</h2>
+
+    <p>一句话：多活不是「部署两套」，而是「数据怎么同步、流量怎么切、冲突怎么解」。类比两个仓库：都能发货，但两边同时改同一张单，就会打架。</p>
+
+    <h3>RTO / RPO</h3>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>意思</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>RTO</td><td>故障后多久恢复</td></tr>
+        <tr><td>RPO</td><td>最多丢多少数据</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>先问业务能接受多少，再选方案。</strong>这两个数字是业务给的，不是技术定的——技术只负责说明「你要这个 RPO，需要付什么代价」。</p>
+
+    <h3>容灾形态</h3>
+
+    <table>
+      <thead>
+        <tr><th>形态</th><th>特点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>冷备</td><td>成本低，RTO 长</td></tr>
+        <tr><td>温备</td><td>部分资源，中等</td></tr>
+        <tr><td>热备</td><td>随时切换，成本高</td></tr>
+        <tr><td>双活 / 多活</td><td>同时承载流量，最复杂</td></tr>
+      </tbody>
+    </table>
+
+    <h3>数据同步</h3>
+
+    <ul>
+      <li>同步：强一致，延迟高；</li>
+      <li>半同步：折中；</li>
+      <li>异步：性能好，可能丢。</li>
+    </ul>
+
+    <h3>数据冲突</h3>
+
+    <pre><code>两边同时改同一条数据
+→ 需要冲突解决:
+  last-write-wins
+  版本号
+  CRDT
+  业务合并</code></pre>
+
+    <p><strong>多活最难的不是部署，是冲突和一致性。</strong>部署是几周的工作量，冲突解决是要长期维护的业务规则。</p>
+
+    <h3>流量路由</h3>
+
+    <ul>
+      <li>按用户 / 地域 / 单元；</li>
+      <li>单元化；</li>
+      <li>就近接入；</li>
+      <li>故障切流。</li>
+    </ul>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>切换丢数据</td><td>异步复制</td></tr>
+        <tr><td>双写冲突</td><td>多活</td></tr>
+        <tr><td>脑裂</td><td>分区 / 旧主</td></tr>
+        <tr><td>切换后性能差</td><td>容量 / 数据</td></tr>
+        <tr><td>回切困难</td><td>数据反向同步</td></tr>
+      </tbody>
+    </table>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>RTO / RPO 怎么评估？</li>
+      <li>双活和多活的区别？</li>
+      <li>数据冲突怎么解？</li>
+      <li>多活怎么切流、怎么回切？</li>
+    </ol>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>误区 1：多活就是两个机房。</strong>还要数据、流量、冲突三件事。</li>
+      <li><strong>误区 2：异步复制也能不丢。</strong>可能丢。</li>
+      <li><strong>误区 3：多活一定提升可用性。</strong>做不好更复杂。</li>
+      <li><strong>误区 4：冲突可以不管。</strong>会数据错乱。</li>
+      <li><strong>误区 5：切过去就完事。</strong>还要回切、演练。</li>
+    </ul>
+
+    <h2>十五、十个最贵的误解</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误解</th><th>事实</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>CAP 是三选二</td><td>P 必选，分区时选 C 或 A</td></tr>
+        <tr><td>2</td><td>BASE 就是不要一致性</td><td>是最终一致</td></tr>
+        <tr><td>3</td><td>2PC 能解决所有分布式事务</td><td>阻塞 / 单点 / 性能问题</td></tr>
+        <tr><td>4</td><td>TCC 就是三个方法</td><td>还要处理空回滚、悬挂、幂等</td></tr>
+        <tr><td>5</td><td>Saga 没有隔离性也没关系</td><td>业务要能接受中间状态</td></tr>
+        <tr><td>6</td><td>本地消息表能 exactly-once</td><td>是 at-least-once 加幂等</td></tr>
+        <tr><td>7</td><td><code>SETNX</code> 就是分布式锁</td><td>还要过期、唯一值、Lua</td></tr>
+        <tr><td>8</td><td>Snowflake 不会重复</td><td>时钟回拨 / worker id 冲突会</td></tr>
+        <tr><td>9</td><td>微服务一定比单体好</td><td>成本和复杂度很高</td></tr>
+        <tr><td>10</td><td>多活就是两个机房</td><td>还要数据、流量、冲突</td></tr>
+      </tbody>
+    </table>
+
+    <p>这 10 条，是「会用分布式组件」和「懂分布式系统」的分水岭。前者能在项目里把事情跑起来，后者能在出事的时候说出「这里本来就该不一致」。</p>
+
+    <h2>十六、自测清单</h2>
+
+    <p>能用自己的话讲清下面这些，就算过关：</p>
+
+    <ul>
+      <li>CAP / BASE / PACELC 的取舍；</li>
+      <li>2PC / TCC / Saga / 本地消息表 / 事务消息的区别；</li>
+      <li>幂等的常用方案和边界；</li>
+      <li>分布式锁的 NX / 过期 / 唯一值 / Lua / fencing；</li>
+      <li>Snowflake 的位分配和时钟回拨；</li>
+      <li>什么时候该拆微服务，什么是分布式单体；</li>
+      <li>注册中心 AP / CP，配置中心的版本 / 灰度；</li>
+      <li>网关的路由 / 鉴权 / 限流 / WebFlux；</li>
+      <li>RPC / REST / gRPC 的取舍，超时与重试；</li>
+      <li>熔断 / 降级 / 限流 / 舱壁 / 雪崩；</li>
+      <li>链路追踪 / 指标 / 日志 / SLI / SLO；</li>
+      <li>消息最终一致 / outbox / 补偿；</li>
+      <li>多活 / RTO / RPO / 数据冲突。</li>
+    </ul>
+
+    <h2>十七、下一篇</h2>
+
+    <p>这一篇铺开的是一张地图：五问、十几个主题、每个主题的取舍。地图的好处是知道自己在哪，坏处是每一块都只讲了一层。</p>
+
+    <p>下一篇从地图上的第二问切进去，只讲一件事：<strong>事务谱系</strong>——五种跨服务方案，每一种解决了上一步的什么问题，又各自留下了什么致命处。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

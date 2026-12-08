@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>序列化：兼容性比性能重要 - 架构复盘与方法论</title>
+  <meta name="description" content="选错序列化方式，轻则包变大、CPU 变高，重则版本不兼容、反序列化漏洞。性能可以压测，兼容性断了就是一次全链路升级事故。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>序列化——兼容性比性能重要</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 40 篇</div>
+
+    <div class="takeaway">
+      <p>分布式系统里，对象只要跨进程、跨语言、落盘，就绕不开序列化。</p>
+      <p>选错序列化方式，轻则包变大、CPU 变高，重则<strong>版本不兼容、反序列化漏洞</strong>。</p>
+      <p>而在所有指标里，最不该被牺牲的是兼容性：<strong>性能可以压测，兼容性一旦断掉，就是一次全链路升级事故。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目；序列化的性能与体积强依赖 payload、版本与运行时，任何结论都必须用真实数据自己压测。</em></p>
+
+    <h2>零、先看一张地图</h2>
+
+    <p>序列化这件事看起来简单——把对象变成字节，再变回来。但真正在做工程时，它会牵出六条线，而每一条都能独立出事。</p>
+
+    <ul>
+      <li><strong>是什么</strong>：对象与字节、文本之间的双向转换</li>
+      <li><strong>用在哪</strong>：RPC、MQ、缓存、数据库、日志、会话</li>
+      <li><strong>怎么选</strong>：JSON、Protobuf、Avro、Hessian、Kryo 等等，各自的适用范围很不一样</li>
+      <li><strong>怎么调</strong>：大小、CPU、压缩、复用</li>
+      <li><strong>怎么兼容</strong>：字段增删、版本、未知字段</li>
+      <li><strong>怎么安全</strong>：不要反序列化不可信数据</li>
+    </ul>
+
+    <p>这六条线的重要性并不相等。多数团队把精力放在第三条和第四条上——比较哪个库更快、哪个格式更小，然后在发布那天被第五条打醒。所以这一篇的顺序会刻意反过来：先把兼容性和安全讲清楚，再谈性能。</p>
+
+    <h2>一、是什么，以及现场会看到什么</h2>
+
+    <p>一句话：序列化是把对象打包成字节或文本，反序列化是拆包还原。</p>
+
+    <p>类比寄快递。物品（对象）装进箱子（字节），装箱单（schema）说明里面有什么；收件人按装箱单拆箱。箱子越紧凑，运费越低；装箱单越清楚，越不容易装错。而最难处理的情况是：发件人换了装箱单的格式，收件人手里还是旧版——箱子没丢，货却对不上。</p>
+
+    <h3>为什么需要</h3>
+
+    <p>对象只活在当前 JVM 的内存里。一旦要跨进程、跨机器、或者落到磁盘上长期保存，就必须把它变成一串与运行时无关的字节。</p>
+
+    <pre><code>对象 → 字节 / 文本 → 网络或磁盘 → 字节 / 文本 → 对象</code></pre>
+
+    <p>这条链上有一个容易被忽略的事实：中间那一段（网络或磁盘）存活的字节，可能比两端的任何一版代码都活得久。消息积压在 MQ 里、缓存写在 Redis 里、文件存在对象存储里，它们的生命周期都以天或年计。而两端的代码每周都在发布。这就是兼容性问题的全部根源——<strong>生产者与消费者的版本，永远不可能同时升级。</strong></p>
+
+    <h3>常见现场现象</h3>
+
+    <p>序列化本身不常被当成一个独立话题，但它出问题时，现象会散落在各个地方：</p>
+
+    <ul>
+      <li>RPC 包变大，CPU 变高，RT 一起变高</li>
+      <li>MQ 消息体积膨胀，带宽与磁盘跟着涨</li>
+      <li>缓存 value 太大，序列化本身成了耗时大头</li>
+      <li>升级之后反序列化失败，或者字段悄悄丢了</li>
+      <li>新老版本不兼容，回滚都回不去</li>
+      <li>反序列化漏洞，变成安全事故</li>
+      <li>日志里的 JSON 太大、不可读，排障时反而碍事</li>
+      <li>大对象序列化引发 GC 与内存问题</li>
+    </ul>
+
+    <p>这八条里有五条会被误判成别的问题：包大被当成网络问题，CPU 高被当成业务代码问题，RT 高被当成下游慢，GC 问题被当成堆太小，字段丢失被当成「上游没传」。所以序列化的第一个工程动作不是选型，而是<strong>在监控上把「序列化耗时」和「消息体积」单独度量出来</strong>——不度量，它永远藏在别的指标后面。</p>
+
+    <h2>二、序列化出现在哪些地方</h2>
+
+    <p>同一个系统里，序列化几乎无处不在，而且往往是好几种方案并存。这件事本身不是问题，问题是有人想用一种方案把它们统一掉。</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>RPC</td><td>gRPC + Protobuf、Dubbo + Hessian2、Feign + JSON</td></tr>
+        <tr><td>MQ</td><td>Kafka 的 value、RocketMQ 的 body</td></tr>
+        <tr><td>缓存</td><td>Redis 的 value、本地缓存</td></tr>
+        <tr><td>数据库</td><td>JSON 或 JSONB 列、二进制列</td></tr>
+        <tr><td>API</td><td>HTTP 上的 JSON</td></tr>
+        <tr><td>日志</td><td>结构化 JSON</td></tr>
+        <tr><td>会话</td><td>Session 序列化</td></tr>
+        <tr><td>文件与对象存储</td><td>备份文件、数据文件</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>同一系统里同时用好几种，是正常状态，不要用一种打天下。</strong> 这八行的约束条件完全不同：对外 API 要可读、要能被任何语言的客户端解析；内部 RPC 要小、要快、要有强契约；缓存要能被多种语言读、还要能手动查看修复；日志要可检索；会话要能跨版本恢复。让一套格式同时满足这些，结果一定是每一条都只做到平均分。</p>
+
+    <h2>三、核心指标</h2>
+
+    <p>选型时被讨论最多的往往是前两行，但真正决定长期成本的常常是后四行。</p>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>性能</td><td>序列化与反序列化的 CPU 开销、延迟</td></tr>
+        <tr><td>大小</td><td>网络、磁盘、缓存的占用</td></tr>
+        <tr><td>兼容性</td><td>字段增删与版本演进的能力</td></tr>
+        <tr><td>跨语言</td><td>多语言服务能否共用同一份数据</td></tr>
+        <tr><td>安全</td><td>反序列化漏洞、类型伪造的风险面</td></tr>
+        <tr><td>可读性</td><td>调试、日志、排障时能不能直接看</td></tr>
+        <tr><td>Schema 与 IDL</td><td>契约表达、代码生成能力</td></tr>
+        <tr><td>生态</td><td>库、工具链、社区与长期维护</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>没有一种方案全赢，只有场景匹配。</strong> 而且这八个指标之间存在真实的互斥：二进制格式换来体积与速度，就必然输掉可读性；保留类型信息换来便利，就必然扩大安全风险面；schema 带来契约，就带来一次编译与发布成本。选型讨论如果不承认这些互斥，最后就会变成各说各话的偏好之争。</p>
+
+    <h2>四、常见方案</h2>
+
+    <p>下面这七种方案，覆盖了绝大多数工程现场。每一种都写清楚它擅长什么、以及它会在哪里出事。</p>
+
+    <h3>Java 原生序列化</h3>
+
+    <pre><code>public class User implements Serializable {
+    private static final long serialVersionUID = 1L;
+    private String name;
+    private transient String password;
+}</code></pre>
+
+    <p>优点是 JDK 自带，加一个接口声明就能用，写法简单，适合临时验证和老系统兼容。</p>
+
+    <p>缺点则相当集中：体积大、性能一般；几乎不能跨语言；版本兼容完全依赖 serialVersionUID，字段一改就可能直接失败；<strong>反序列化存在明确的安全风险</strong>；不适合当作对外的协议格式。</p>
+
+    <p>建议只有一句：只用于内部临时场景与老系统，新系统不要用它做 RPC 或 MQ 的协议。</p>
+
+    <h3>JSON</h3>
+
+    <pre><code>{"id":1,"name":"Tom","amount":"12.34"}</code></pre>
+
+    <p>优点很实在：可读、跨语言、生态最完整、调试最方便、任何抓包工具都能直接看。</p>
+
+    <p>缺点也得承认：体积与解析开销都偏大；类型信息弱，数字、日期、多态这四类问题几乎每个团队都踩过；精度容易出问题，金额与浮点是重灾区；安全上要小心多态类型与自动类型。</p>
+
+    <p>常见库是 Jackson、Gson、Fastjson。</p>
+
+    <p>调优点有六条，每一条都对应一次真实事故：</p>
+
+    <ul>
+      <li>ObjectMapper 要复用（配置好之后它是线程安全的）</li>
+      <li>日期用 JavaTimeModule 与 ISO-8601 格式</li>
+      <li>金额用字符串或 BigDecimal，不要用 double</li>
+      <li>忽略未知字段、忽略空值，避免上游加字段就炸</li>
+      <li>不要开启不安全的默认类型机制</li>
+      <li>避免每次调用都 new 一个 ObjectMapper</li>
+    </ul>
+
+    <p>最后一条值得单独说：频繁 new ObjectMapper 不只是性能问题。每一次 new 都会重新扫描注解、构建序列化器缓存，在压测里能吃掉可观的 CPU；更糟的是它掩盖了配置不一致的问题——同一个服务里出现两套配置不同的 ObjectMapper，字段名就可能一会儿蛇形一会儿驼峰。</p>
+
+    <h3>Protobuf</h3>
+
+    <pre><code>message User {
+  int64 id = 1;
+  string name = 2;
+  string amount = 3;
+}</code></pre>
+
+    <p>优点是二进制、体积小、性能好；有 IDL 与代码生成；跨语言；字段编号天然支持兼容演进；也是 gRPC 的默认格式。</p>
+
+    <p>缺点同样清楚：不可读；需要 schema 与代码生成，改一个字段要重新编译；字段编号不能复用；调试成本高。</p>
+
+    <p>调优点：</p>
+
+    <ul>
+      <li>字段编号要提前规划，留出扩展空间</li>
+      <li>用 reserved 防止编号被误复用</li>
+      <li>避免超大的 message，必要时拆分</li>
+      <li>复用 builder 时注意线程安全</li>
+      <li>Any 少用，它把类型信息藏进了运行时</li>
+      <li>压缩按需开启，不要默认全开</li>
+    </ul>
+
+    <p>这里最关键的其实是第一条和第二条。Protobuf 的兼容性只建立在一件事上：<strong>字段编号永不改变、永不复用</strong>。编号一旦被复用给另一个含义的字段，新旧两端就会互相读错——而且不会报错，只会把数据读成另一种东西。这种错误比崩溃难查得多，所以 reserved 不是规范洁癖，而是唯一的防线。</p>
+
+    <h3>Avro 与 Thrift</h3>
+
+    <p><strong>Avro</strong> 的特点是 schema 驱动，而且读 schema 与写 schema 是分离的；配套 schema registry（Kafka 生态里很常见）；有明确的兼容性模式，向后兼容、向前兼容、完全兼容；因此非常适合数据管道与大数据场景。</p>
+
+    <p><strong>Thrift</strong> 是 IDL 加 RPC 一体，支持二进制与压缩协议，跨语言，适合内部 RPC。它比 Protobuf 多带了一层服务定义，代价是更重一些。</p>
+
+    <p>两者放在一起看，差别在于「谁是权威」。Avro 把权威放在 registry 里，消费方运行时去取；Thrift 与 Protobuf 把权威放在编译期生成的代码里。前者适合数据湖这类「生产者与消费者版本长期不同步」的场景，后者适合服务之间「同时发布」的场景。</p>
+
+    <h3>Hessian2 与 Kryo</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>特点</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Hessian2</td><td>Dubbo 常用，以 Java 为主，体积与性能都不错</td><td>跨语言能力有限，安全与兼容需要单独评估</td></tr>
+        <tr><td>Kryo</td><td>Java 体系里性能与体积的极致选项</td><td>非线程安全，需要注册，跨语言差</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Kryo 不是线程安全的</strong>，必须池化或者用 ThreadLocal；类注册与版本变化都要小心——注册顺序一变，或者类结构一改，旧数据就有可能读不出来。</p>
+
+    <h3>MessagePack 与 FlatBuffers</h3>
+
+    <ul>
+      <li>MessagePack：二进制版的 JSON 风格，跨语言，比 JSON 更小</li>
+      <li>CBOR：思路类似，主要在特定协议栈里见得多</li>
+      <li>FlatBuffers、Cap'n Proto：零拷贝、免解析，适合大对象、游戏与高性能场景</li>
+      <li>代价：buffer 通常更大，使用复杂度高，生态相对小</li>
+    </ul>
+
+    <p>零拷贝这一类的取舍很值得理解：它省掉的是「反序列化成对象」这一步，代价是访问时按偏移量读——所以它适合「只读其中几个字段」的大对象，不适合「每个字段都要算一遍」的业务逻辑。</p>
+
+    <h3>XML、YAML 与 CSV</h3>
+
+    <ul>
+      <li>XML：可读，契约表达强，但冗长；要注意 XXE</li>
+      <li>YAML：配置文件友好，但反序列化不安全，!! 类型标记容易被滥用</li>
+      <li>CSV：表格与数据交换合适，不适合嵌套对象</li>
+    </ul>
+
+    <p>这三种在今天大多不再是协议首选，但它们的风险仍在：配置文件、批处理导入、第三方对接这些角落，用的还是它们。而其中最危险的不是性能，是「解析器默认开启了危险能力」——XXE 与外部的类型构造，都是默认行为惹的祸。</p>
+
+    <h2>五、选型矩阵</h2>
+
+    <p>把场景列成表，选型就不再是偏好问题。下面这一张可以直接当默认值用，偏离它的时候要能说出理由。</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>推荐</th><th>备选</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>内部 RPC，跨语言，高性能</td><td>Protobuf / gRPC</td><td>Thrift</td></tr>
+        <tr><td>内部 RPC，纯 Java，极致性能</td><td>Kryo</td><td>Hessian2</td></tr>
+        <tr><td>对外 API</td><td>JSON</td><td>XML（老系统）</td></tr>
+        <tr><td>MQ，需要 schema 演进</td><td>Avro 或 Protobuf + schema registry</td><td>JSON</td></tr>
+        <tr><td>缓存 value</td><td>JSON 或 Protobuf</td><td>MessagePack</td></tr>
+        <tr><td>数据库 JSON 列</td><td>JSONB（PG）或 JSON（MySQL）</td><td>二进制列</td></tr>
+        <tr><td>日志</td><td>JSON</td><td>纯文本</td></tr>
+        <tr><td>会话</td><td>JSON 或 Protobuf</td><td>避免 Java 原生序列化</td></tr>
+        <tr><td>大对象与零拷贝</td><td>FlatBuffers、Cap'n Proto</td><td>Protobuf</td></tr>
+      </tbody>
+    </table>
+
+    <p>一句话概括：<strong>对外用 JSON，内部用 Protobuf，纯 Java 极致场景用 Kryo，数据管道用 Avro。</strong></p>
+
+    <p>这一句之所以能概括，是因为背后有一个统一判据：约束来自系统边界，而不是来自技术偏好。跨出系统边界的地方（对外 API、日志、缓存），可读性与跨语言能力最重要；系统内部固定语言的地方，体积与速度最重要；数据长期堆积的地方，schema 演进能力最重要。</p>
+
+    <h2>六、性能与调优</h2>
+
+    <p>性能这一章的前提是：先把「快多少」变成数字，再谈优化。而这里的数字极其依赖 payload，所以别人的 benchmark 几乎没有迁移价值。</p>
+
+    <h3>先测量</h3>
+
+    <p>至少要量这五项：</p>
+
+    <pre><code>序列化耗时
+反序列化耗时
+字节大小
+CPU、分配、GC
+压缩后的大小与耗时</code></pre>
+
+    <p><strong>用真实 payload，不要用 {"a":1} 这种占位数据压测。</strong> 一个真实业务对象里通常有大量字符串、嵌套结构与空值，它们的成本比小整数高出一个量级。测量方法上要用成熟的基准框架，做好预热、多轮迭代与结果校验——否则测出来的可能只是 JIT 的阶段性状态。</p>
+
+    <h3>减少重复序列化</h3>
+
+    <ul>
+      <li>同一个对象不要在一条链路上反复序列化</li>
+      <li>缓存序列化结果时要带版本</li>
+      <li>批量发送、批量写，摊薄固定开销</li>
+      <li>避免在日志里对大对象做 toString 或 JSON 化</li>
+    </ul>
+
+    <p>第二条容易被忽略：缓存里存的是序列化结果，就意味着「缓存的格式」也成了一份需要演进的契约。缓存 key 与 value 都必须带版本，否则格式一改，读到的是上个版本写进去的字节。</p>
+
+    <h3>压缩</h3>
+
+    <table>
+      <thead>
+        <tr><th>算法</th><th>特点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>gzip</td><td>通用，CPU 开销较高</td></tr>
+        <tr><td>snappy</td><td>很快，压缩率一般</td></tr>
+        <tr><td>lz4</td><td>很快，压缩率一般</td></tr>
+        <tr><td>zstd</td><td>平衡，值得优先评估</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>压缩是用 CPU 换带宽与磁盘；小 payload 压缩之后可能反而更慢。</strong> 因为压缩算法本身有固定开销，几百字节的数据压完可能只小了几十字节，却多了一次 CPU 往返。所以压缩必须按 payload 大小的分布来决定，而不是全局一刀切。</p>
+
+    <h3>复用与线程安全</h3>
+
+    <ul>
+      <li>Jackson 的 ObjectMapper 配置好之后可以复用</li>
+      <li>Kryo 非线程安全，要池化或用 ThreadLocal</li>
+      <li>Protobuf 的 builder 注意线程与复用方式</li>
+      <li>SimpleDateFormat 非线程安全，统一换成 DateTimeFormatter</li>
+    </ul>
+
+    <p>这四条的共同点是：性能问题往往不是「算法不够快」，而是「对象被反复创建」或者「共享了不该共享的实例」。前者浪费 CPU，后者会产出错乱的数据——后者更可怕，因为它不报错。</p>
+
+    <h3>减少对象图</h3>
+
+    <ul>
+      <li>传 DTO，不要传实体或整张对象图</li>
+      <li>分页、懒加载、流式处理</li>
+      <li>不要把框架对象、日志对象序列化进去</li>
+      <li>大字段拆开存，或者单独压缩</li>
+    </ul>
+
+    <p>这一节其实是性价比最高的一节：把对象图缩小一倍，所有方案的开销都会同步降一半，且不引入任何兼容性风险。相比之下，换一个更快的库，通常只能拿到百分之二三十。</p>
+
+    <h2>七、兼容性 / Schema 演进</h2>
+
+    <p>这是全文最重要的一章。前六章讲的是「怎么选得更好」，这一章讲的是「怎么不变坏」。</p>
+
+    <p>字段演进只有三种基本动作：加字段、删字段、改语义。前两种在多数成熟格式里有明确规则，第三种没有——而它恰恰是最常见、也最容易断的那一条。</p>
+
+    <figure>
+      <svg viewBox="0 0 900 400" role="img" aria-label="序列化演进的三种动作：加字段、删字段、改语义">
+        <text x="30" y="26" font-size="12" fill="#2c3e50">三种演进动作，只有两种有安全规则</text>
+
+        <rect x="30" y="50" width="260" height="120" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="46" y="74" font-size="10.5" fill="#3f9a63">加字段</text>
+        <text x="46" y="96" font-size="8.5" fill="#8a9199">老代码读新数据：忽略未知字段</text>
+        <text x="46" y="114" font-size="8.5" fill="#8a9199">新代码读老数据：用默认值补齐</text>
+        <text x="46" y="138" font-size="9" fill="#3f9a63">有规则，可以安全加</text>
+        <text x="46" y="156" font-size="8.5" fill="#8a9199">前提：新字段必须有默认值语义</text>
+
+        <rect x="320" y="50" width="260" height="120" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="336" y="74" font-size="10.5" fill="#5a6068">删字段</text>
+        <text x="336" y="96" font-size="8.5" fill="#8a9199">老代码读新数据：读到默认值</text>
+        <text x="336" y="114" font-size="8.5" fill="#8a9199">新代码读老数据：字段还在但不用</text>
+        <text x="336" y="138" font-size="9" fill="#5a6068">有规则，但编号必须 reserved</text>
+        <text x="336" y="156" font-size="8.5" fill="#8a9199">编号一旦复用，两端读错且不报错</text>
+
+        <rect x="610" y="50" width="260" height="120" rx="4" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.8"/>
+        <text x="626" y="74" font-size="10.5" fill="#b06a6a">改语义</text>
+        <text x="626" y="96" font-size="8.5" fill="#8a9199">字段名与类型都不变</text>
+        <text x="626" y="114" font-size="8.5" fill="#8a9199">含义变了：元、天、还是毫秒</text>
+        <text x="626" y="138" font-size="9" fill="#b06a6a">没有任何格式能保护你</text>
+        <text x="626" y="156" font-size="8.5" fill="#8a9199">字节完全合法，读数全错</text>
+
+        <line x1="160" y1="176" x2="160" y2="212" stroke="#3f9a63" stroke-width="1.2" marker-end="url(#pArr)"/>
+        <line x1="450" y1="176" x2="450" y2="212" stroke="#c9cfd8" stroke-width="1.2" marker-end="url(#pArr)"/>
+        <line x1="740" y1="176" x2="740" y2="212" stroke="#b06a6a" stroke-width="1.2" marker-end="url(#pArr)"/>
+
+        <rect x="30" y="216" width="840" height="86" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="46" y="240" font-size="9.5" fill="#5a6068">判断标准只有一条：新老两端能否在「不认识对方」的前提下，仍然把数据解释成同一个意思。</text>
+        <text x="46" y="262" font-size="9" fill="#8a9199">加字段靠默认值，删字段靠保留编号，两者都是格式层面的约定，所以成熟格式能给出规则。</text>
+        <text x="46" y="284" font-size="9" fill="#b06a6a">改语义没有对应的格式约定，只能靠人：先并行双写、再灰度读、最后切换，新旧口径并跑一段。</text>
+
+        <line x1="450" y1="302" x2="450" y2="330" stroke="#8a9199" stroke-width="1.2" marker-end="url(#pArr)"/>
+        <text x="450" y="352" text-anchor="middle" font-size="9.5" fill="#5a6068">兼容性不会在编译期暴露，只会在某个组件先升级的那一天暴露</text>
+        <text x="450" y="374" text-anchor="middle" font-size="9" fill="#8a9199">所以规则要写成契约，而不是写成「大家注意一下」</text>
+
+        <defs>
+          <marker id="pArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#8a9199"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>加字段和删字段有规则可依，改语义只能靠流程</figcaption>
+    </figure>
+
+    <h3>加字段</h3>
+
+    <p>加字段是最常见的演进动作，也是唯一一个在所有主流格式里都有安全路径的动作。</p>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>行为</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>JSON</td><td>老代码忽略未知字段（需要配置）</td></tr>
+        <tr><td>Protobuf</td><td>未知字段保留或忽略，字段编号不复用</td></tr>
+        <tr><td>Avro</td><td>靠默认值与 reader schema 补齐</td></tr>
+        <tr><td>Java 序列化</td><td>serialVersionUID 的兼容能力有限</td></tr>
+      </tbody>
+    </table>
+
+    <p>注意 JSON 那一行的括号：忽略未知字段<strong>需要配置</strong>。默认行为在不同库、不同版本里并不一致，所以「加字段不会出问题」这句话，前提是消费方已经显式打开了这个开关。这是一个极其常见的断层：生产者以为兼容，消费方其实没配。</p>
+
+    <p>Avro 那一行则揭示了另一种思路：不靠「忽略」，而靠默认值。字段有默认值，读 schema 与写 schema 不一致时，缺失的字段能被填成默认值——这比忽略更主动，但也要求新字段必须给出一个有意义的默认值。</p>
+
+    <h3>删与改字段</h3>
+
+    <ul>
+      <li>Protobuf：字段编号不要复用，删掉的编号用 reserved 占住</li>
+      <li>JSON：保留字段或别名，避免强依赖</li>
+      <li>Avro：靠默认值、别名与兼容模式</li>
+      <li>Java 原生序列化：尽量别改</li>
+    </ul>
+
+    <p>四条里最容易出错的是第一条。删字段本身不可怕，可怕的是后来有人觉得「这个编号空着浪费」，把它分给了新字段。于是老数据里的旧含义，被新代码按新含义解读——不报错、不告警，只是数字全错。这类问题的排查成本，往往以周计。</p>
+
+    <h3>版本化</h3>
+
+    <pre><code>schema registry + 兼容模式
+消息头带版本
+缓存 key 带版本</code></pre>
+
+    <p><strong>没有版本策略，升级就一定会炸。</strong> 这三行各自解决不同的边界：registry 解决「数据格式在系统之间怎么约定」，消息头解决「这一条消息是哪一版发的」，缓存 key 解决「这份字节是用哪一版写进去的」。</p>
+
+    <p>三者的共同点是：版本必须写在数据里，而不是写在文档里。文档会过期，代码会先升级，只有数据自己带着版本号，运行时才有判断的依据。</p>
+
+    <h3>多态</h3>
+
+    <ul>
+      <li>用显式的类型字段加白名单</li>
+      <li>避免 Jackson 的默认类型机制、避免 Fastjson 的 autoType</li>
+      <li>Protobuf 的 oneof 可用，Any 要谨慎</li>
+    </ul>
+
+    <p>多态是序列化里最矛盾的特性：它让模型更贴近业务，同时把「运行时决定实例化哪个类」这个能力交给了数据本身。而数据是可被伪造的。所以正确的做法不是禁用多态，而是把「哪些类型是允许的」写死在代码里——白名单，而不是黑名单。</p>
+
+    <h2>八、安全</h2>
+
+    <p>安全这一章只有一句话，但它是全文最不该被跳过的一句话：<strong>不要反序列化不可信的数据。</strong></p>
+
+    <h3>不要反序列化不可信数据</h3>
+
+    <ul>
+      <li>Java 原生反序列化：存在远程代码执行风险</li>
+      <li>Fastjson 的 autoType：历史漏洞集中区</li>
+      <li>Jackson 的默认类型与多态：类型伪造</li>
+      <li>XML：XXE</li>
+      <li>YAML：不安全的构造能力</li>
+    </ul>
+
+    <p>这五条共享同一个机制：反序列化本质上是一个「按数据里的指示，去构造对象、调用方法」的过程。数据一旦可控，等于把「调用什么」的决定权交了出去。</p>
+
+    <h3>防护</h3>
+
+    <pre><code>白名单
+关闭自动类型
+限制大小与深度
+升级依赖
+JEP 290 反序列化过滤器（Java）
+输入校验</code></pre>
+
+    <p><strong>反序列化之后再校验，不要相信其中的类型与字段。</strong> 这句话有两层意思：一是校验必须发生；二是校验不能替代前面五条防护——因为在校验执行之前，危险可能已经发生了。</p>
+
+    <h2>九、场景速查</h2>
+
+    <p>把前面几章压成一张表，现场可以直接对照。</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>关键点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>gRPC</td><td>Protobuf，字段编号，兼容性</td></tr>
+        <tr><td>Dubbo</td><td>Hessian2 或 Protobuf，安全与兼容</td></tr>
+        <tr><td>Feign</td><td>JSON，超时与大小</td></tr>
+        <tr><td>Kafka</td><td>Avro 或 Protobuf 加 schema registry</td></tr>
+        <tr><td>Redis</td><td>JSON 或 Protobuf，key 要版本化</td></tr>
+        <tr><td>数据库 JSON 列</td><td>JSONB（PG）或 JSON（MySQL），看查询需求</td></tr>
+        <tr><td>日志</td><td>JSON，注意脱敏与大小</td></tr>
+        <tr><td>会话</td><td>JSON 或 Protobuf，避免 Java 原生序列化</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表最值得记住的是「关键点」那一列。它写的都不是性能，而是每种场景下最容易出事的那一面：gRPC 是字段编号，Dubbo 是安全，Feign 是超时与体积，Kafka 是 schema，Redis 是版本化 key，日志是脱敏，会话是别用原生序列化。</p>
+
+    <h2>十、十个最贵的误解</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误解</th><th>事实</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>JSON 一定慢、一定大</td><td>小 payload 与看重可读性的场景非常合适</td></tr>
+        <tr><td>2</td><td>Protobuf 一定更小</td><td>要看 schema、数据分布与字段编号的规划</td></tr>
+        <tr><td>3</td><td>Java 序列化方便，就用它</td><td>安全、兼容、跨语言三项都差</td></tr>
+        <tr><td>4</td><td>schema 演进会自动兼容</td><td>必须按规则来，还要有版本策略</td></tr>
+        <tr><td>5</td><td>压缩一定省</td><td>小 payload 加上 CPU 开销，可能更慢</td></tr>
+        <tr><td>6</td><td>一种序列化打天下</td><td>RPC、MQ、缓存、API 的约束完全不同</td></tr>
+        <tr><td>7</td><td>网上的 benchmark 能直接用</td><td>payload、版本、运行时全都不同</td></tr>
+        <tr><td>8</td><td>序列化只影响性能</td><td>兼容、安全、可读性同样是成本</td></tr>
+        <tr><td>9</td><td>ObjectMapper 不能复用</td><td>配置好之后是线程安全的，应当复用</td></tr>
+        <tr><td>10</td><td>BigDecimal 用 double 也没事</td><td>精度会丢，金额场景必错</td></tr>
+      </tbody>
+    </table>
+
+    <p>这十条里，第 3、4、8 条属于同一种错误：把序列化当成一个纯性能话题。而第 1、2、5、7 条属于另一种：把别人的结论当成自己的结论。两类错误都会在升级那天集中结算。</p>
+
+    <h2>十一、自测清单</h2>
+
+    <p>能用自己的话把这七句讲清楚，这一篇就算过关：</p>
+
+    <ul>
+      <li>序列化在 RPC、MQ、缓存、数据库、日志里各是什么位置，各自的约束是什么</li>
+      <li>性能、大小、兼容、跨语言、安全、可读性这六个指标的互斥关系</li>
+      <li>Java 原生、JSON、Protobuf、Avro、Hessian、Kryo 各自的取舍</li>
+      <li>字段增删、版本化、schema registry 分别解决什么问题</li>
+      <li>反序列化安全的几个入口：白名单、XXE、autoType</li>
+      <li>压缩、复用、减少对象图，以及怎么测量</li>
+      <li>你手上的系统该用什么、为什么，以及将来怎么退</li>
+    </ul>
+
+    <p>最后一个问题最难，也最该先答：选型时就要想清楚退出路径。如果换一种格式需要全链路同时升级，那这次选型其实没有退路。</p>
+
+    <h2>十二、下一篇</h2>
+
+    <p>这一篇讲的是「对象离开当前进程之后怎么办」——怎么打包、怎么选格式、怎么让新老版本互相读懂、怎么不把安全口子交出去。它的核心判断只有一条：兼容性比性能重要，因为性能可以压测，兼容性只能靠规则和流程守住。</p>
+
+    <p>而下一篇换一个更需要判断力的话题：<strong>AI 时代的工程师——什么在贬值，什么在升值</strong>。当写代码这件事本身变得越来越便宜，真正稀缺的会是什么；以及在这个变化里，哪些能力只是看起来还重要，哪些是刚刚开始变得重要。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

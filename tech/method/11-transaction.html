@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>事务谱系：五种方案，和它们各自的致命处 - 架构复盘与方法论</title>
+  <meta name="description" content="分布式事务不是引一个框架，而是在「协调」和「补偿」之间选一个能接受的代价。五种方案按演进线排开，每一站都解决了上一站的问题，也留下了新的坑。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>事务谱系——五种方案，和它们各自的致命处</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 11 篇</div>
+
+    <div class="takeaway">
+      <p>分布式事务 = 跨多个服务、多个库的多个操作<strong>「要么全成、要么全败」</strong>。</p>
+      <p>但分布式下<strong>没有全局事务</strong>，主流是「最终一致 + 补偿 + 幂等 + 对账」。</p>
+      <p>这篇按<strong>演进线</strong>讲：每一步解决了上一步的什么问题，又留下了什么坑。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、谱系：两条线，六个站</h2>
+
+    <p>把分布式事务的方案排成一条线，你会发现它不是「谁的方案更新」，而是一条清晰的退让史：从「必须同时生效」一路退到「最终会一致」。左边是想保住原子性，就得请一个协调者；请了协调者，就会慢、会阻塞、会有单点。右边干脆放弃「同时生效」这个要求，改用「补偿 + 幂等 + 对账」换可用性。</p>
+
+    <p>这两条线不是替代关系，而是两套定价完全不同的商品：左边用可用性买原子性，右边用一致性买可用性。选型的本质是判断——这笔业务，究竟更怕「不一致」还是更怕「不可用」。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="分布式事务方案谱系：强一致线与最终一致线">
+        <text x="40" y="26" font-size="12" fill="#2c3e50">谱系：从「必须同时生效」退到「最终会一致」</text>
+        <text x="40" y="46" font-size="9" fill="#8a9199">要跨节点的原子性，就必须协调；协调就慢、就阻塞、就有单点。</text>
+
+        <text x="40" y="72" font-size="9" fill="#b06a6a">强一致线　能保证原子性，但代价高</text>
+
+        <rect x="40" y="82" width="140" height="48" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="110" y="104" text-anchor="middle" font-size="10" fill="#b06a6a">2PC</text>
+        <text x="110" y="120" text-anchor="middle" font-size="8" fill="#8a9199">准备 / 提交</text>
+        <text x="110" y="144" text-anchor="middle" font-size="7.5" fill="#b06a6a">阻塞 / 单点 / 分区卡死</text>
+
+        <line x1="186" y1="106" x2="240" y2="106" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M246 106 L238 101 L238 111 Z" fill="#c9cfd8"/>
+
+        <rect x="252" y="82" width="140" height="48" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="322" y="104" text-anchor="middle" font-size="10" fill="#b06a6a">3PC</text>
+        <text x="322" y="120" text-anchor="middle" font-size="8" fill="#8a9199">加 pre-commit</text>
+        <text x="322" y="144" text-anchor="middle" font-size="7.5" fill="#b06a6a">只少了阻塞，没除根</text>
+
+        <line x1="398" y1="106" x2="452" y2="106" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M458 106 L450 101 L450 111 Z" fill="#c9cfd8"/>
+
+        <rect x="464" y="82" width="164" height="48" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="546" y="104" text-anchor="middle" font-size="10" fill="#5a6068">XA</text>
+        <text x="546" y="120" text-anchor="middle" font-size="8" fill="#8a9199">2PC 的数据库标准实现</text>
+        <text x="546" y="144" text-anchor="middle" font-size="7.5" fill="#8a9199">仅限小量强一致场景</text>
+
+        <line x1="634" y1="106" x2="690" y2="106" stroke="#e5e8ec" stroke-width="1" stroke-dasharray="5 4"/>
+        <text x="700" y="102" font-size="8.5" fill="#8a9199">工程上很少单独使用</text>
+
+        <line x1="700" y1="152" x2="700" y2="178" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M700 184 L695 176 L705 176 Z" fill="#c9cfd8"/>
+        <text x="712" y="170" font-size="8.5" fill="#5a6068">放弃协调者，改走补偿</text>
+
+        <text x="40" y="182" font-size="9" fill="#3f9a63">最终一致线　放弃「同时生效」，换可用性</text>
+
+        <rect x="40" y="194" width="132" height="48" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="106" y="216" text-anchor="middle" font-size="10" fill="#3f9a63">TCC</text>
+        <text x="106" y="232" text-anchor="middle" font-size="7.5" fill="#8a9199">预留 / 确认 / 取消</text>
+
+        <line x1="178" y1="218" x2="190" y2="218" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M196 218 L188 213 L188 223 Z" fill="#c9cfd8"/>
+
+        <rect x="202" y="194" width="132" height="48" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="268" y="216" text-anchor="middle" font-size="10" fill="#3f9a63">Saga</text>
+        <text x="268" y="232" text-anchor="middle" font-size="7.5" fill="#8a9199">本地事务 + 补偿</text>
+
+        <line x1="340" y1="218" x2="352" y2="218" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M358 218 L350 213 L350 223 Z" fill="#c9cfd8"/>
+
+        <rect x="364" y="194" width="150" height="48" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="439" y="216" text-anchor="middle" font-size="10" fill="#3f9a63">Outbox</text>
+        <text x="439" y="232" text-anchor="middle" font-size="7.5" fill="#8a9199">同库事务 + 定时投递</text>
+
+        <line x1="520" y1="218" x2="532" y2="218" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M538 218 L530 213 L530 223 Z" fill="#c9cfd8"/>
+
+        <rect x="544" y="194" width="156" height="48" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="622" y="216" text-anchor="middle" font-size="10" fill="#3f9a63">事务消息</text>
+        <text x="622" y="232" text-anchor="middle" font-size="7.5" fill="#8a9199">半消息 + 回查</text>
+
+        <text x="40" y="278" font-size="9.5" fill="#8a9199">越往右，越少依赖协调者，越多依赖幂等、补偿与对账。</text>
+        <text x="40" y="302" font-size="9.5" fill="#b06a6a">最右侧那一格有个前提：中间态要有人负责收敛，否则「最终」永远不会到。</text>
+      </svg>
+      <figcaption>这条线不是升级关系，是两种代价的排布</figcaption>
+    </figure>
+
+    <p>看点不在名词，而在于每一站「多付了什么、少付了什么」：2PC 把原子性买到了，代价是阻塞与单点；TCC 把阻塞关进了业务代码，代价是三个方法都要自己写；Saga 连预占都不要了，代价是中间状态直接暴露给用户；Outbox 不再需要协调者，代价变成一张要维护的表和一个消费端幂等要求；事务消息把那张表换成了 MQ 的能力，代价是回查逻辑要自己写对。</p>
+
+    <h2>二、为什么难</h2>
+
+    <p>一句话：单机事务靠数据库的 undo/redo 加锁；跨库之后，这两样东西都没有了。</p>
+
+    <h3>单机为什么容易</h3>
+
+    <pre><code>ACID 靠三样东西:
+  undo/redo log  → 原子性与持久性
+  锁 / MVCC      → 隔离性
+  一个 DB 内部   → 有唯一的「裁判」</code></pre>
+
+    <p>关键在于第三行。前两行是机制，第三行是<strong>位置</strong>：所有参与方都在同一个数据库里，所以只要一个组件拍板，全体照做就行。既不需要投票，也不需要事后补偿——因为从头到尾只有一个裁判，没有「各行其是」的机会。</p>
+
+    <h3>跨库之后少了什么</h3>
+
+    <pre><code>下单要同时做三件事:
+  ① 扣库存(库存服务的库)
+  ② 减余额(账户服务的库)
+  ③ 建订单(订单服务的库)
+
+① 成功、② 失败 → 没有「全局 undo log」告诉 ① 怎么回滚
+两个请求并发 → 没有「全局锁」协调它们的顺序</code></pre>
+
+    <p>把这三件事放在三个库里，问题立刻从「机制问题」变成「组织问题」：① 已经改了，② 失败了，谁来通知 ① 改回去？改回去的那一步如果也失败了呢？两个请求同时想改同一行库存，谁先谁后由谁裁决？这些在单机里由数据库顺手完成的事，跨机器后全部变成要自己设计的流程。</p>
+
+    <h3>核心矛盾</h3>
+
+    <pre><code>要跨节点的原子性 → 必须协调 → 慢、阻塞、有协调者单点
+不要协调         → 无法保证「一起成功」</code></pre>
+
+    <p><strong>分布式事务的所有方案，都是在这个矛盾里选一个让自己能接受的代价。</strong>没有方案能同时拿到「不协调」和「原子」。那些号称既有强一致又高性能的做法，通常只是把协调藏进了业务代码或者藏进了某个中间件里，代价并没有消失，只是换了个账本记。</p>
+
+    <h3>先问一个问题</h3>
+
+    <p>在讨论方案之前，先问一句：<strong>这件事真的需要跨服务事务吗？</strong></p>
+
+    <p>有三种更便宜的做法，往往能直接把问题消灭掉：</p>
+
+    <pre><code>① 调整边界:把强一致的操作放进同一个服务/同一个库
+② 换语义:从「同时生效」改成「先做,后校验」(最终一致)
+③ 换流程:把同步链路改成「受理 → 异步处理 → 通知结果」</code></pre>
+
+    <p><strong>大多数「分布式事务需求」，其实是边界没划好。</strong>把「扣余额」和「建订单」强行放在两个服务里，然后花三个月去解决它们之间的一致性问题，很多时候不如把这两步放回同一个服务、同一个库——因为它们在业务上本来就是一个动作。</p>
+
+    <h2>三、CAP 与 BASE：为什么必须取舍</h2>
+
+    <h3>CAP 的正确读法</h3>
+
+    <pre><code>P(分区)在分布式系统里是必然发生的
+→ 所以不是「三选二」,而是「分区时选 C 还是选 A」</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>选择</th><th>含义</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>CP</strong></td><td>分区时拒绝服务，保证不读到旧数据</td><td>可用性下降（2PC 的阻塞）</td></tr>
+        <tr><td><strong>AP</strong></td><td>分区时继续服务，接受暂时不一致</td><td>需要最终一致加补偿</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表其实就是整个谱系的上半句：选 CP，就是在分区的那一刻拒绝一部分请求，换「绝不会读到旧数据」；选 AP，就是继续服务，然后在下半句里用补偿把不一致慢慢抹平。分布式事务的所有方案，都是这两格的具体实现。</p>
+
+    <h3>BASE 是最终一致的指导思想</h3>
+
+    <pre><code>Basically Available   基本可用:故障时部分降级,不整体不可用
+Soft state            软状态:允许存在中间状态
+Eventually consistent 最终一致:一段时间后收敛</code></pre>
+
+    <p><strong>「已扣款、未扣库存」这种中间态，在 BASE 里是允许的——前提是有人负责把它收敛掉。</strong>请注意后半句的分量：BASE 给的是「允许中间态」的许可，不是「放任中间态」的许可证。谁来收敛、多久收敛、收敛失败怎么办，是选 AP 时就要一起定下来的事。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>背「三选二」，不知道 P 是必选；</li>
+      <li>以为最终一致等于不用管一致性（其实是换了一种保证方式）；</li>
+      <li>把「最终一致」当免责声明，不对账也不补偿。</li>
+    </ul>
+
+    <p>第三条尤其常见：只要在方案里写上「最终一致」，仿佛所有不一致就都合法了。但最终一致的意思是「会一致」，不是「可以先不一致」。没有对账，没人知道最终到底到没到。</p>
+
+    <h2>四、强一致线：2PC / 3PC / XA</h2>
+
+    <h3>2PC：能保证，但代价致命</h3>
+
+    <pre><code>阶段一(准备):
+  协调者 → 参与者:能提交吗?
+  参与者:锁住资源、写就绪日志,回 OK / NO
+
+阶段二(提交):
+  全部 OK → 所有人 COMMIT
+  任一 NO → 所有人 ROLLBACK</code></pre>
+
+    <p>它的设计其实很干净：先问一遍所有人能不能提交，再一起提交。问题出在「问」和「提交」之间有一段等待，而这段时间里资源是被锁住的。</p>
+
+    <p><strong>三个致命问题：</strong></p>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>阻塞</strong></td><td>准备阶段资源被锁住，等协调者拍板；协调者慢，锁就一直在</td></tr>
+        <tr><td><strong>协调者单点</strong></td><td>协调者挂了，没人拍板，参与者永远等</td></tr>
+        <tr><td><strong>分区</strong></td><td>提交命令丢了，参与者不知道到底提没提交，只能等</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>结论：2PC 用「可用性」换「原子性」，而且换得不彻底（协调者挂了照样卡死）。</strong>这句话值得记住，因为它同时否定了两种常见说法：说 2PC 好的人，只看到了它保证了原子性；说 2PC 差的人，常常没注意到它在最需要保证的时刻恰恰保证不了。</p>
+
+    <h3>3PC：减少了阻塞，没消除问题</h3>
+
+    <pre><code>在 2PC 中间插入 pre-commit 阶段
+给参与者加超时,不再无限等</code></pre>
+
+    <p><strong>改进有限：</strong></p>
+
+    <ul>
+      <li>只减少阻塞，协调者与分区问题仍在；</li>
+      <li>实现复杂度显著上升；</li>
+      <li>工程上很少单独使用。</li>
+    </ul>
+
+    <p>它的思路是「让等待有个上限」：既然无限等才是灾难，那就给每个阶段加超时，超时之后按预设规则自行决定。这个思路是对的，但它引入了一个新麻烦——参与者在不确定的情况下自己决定提交或回滚，可能和别人的决定相反，于是又需要额外的规则来兜底。这就是「复杂度显著上升」的具体含义。</p>
+
+    <h3>XA：2PC 的数据库标准实现</h3>
+
+    <pre><code>XA 是跨数据库事务的标准接口(JTA/事务管理器)
+本质仍是 2PC</code></pre>
+
+    <p><strong>适用边界：数据量小、强一致要求极高、且能接受性能损失（例如跨库账务核对）。</strong>注意这三个条件是「且」不是「或」：数据量大就不行，强一致要求不高就不值得，不能接受性能损失也不行。</p>
+
+    <h3>小结</h3>
+
+    <pre><code>强一致线 = 性能差 + 可用性差 + 协调者单点
+→ 只在极少数场景使用,不是主流</code></pre>
+
+    <p>所以后面要讲的四个方案，本质上都是在回答同一个问题：不请协调者（或者只请一个代价很小的协调者），能不能也把业务做对？</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>以为 2PC 是「分布式事务的标准答案」；</li>
+      <li>以为 3PC 解决了 2PC 的所有问题；</li>
+      <li>在跨服务长流程上硬套 XA。</li>
+    </ul>
+
+    <h2>五、最终一致线：四个方案</h2>
+
+    <p>读法只有一句：<strong>每个方案解决了上一步的什么问题，又留下了什么新坑。</strong>按这个读法，四个方案不是四个选项，而是四级台阶。</p>
+
+    <h3>TCC：预留 + 确认 / 取消</h3>
+
+    <pre><code>Try      预占资源(冻结库存、预扣余额),不真正生效
+Confirm  确认(冻结转真实扣减)——Try 全成功后才执行
+Cancel   取消(解冻/释放)——任一 Try 失败时对已 Try 的补偿</code></pre>
+
+    <p>下单的例子最直观：</p>
+
+    <pre><code>① Try:库存冻结 1 件;账户预扣 100 元
+② 全部成功 → Confirm:冻结转真实扣减
+③ 任一失败 → Cancel:解冻库存、解冻余额</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>优点</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>无明显中间状态暴露（资源要么冻结要么释放）</td><td>侵入强：业务要写三个方法</td></tr>
+        <tr><td>资源在 Try 阶段就锁定，能防超卖</td><td>事务管理器与重试逻辑要自己保证</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>三个经典坑（比「概念」更值钱）：</strong></p>
+
+    <pre><code>① 空回滚:Cancel 先于 Try 到达 → 要有「Try 是否执行过」的记录
+② 悬挂:Try 在 Cancel 之后到达 → 已 Cancel 的单子拒绝再 Try
+③ 幂等:Confirm/Cancel 都可能被重复调用</code></pre>
+
+    <p>为什么这三个坑无法绕过？因为 Try、Confirm、Cancel 是三次独立的远程调用，而远程调用的顺序和次数都没有保证。网络重排会让 Cancel 先到，重试会让 Confirm 到两次。所以真正要写的不是三个方法，而是三个方法加一张「这个单子走到哪一步了」的状态记录——那张记录才是 TCC 的主体，三个方法只是它的入口。</p>
+
+    <h3>Saga：长事务拆成本地事务 + 补偿</h3>
+
+    <pre><code>每一步都是一个本地事务,配一个补偿操作
+失败 → 反向补偿已经完成的步骤</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>组织方式</th><th>做法</th><th>特点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>编排 Orchestration</strong></td><td>一个协调器控制步骤顺序与补偿</td><td>集中、好排查、好管控</td></tr>
+        <tr><td><strong>编舞 Choreography</strong></td><td>每步完成后发事件，下一步订阅</td><td>去中心、灵活、难追踪</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>特点：</strong></p>
+
+    <ul>
+      <li>比 TCC 轻，不需要预占资源；</li>
+      <li><strong>中间状态对外可见</strong>（订单可能停在「已扣款、未扣库存」）；</li>
+      <li>必须有查询与对账兜底，以及<strong>补偿本身的幂等与重试</strong>。</li>
+    </ul>
+
+    <p>第二点是 Saga 与 TCC 最本质的分野：TCC 用「冻结」把中间态藏起来，Saga 没有预占，所以中间态一定是可见的。这也意味着 Saga 的适用前提不是技术前提，而是业务前提——用户和客服能不能接受「这笔单子正在处理中」。</p>
+
+    <p><strong>坑：</strong></p>
+
+    <pre><code>① 补偿失败怎么办(补偿也要重试 + 告警 + 人工)
+② 有些步骤不可补偿(已发短信、已发货)→ 要么放到最后,要么设计成可逆
+③ 长流程要有超时与终止条件,否则 Saga 永远不结束</code></pre>
+
+    <h3>Outbox：同库事务 + 定时投递</h3>
+
+    <pre><code>同一个本地事务里:
+  写业务表
+  写 outbox 表(PENDING 事件)
+→ Relayer 定时扫描 PENDING → 投递到 MQ → 标记 DONE
+→ 投递失败留在 PENDING,下轮重试(至少一次)
+→ 消费端幂等</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>优点</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>不引入协调者，只要「同库事务 + 定时任务」</td><td>有一张表要维护、要清理</td></tr>
+        <tr><td>保证「事件必达」</td><td>投递有延迟（取决于轮询间隔）</td></tr>
+        <tr><td>实现简单、易排查</td><td>消费端必须幂等</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>它解决的是「本地写库」与「对外发消息」不能原子的问题，不是跨服务事务。</strong>这一句是整篇最容易被读漏的一句：很多人把 Outbox 当成分布式事务方案来汇报，于是本该分成两步的事被说成一步完成了。它保证的只是「只要库写成功，消息迟早会发出去」；至于消息发出去之后各个下游做得对不对，仍然是下游自己的事。</p>
+
+    <h3>事务消息：Outbox 的中间件化</h3>
+
+    <pre><code>① 生产者发「半消息」(消费者不可见)
+② 执行本地事务
+   成功 → 半消息变为可见
+   失败 → 删除半消息
+③ 结果不确定(生产者崩了)→ broker 定时回查生产者,确认后再定</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>优点</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>少一张表</td><td>依赖 MQ 的「半消息 + 回查」能力</td></tr>
+        <tr><td>平台化，接入简单</td><td>回查逻辑要自己实现正确</td></tr>
+      </tbody>
+    </table>
+
+    <p>Kafka 原生没有这套语义，通常要用 Outbox 或自建。这也解释了为什么同样的业务，换个 MQ 就要换方案：方案的上半截（不动原子性、只保证必达）是通用的，下半截（靠表还是靠 broker）取决于中间件给不给这个能力。</p>
+
+    <h3>四个方案的共同底座</h3>
+
+    <pre><code>幂等:重复投递/重复执行无害
+补偿:失败时能回滚已做的事
+对账:中间状态最终被收敛</code></pre>
+
+    <p><strong>没有这三样，任何「最终一致」都只是延迟发生的错误。</strong>换个说法：这三个底座就是把「延迟」变成「一致」的那台机器；机器不在，延迟就只是延迟，错误会在某天被人从报表里发现。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>只背方案名，不知道每个方案解决什么问题；</li>
+      <li>上了 Saga 却没人管补偿失败；</li>
+      <li>用了 Outbox 但消费端不幂等；</li>
+      <li>以为 TCC 没有中间状态（它有「冻结」态）。</li>
+    </ul>
+
+    <h2>六、决策表与口诀</h2>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>2PC / XA</th><th>TCC</th><th>Saga</th><th>Outbox</th><th>事务消息</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>一致性</td><td>强一致</td><td>最终一致</td><td>最终一致</td><td>最终一致</td><td>最终一致</td></tr>
+        <tr><td>性能 / 可用性</td><td>差（阻塞）</td><td>中</td><td>高</td><td>高</td><td>高</td></tr>
+        <tr><td>侵入性</td><td>低（框架）</td><td>高（三个方法）</td><td>中（补偿）</td><td>低（一张表）</td><td>低（MQ 能力）</td></tr>
+        <tr><td>中间状态暴露</td><td>无</td><td>无（有冻结态）</td><td><strong>有</strong></td><td>无</td><td>无</td></tr>
+        <tr><td>依赖</td><td>数据库 XA</td><td>业务自实现</td><td>业务 / 框架</td><td>同库事务 + 定时</td><td>MQ 半消息</td></tr>
+        <tr><td>典型场景</td><td>跨库强一致账务</td><td>需预占 / 防超卖</td><td>跨服务长流程</td><td>事件必达</td><td>事件必达（有 MQ）</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表的信息量集中在两列：<strong>「侵入性」和「中间状态暴露」</strong>。前者决定你要写多少代码，后者决定你要跟业务方解释多久。两者往往是反比的——侵入越低的方案，通常越依赖别的组件替你兜住问题。</p>
+
+    <p><strong>口诀：</strong></p>
+
+    <pre><code>强一致 + 量小      → 2PC/XA(极少)
+要预占/防超卖      → TCC
+跨服务长流程       → Saga(接受中间态 + 对账)
+事件必达/解耦      → Outbox(零依赖)或事务消息(有 MQ)</code></pre>
+
+    <h2>七、两个完整案例</h2>
+
+    <h3>跨服务下单（Saga 编排）</h3>
+
+    <pre><code>订单服务(协调器):
+  ① 创建订单(待支付)      补偿:取消订单
+  ② 账户服务扣款           补偿:退款
+  ③ 库存服务扣减           补偿:加回库存
+
+③ 失败 → 反向补偿:② 退款 → ① 取消订单
+→ 用户看到「下单失败」,数据最终一致</code></pre>
+
+    <p><strong>必须配套：</strong></p>
+
+    <pre><code>每一步:幂等 + 超时 + 重试
+补偿:可重复执行、失败告警、人工兜底
+对账:每日比对订单/账户/库存三方</code></pre>
+
+    <p>这三行看着像附录，其实是主体。案例里最容易被忽略的一行是「每日比对三方」——因为前面所有的补偿都建立在「补偿一定成功」的假设上，而现实里补偿也会失败。对账是唯一一个不依赖任何假设的环节，它直接看结果。</p>
+
+    <h3>单服务事件必达（Outbox）</h3>
+
+    <pre><code>同一个事务:
+  插入业务记录
+  插入 outbox 事件(PENDING)
+→ Relayer 轮询 → 投递 MQ → 标 DONE
+→ 下游按业务主键幂等消费</code></pre>
+
+    <p><strong>这不是「跨服务事务」，而是一个更常见的问题：本地写库与对外通知不能原子。</strong></p>
+
+    <h3>一个判断</h3>
+
+    <pre><code>如果你的业务操作都在一个服务、一个库里
+→ 你不需要分布式事务,你需要的是「消息必达」,用 Outbox 就够
+
+只有真的跨服务、跨库、且必须一起成败
+→ 才进入 Saga/TCC 的讨论</code></pre>
+
+    <p>这个判断之所以重要，是因为它把「选方案」变成了「先分类」：绝大多数被叫作分布式事务的需求，落在第一类里，用 Outbox 就能收工；把它们推上 Saga 或 TCC，等于为一个不存在的问题付高额成本。</p>
+
+    <h2>八、选型前的三个问题</h2>
+
+    <pre><code>① 真的跨服务吗?能不能靠调整边界消灭它?
+② 中间状态业务能不能接受?(能不能给用户看到「处理中」)
+③ 有没有对账兜底?(没有对账的最终一致,等于没有)</code></pre>
+
+    <p><strong>三个都答不上来，先别选方案——先回去改边界。</strong>这三个问题的顺序也有讲究：第一问决定「要不要用分布式事务」，第二问决定「能不能用 Saga」，第三问决定「这个方案是不是真的闭环了」。任何一问没过，后面选什么都只是把风险往后推。</p>
+
+    <h2>九、十个最贵的误解</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误解</th><th>事实</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>分布式下也能有全局事务</td><td>没有，只有协调加补偿</td></tr>
+        <tr><td>2</td><td>强一致最好，能用 2PC 就用</td><td>阻塞与单点代价极高</td></tr>
+        <tr><td>3</td><td>3PC 解决了 2PC 的问题</td><td>只减少阻塞，没消除</td></tr>
+        <tr><td>4</td><td>分布式事务 = 引一个框架</td><td>是取舍思想，框架只是实现</td></tr>
+        <tr><td>5</td><td>最终一致 = 不用管</td><td>靠补偿、幂等、对账</td></tr>
+        <tr><td>6</td><td>TCC 没有中间状态</td><td>有「冻结」态，也要处理空回滚、悬挂</td></tr>
+        <tr><td>7</td><td>上了 Saga 就自动一致</td><td>补偿失败没人管，一样烂</td></tr>
+        <tr><td>8</td><td>Outbox 是跨服务事务</td><td>它解决的是「写库 + 发消息」</td></tr>
+        <tr><td>9</td><td>事务和幂等是两回事</td><td>所有最终一致都依赖幂等</td></tr>
+        <tr><td>10</td><td>所有系统都要分布式事务</td><td>多数需求是边界没划好</td></tr>
+      </tbody>
+    </table>
+
+    <p>这十条里，第 4 条和第 10 条最省事也最费钱：前者让人以为装上某个组件就解决了问题，后者让人在边界没划好时就开始选方案。两条合起来，等于「先花钱，再解决错误的题」。</p>
+
+    <h2>十、自检清单</h2>
+
+    <ul>
+      <li>这件事真的跨服务吗？能不能靠边界调整消灭？</li>
+      <li>中间状态业务能接受吗？要不要给用户展示「处理中」？</li>
+      <li>有对账吗？差异谁处理？</li>
+      <li>每个操作幂等吗？幂等键是什么？</li>
+      <li>补偿能重复执行吗？补偿失败怎么办？</li>
+      <li>TCC 的空回滚、悬挂、幂等处理了吗？</li>
+      <li>Saga 有超时与终止条件吗？</li>
+      <li>Outbox 的表会膨胀吗？Scan 间隔多少？</li>
+      <li>事务消息的回查逻辑正确吗？</li>
+      <li>出问题时，你能说清「哪一步可能不一致」吗？</li>
+    </ul>
+
+    <p>最后一条是这份清单的总闸：如果说不清哪一步可能不一致，那说明这套方案的状态流转没有在脑子里走过一遍，线上的表现就只能靠运气。</p>
+
+    <h2>十一、下一篇</h2>
+
+    <p>这一篇讲的是「多个操作怎么一起成败」，不管怎么选，最后都落在一个前提上：其中每一次调用，都必须是可重试、可去重的。</p>
+
+    <p>下一篇把镜头推到最近处，只看<strong>一次跨进程调用</strong>：网络、超时、重试、幂等这四件套，是怎么串成一条因果链的。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

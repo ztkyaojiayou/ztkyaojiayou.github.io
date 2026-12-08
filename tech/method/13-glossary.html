@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>术语速查——那些被读反了的概念 - 架构复盘与方法论</title>
+  <meta name="description" content="穿透与击穿、熔断与限流、主备与双活：这些词几乎人人都听过，但一被追问「到底该用哪个」就答不上来。一张索引，把近邻概念的边界画清楚。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>术语速查——那些被读反了的概念</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 13 篇</div>
+
+    <div class="takeaway">
+      <p>这一篇是索引，不是教程：每个术语用一两句话抓住本质，再给出<strong>「什么时候用、和谁容易混、去哪一章细看」</strong>。</p>
+      <p>真正难的不是记定义，是<strong>分清近邻概念</strong>——穿透与击穿、熔断与限流、主备与双活，词都听过，一被追问「到底该用哪个」就答不上来。</p>
+      <p>那 26 组对照就是用来暴露这种落差的：<strong>读过一遍不算懂，能说清「怎么选」才算。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、这篇速查怎么用</h2>
+
+    <p>这一篇是索引，不是教程。每个术语只用一两句话抓住本质，并给出「什么时候用、和谁容易混、去哪一章细看」三件事。它适合在已经读过专章之后用来对表，也适合在一个陌生问题面前快速定位该去查哪一块；它不适合当作第一次学习的材料——因为每一条定义的背后都有一段机制，压成一句话之后，剩下的只是结论，而结论是最容易记错的部分。</p>
+
+    <p>读的顺序建议是这样三步：</p>
+
+    <ol>
+      <li>先看第十二节的「易混淆对照」，把近邻概念的边界弄清</li>
+      <li>再看第十三节的场景索引，找到你正在处理的那一类问题</li>
+      <li>需要机制时，顺着每节末尾的「详见」，进对应的专章</li>
+    </ol>
+
+    <p>为什么把对照放在前面？因为三分之二的混淆都发生在「以为自己知道区别」的阶段——两个词都听过，也都能各说两句，但一旦被追问「那到底该用哪个」，就答不上来了。对照表的作用不是教学，是暴露落差。</p>
+
+    <p>还有一句要提前说明：文中出现的阈值、比例、默认参数，都是经验值而不是定律。它们的作用是给你一个起点，不是给你一个答案；真正的数字只能从自己的压测和观测里来。</p>
+
+    <h2>二、缓存：四种读写策略与三个「穿」</h2>
+
+    <h3>四种读写策略</h3>
+
+    <table>
+      <thead>
+        <tr><th>模式</th><th>写</th><th>读</th><th>一致性</th><th>适用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Cache Aside</strong>（旁路）</td><td>先更 DB，<strong>再删</strong>缓存</td><td>读缓存，miss 查 DB 回填</td><td>窗口内不一致</td><td>绝大多数业务，Java 后端首选</td></tr>
+        <tr><td><strong>Read Through</strong></td><td>同旁路</td><td>只读缓存，miss 由缓存组件加载</td><td>由中间件保证</td><td>用托管缓存、业务不想写缓存代码</td></tr>
+        <tr><td><strong>Write Through</strong></td><td>先写缓存，缓存同步写 DB</td><td>直接读缓存</td><td>写路径同步</td><td>写少读多、配置类数据</td></tr>
+        <tr><td><strong>Write Back</strong>（回写）</td><td>只写缓存，异步批量刷 DB</td><td>直接读缓存</td><td>最终一致，宕机可能丢</td><td>计数、埋点、可重算的统计</td></tr>
+      </tbody>
+    </table>
+
+    <p>这四种模式的差别，本质上是「谁在什么时候碰数据库」。旁路缓存把控制权交给业务代码：读的时候先看缓存，miss 了再查库并回填；写的时候先更库，再删缓存。<strong>删除而不是更新</strong>，是因为更新会把一个可能已经过期的值写回缓存；而删除之后，下一次读会自然回填，同时也避开了并发写互相覆盖的窗口——两个线程都在「更新缓存」时，缓存里最终留下谁的值是不确定的，而两个线程都在「删除」时，最坏的结果只是一次多余的 miss。</p>
+
+    <p>读穿透与写穿透把这件事交给了缓存组件：业务只面对缓存，miss 之后由组件自己去库里加载，写的时候也由组件同步写到库。好处是业务代码里没有缓存逻辑，代价是你失去了对加载时机与超时行为的控制。回写则把写也变成异步——只写缓存，由缓存批量刷盘；吞吐最高，但宕机时可能丢掉最后一批写入，所以只适合丢了也能重算的数据。</p>
+
+    <h3>延迟双删</h3>
+
+    <p>旁路缓存在并发下有一个窗口：删了缓存之后、库还没更完之前，另一个读请求进来，把旧值回填进缓存。于是后续所有的读都会拿到旧值，直到 TTL 到期。延迟双删的做法是「删缓存 → 更库 → 延迟再删一次」，用来兜住这个窗口。</p>
+
+    <p>要强调的是，它<strong>降低概率，不消除风险</strong>：延迟多久才够，取决于读请求的耗时分布，而这个分布本身会变。真正的兜底是过期时间加对账，双删只是把窗口压小，不能把窗口关死。</p>
+
+    <h3>缓存的坑</h3>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>现象</th><th>常见解法</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>穿透</strong></td><td>查不存在的 key，永远 miss，全打 DB</td><td>空值缓存（短 TTL）、布隆过滤器</td></tr>
+        <tr><td><strong>击穿</strong></td><td>某个热点 key 过期瞬间，大量请求同时回源</td><td>互斥重建、逻辑过期、热点永不过期</td></tr>
+        <tr><td><strong>雪崩</strong></td><td>大批 key 同时过期，或缓存集群整体不可用</td><td>TTL 加随机、集群高可用、DB 侧限流兜底</td></tr>
+        <tr><td><strong>热 key</strong></td><td>单个 key 打满单节点</td><td>本地缓存、key 复制打散、读写分离</td></tr>
+        <tr><td><strong>大 key</strong></td><td>单个 value 过大，阻塞 Redis</td><td>拆分、压缩、异步删除</td></tr>
+      </tbody>
+    </table>
+
+    <p>三个「穿」必须分清。穿透是查一个根本不存在的 key，缓存永远不会命中，请求每次都落到库上——它的特征是「本来就没有」，所以解法是让它「存在」：缓存一个空值（短 TTL），或者在入口用布隆过滤器先挡掉。击穿是某一个热点 key 过期的瞬间，大量并发同时回源——它的特征是「只有一个 key」，所以解法是只让一个请求去重建：互斥重建、逻辑过期（不真删，只标记过期，后台异步刷新），或者让热点干脆永不过期。雪崩是一大批 key 同时过期、或者整个缓存集群不可用——它的特征是「一批」，所以解法是打散与兜底：TTL 加随机值、集群高可用、数据库侧限流兜底。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 380" role="img" aria-label="穿透、击穿、雪崩三种缓存失效的区别">
+        <defs>
+          <marker id="arr13" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+            <path d="M0,0 L7,3 L0,6 z" fill="#8a9199"/>
+          </marker>
+        </defs>
+
+        <text x="40" y="26" font-size="12" fill="#2c3e50">三个「穿」不是一回事：一个本来没有，一个只有一个，一个是一批</text>
+
+        <rect x="40" y="44" width="280" height="250" rx="4" fill="#fbfcfd" stroke="#e5e8ec"/>
+        <text x="60" y="70" font-size="10.5" fill="#2c3e50">① 穿透</text>
+        <text x="60" y="88" font-size="8.5" fill="#8a9199">查一个不存在的 key，永远 miss</text>
+        <text x="60" y="128" font-size="8.5" fill="#5a6068">请求</text>
+        <line x1="88" y1="124" x2="120" y2="124" stroke="#8a9199" stroke-width="1.2" marker-end="url(#arr13)"/>
+        <rect x="124" y="106" width="84" height="36" rx="3" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="166" y="128" text-anchor="middle" font-size="9" fill="#5a6068">缓存</text>
+        <text x="216" y="128" font-size="8" fill="#8a9199">永远 miss</text>
+        <line x1="166" y1="142" x2="166" y2="166" stroke="#8a9199" stroke-width="1.2" marker-end="url(#arr13)"/>
+        <rect x="108" y="170" width="116" height="36" rx="3" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="166" y="192" text-anchor="middle" font-size="9" fill="#b06a6a">数据库</text>
+        <text x="60" y="230" font-size="8.5" fill="#5a6068">每一次请求都要查一遍库</text>
+        <text x="60" y="250" font-size="8.5" fill="#3f9a63">解法：空值缓存（短 TTL）</text>
+        <text x="60" y="266" font-size="8.5" fill="#3f9a63">布隆过滤器挡在入口</text>
+
+        <rect x="340" y="44" width="280" height="250" rx="4" fill="#fbfcfd" stroke="#e5e8ec"/>
+        <text x="360" y="70" font-size="10.5" fill="#2c3e50">② 击穿</text>
+        <text x="360" y="88" font-size="8.5" fill="#8a9199">某个热点 key 过期的瞬间</text>
+        <text x="348" y="130" font-size="8.5" fill="#5a6068">并发请求</text>
+        <line x1="396" y1="112" x2="428" y2="112" stroke="#8a9199" stroke-width="1.1" marker-end="url(#arr13)"/>
+        <line x1="396" y1="126" x2="428" y2="126" stroke="#8a9199" stroke-width="1.1" marker-end="url(#arr13)"/>
+        <line x1="396" y1="140" x2="428" y2="140" stroke="#8a9199" stroke-width="1.1" marker-end="url(#arr13)"/>
+        <rect x="434" y="104" width="90" height="44" rx="3" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="479" y="122" text-anchor="middle" font-size="9" fill="#5a6068">热点 key</text>
+        <text x="479" y="138" text-anchor="middle" font-size="8" fill="#8a9199">刚过期</text>
+        <line x1="479" y1="148" x2="479" y2="170" stroke="#8a9199" stroke-width="1.2" marker-end="url(#arr13)"/>
+        <text x="486" y="166" font-size="8" fill="#8a9199">同时回源</text>
+        <rect x="410" y="174" width="140" height="36" rx="3" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="480" y="196" text-anchor="middle" font-size="9" fill="#b06a6a">同一条 SQL 打满库</text>
+        <text x="348" y="234" font-size="8.5" fill="#5a6068">只有一个 key，但并发极高</text>
+        <text x="348" y="254" font-size="8.5" fill="#3f9a63">解法：互斥重建 / 逻辑过期</text>
+        <text x="348" y="270" font-size="8.5" fill="#3f9a63">热点 key 永不过期</text>
+
+        <rect x="640" y="44" width="280" height="250" rx="4" fill="#fbfcfd" stroke="#e5e8ec"/>
+        <text x="660" y="70" font-size="10.5" fill="#2c3e50">③ 雪崩</text>
+        <text x="660" y="88" font-size="8.5" fill="#8a9199">大批 key 同时过期，或集群整体不可用</text>
+        <rect x="660" y="100" width="240" height="48" rx="3" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="780" y="120" text-anchor="middle" font-size="9" fill="#5a6068">缓存里的大批 key</text>
+        <text x="780" y="136" text-anchor="middle" font-size="8" fill="#8a9199">在同一时刻一起失效</text>
+        <line x1="780" y1="148" x2="780" y2="172" stroke="#8a9199" stroke-width="1.2" marker-end="url(#arr13)"/>
+        <text x="788" y="168" font-size="8" fill="#8a9199">集体回源</text>
+        <rect x="690" y="176" width="180" height="36" rx="3" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="780" y="198" text-anchor="middle" font-size="9" fill="#b06a6a">数据库被打满</text>
+        <text x="660" y="234" font-size="8.5" fill="#5a6068">单个请求不异常，整体瞬间超载</text>
+        <text x="660" y="254" font-size="8.5" fill="#3f9a63">解法：TTL 加随机值</text>
+        <text x="660" y="270" font-size="8.5" fill="#3f9a63">集群高可用 + 库侧限流兜底</text>
+
+        <text x="40" y="324" font-size="10" fill="#b06a6a">常被读反的顺序：穿透是「本来就没有」，击穿是「一个热点」，雪崩是「一批同时」</text>
+        <text x="40" y="346" font-size="9" fill="#8a9199">解法也不同——穿透靠「挡」，击穿靠「等」，雪崩靠「散」；用错解法，越救越糟</text>
+      </svg>
+      <figcaption>三个词各对应一种失效形状，解法也各不一样</figcaption>
+    </figure>
+
+    <p>热 key 和大 key 是另一个维度的问题，跟失效机制无关。热 key 是流量集中打到单个 key，把它所在的那个节点打满；大 key 是单个 value 过大，读写和删除都会阻塞——它不需要高流量，一个请求就足以让整个实例卡住。</p>
+
+    <p><em>详见：缓存专章（Redis 的 R6、R9 两节）。</em></p>
+
+    <h2>三、Fail 家族：默认动作是一次业务判断</h2>
+
+    <p>Fail 这个词出现得很频繁，但它其实包含两类完全不同的问题：一类是「判定组件自己挂了，默认怎么办」，另一类是「这次调用失败了，怎么处理」。先分开这两类，后面的词就不会再混。</p>
+
+    <h3>Fail-Open 与 Fail-Close</h3>
+
+    <table>
+      <thead>
+        <tr><th></th><th>Fail-Open（放行）</th><th>Fail-Close（阻断）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>校验组件挂了</td><td>跳过校验，放行</td><td>直接拒绝</td></tr>
+        <tr><td>优先</td><td>可用性</td><td>安全 / 正确性</td></tr>
+        <tr><td>代价</td><td>防护消失：可能被刷、越权</td><td>业务不可用</td></tr>
+        <tr><td>典型</td><td>非核心限流、灰度开关、埋点</td><td>鉴权、支付、权限、资金风控</td></tr>
+      </tbody>
+    </table>
+
+    <p>这是一道业务判断题，不是技术题：断电时门是自动开还是锁死，取决于里面有什么。选择的依据其实只有一条——放行的最坏后果和拒绝的最坏后果，哪个更难接受。非核心的限流、灰度开关、埋点可以放行；鉴权、支付、权限、资金风控必须阻断，因为放行一次的代价可能是一次越权，或者一笔错账。</p>
+
+    <h3>其他 Fail</h3>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>行为</th><th>适用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Fail-Fast</strong></td><td>立即失败，不重试不兜底</td><td>参数错、非法请求、不可恢复配置</td></tr>
+        <tr><td><strong>Fail-Slow</strong></td><td>降级为低性能 / 低精度</td><td>大促关非核心计算、降级只读</td></tr>
+        <tr><td><strong>Fail-Retry</strong></td><td>自动重试</td><td>瞬时抖动；必须配幂等 + 退避</td></tr>
+        <tr><td><strong>Fail-Degrade</strong></td><td>返回兜底数据</td><td>推荐挂了返回热门、评论挂了返回空</td></tr>
+      </tbody>
+    </table>
+
+    <p>这四个词的差别在「失败之后做什么」。Fail-Fast 什么都不做，因为它假设这个问题重试多少次都一样；Fail-Slow 是继续做，只是做差一点；Fail-Retry 是再来一遍，但它必须配幂等和退避，否则重试本身就是放大器；Fail-Degrade 是换一个答案，让主流程不至于断掉。</p>
+
+    <h3>和熔断的区别</h3>
+
+    <p>这两者经常被混在一起，其实落点完全不同：Fail-Open 与 Fail-Close 说的是「校验组件本身挂了，拿不到判定时默认怎么办」；熔断说的是「被调用的下游连续失败，主动切断调用」。一句话：<strong>fail 家族是「裁判吹不了哨时怎么办」，熔断是「对手连赢就换人」</strong>。前者关心自己内部的判定能力失效，后者关心外部依赖不可用。</p>
+
+    <p><em>详见：可靠性工程专章、分布式调用四件套。</em></p>
+
+    <h2>四、保护手段：五个词各保护谁</h2>
+
+    <table>
+      <thead>
+        <tr><th>手段</th><th>保护谁</th><th>一句话</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>熔断</strong></td><td>自己</td><td>下游持续失败就断开，快速失败</td><td>依赖支付、库存、第三方</td></tr>
+        <tr><td><strong>舱壁</strong></td><td>自己</td><td>每个下游独立线程池，慢的不拖垮其他</td><td>多依赖服务</td></tr>
+        <tr><td><strong>限流</strong></td><td>自己 / 下游</td><td>超过阈值就拒绝或排队</td><td>网关、核心写接口</td></tr>
+        <tr><td><strong>降级</strong></td><td>业务</td><td>资源紧张时关非核心、保核心</td><td>大促关推荐、评价</td></tr>
+        <tr><td><strong>超时</strong></td><td>自己</td><td>到点放弃，释放资源</td><td>所有外部调用</td></tr>
+        <tr><td><strong>重试</strong></td><td>成功率</td><td>给抖动一次机会，必须有节制</td><td>幂等 + 退避</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表值得按「保护谁」那一列来读。熔断、舱壁、超时保护的都是自己；限流保护自己或下游——它限制的是进来的量，既可能为了不把自己打垮，也可能为了不把下游打垮；降级保护的是业务，它关心的是「用户还能不能完成核心动作」；重试比较特殊，它保护的是成功率，让一次抖动不至于变成一次失败。</p>
+
+    <p>口诀是：<strong>超时是止损，重试是自愈，熔断是隔离，限流是保命，降级是取舍。</strong>五句话对应五个动作——放弃、再来、断开、拒绝、少做。分不清的时候先问自己「我现在想做的是哪一个动作」，答案往往就出来了。</p>
+
+    <p><em>详见：可靠性工程专章、分布式调用四件套。</em></p>
+
+    <h2>五、分布式事务与一致性</h2>
+
+    <h3>三个基础</h3>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>一句话</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>ACID</strong></td><td>单库事务：原子、一致、隔离、持久</td></tr>
+        <tr><td><strong>CAP</strong></td><td>分区必然发生，只能在 C 与 A 之间取舍</td></tr>
+        <tr><td><strong>BASE</strong></td><td>基本可用 + 软状态 + 最终一致，是最终一致的指导思想</td></tr>
+      </tbody>
+    </table>
+
+    <p>ACID 说的是单库事务的四个性质。CAP 说的是分布式系统里的取舍：分区必然发生，所以只能在一致性（C）和可用性（A）之间选。BASE 是对这件事的回应：基本可用、软状态、最终一致——它不是妥协的借口，而是一套指导思想，告诉你在放弃了强一致之后，还需要补上什么：软状态怎么表达、最终一致由谁来保证、多久算「最终」。</p>
+
+    <h3>方案速览</h3>
+
+    <table>
+      <thead>
+        <tr><th>方案</th><th>侵入性</th><th>一致性</th><th>典型场景</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>2PC / XA</td><td>低（框架）</td><td>强一致</td><td>跨库强一致、量小</td></tr>
+        <tr><td>TCC</td><td>高（三个方法）</td><td>最终一致</td><td>资金 / 库存，需预占</td></tr>
+        <tr><td>Saga</td><td>中（补偿）</td><td>最终一致</td><td>跨服务长流程</td></tr>
+        <tr><td>本地消息表 / Outbox</td><td>低（一张表）</td><td>最终一致</td><td>写库 + 发消息原子</td></tr>
+        <tr><td>事务消息</td><td>低（MQ 能力）</td><td>最终一致</td><td>已有支持半消息的 MQ</td></tr>
+      </tbody>
+    </table>
+
+    <p>选型的第一个问题不是「哪个更先进」，而是「业务能不能容忍中间态」。2PC 与 XA 给出强一致，侵入性低（由框架解决），但代价是资源占用和协调者单点，只适合跨库强一致且量小的场景。TCC 靠 Try 预占、Confirm 确认、Cancel 取消三个阶段实现最终一致，侵入性最高——业务要写三个方法，但它适合资金、库存这类需要预占资源的场景。Saga 靠补偿，侵入性中等，适合跨服务的长流程。本地消息表与 Outbox 侵入性最低（就一张表），解决的是「写库 + 发消息」的原子性。事务消息依赖 MQ 的半消息能力，思路与 Outbox 相同，只是把责任交给了中间件。</p>
+
+    <p><em>详见：分布式事务方案谱系。</em></p>
+
+    <h3>一致性级别</h3>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>含义</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>强一致</strong></td><td>读必读到最新写</td><td>转账、库存扣减、元数据</td></tr>
+        <tr><td><strong>最终一致</strong></td><td>一段时间后对齐</td><td>缓存、异步、统计</td></tr>
+        <tr><td><strong>读己之写</strong></td><td>自己写的自己能读到</td><td>个人中心、编辑后刷新</td></tr>
+        <tr><td><strong>单调读</strong></td><td>不会读到更旧的数据</td><td>固定副本读</td></tr>
+        <tr><td><strong>因果一致</strong></td><td>有因果关系的操作保序</td><td>评论楼中楼、动态</td></tr>
+      </tbody>
+    </table>
+
+    <p>这五个词的强度是递减的。它们经常被混用，尤其是在需求讨论里——「我们要强一致」这句话，十次里有八次真正的意思是「我写完要能立刻看到」，那是读己之写，成本比强一致低一个量级。先把这一句问清楚，能省掉一大半的架构讨论。</p>
+
+    <h3>幂等</h3>
+
+    <table>
+      <thead>
+        <tr><th>方式</th><th>机制</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>唯一索引</td><td>DB 兜底</td><td>创建订单、写流水</td></tr>
+        <tr><td>状态机</td><td>只允许合法迁移</td><td>订单 / 支付状态</td></tr>
+        <tr><td>去重表</td><td>记录已处理键</td><td>无法用自然唯一键</td></tr>
+        <tr><td>幂等键 + 结果缓存</td><td>记住 key 与结果</td><td>通用</td></tr>
+        <tr><td>版本号 / CAS</td><td>版本匹配才更新</td><td>并发更新</td></tr>
+      </tbody>
+    </table>
+
+    <p>五种方式的适用面从窄到宽：唯一索引靠数据库兜底，最简单也最可靠；状态机只允许合法迁移，天然防重复；去重表记录已处理的键，适合没法用自然唯一键的场景；幂等键加结果缓存是通用解法，但要求这个 key 能区分「第二次相同的事」和「第二次不同的事」；版本号与 CAS 靠版本匹配才更新，适合并发更新。</p>
+
+    <p><em>详见：分布式调用四件套、边界与异常专章。</em></p>
+
+    <h2>六、消息队列</h2>
+
+    <h3>投递语义</h3>
+
+    <table>
+      <thead>
+        <tr><th>语义</th><th>含义</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>At-Least-Once</strong></td><td>不丢，可能重复</td><td>主流默认；消费必须幂等</td></tr>
+        <tr><td><strong>At-Most-Once</strong></td><td>可能丢，不重复</td><td>日志、埋点</td></tr>
+        <tr><td><strong>Exactly-Once</strong></td><td>不丢不重</td><td>不是 MQ 单方保证，而是「事务 + 幂等」的组合</td></tr>
+      </tbody>
+    </table>
+
+    <p>三种语义里，只有前两种是单向承诺。至少一次不丢但可能重复，是主流默认，所以消费必须幂等；至多一次可能丢但不重复，只适合日志、埋点这类丢了也无所谓的场景。精确一次不是一个可以单独买到的能力，而是「事务加幂等」的组合——这句话很关键，因为它意味着端到端的精确一次要靠业务侧一起完成，不能指望换一个中间件就自动得到。</p>
+
+    <h3>周边术语</h3>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>一句话</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>DLQ 死信队列</strong></td><td>多次失败的消息转进去，人工 / 自动处理</td></tr>
+        <tr><td><strong>延迟队列</strong></td><td>延迟投递，用于超时关单、超时退款</td></tr>
+        <tr><td><strong>背压</strong></td><td>消费跟不上时让上游降速</td></tr>
+        <tr><td><strong>Rebalance</strong></td><td>消费者增减导致分区重新分配，短暂停消费</td></tr>
+        <tr><td><strong>幂等生产者</strong></td><td>生产端去重，防重试造成重复写入</td></tr>
+      </tbody>
+    </table>
+
+    <p>死信队列承接多次失败的消息，避免一条毒消息卡住整个分区；延迟队列用于「到点才处理」的需求；背压是消费跟不上时让上游降速，它必须落在有界队列加拒绝上，否则就只是把问题往后推；Rebalance 是消费者增减导致分区重新分配，期间会短暂停消费，这也是扩容时会出现延迟毛刺的原因；幂等生产者在生产端去重，用来防重试造成的重复写入。</p>
+
+    <p><em>详见：Kafka 专章（含经典三问）。</em></p>
+
+    <h2>七、锁与选主</h2>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>一句话</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>乐观锁</strong></td><td>版本号 / CAS，冲突重试</td><td>低冲突更新</td></tr>
+        <tr><td><strong>悲观锁</strong></td><td>先锁再改（行锁、分布式锁）</td><td>高冲突、秒杀</td></tr>
+        <tr><td><strong>无锁</strong></td><td>CAS 自旋</td><td>低冲突计数</td></tr>
+        <tr><td><strong>选主</strong></td><td>集群选一个主负责写</td><td>ZK / etcd / Raft、各类 Controller</td></tr>
+        <tr><td><strong>脑裂</strong></td><td>分区导致双主，双写冲突</td><td>主从架构要 fencing</td></tr>
+      </tbody>
+    </table>
+
+    <p>三把锁的选择看冲突概率：冲突低用乐观锁，冲突高用悲观锁，无锁是 CAS 自旋，适合低冲突的计数。选主是集群里选一个主负责写，实现方式很多，但都要面对同一个风险——脑裂：网络分区导致两个主同时认为自己有效，于是双写冲突。凡主从架构都要准备 fencing：用一个单调递增的令牌或者隔离机制，确保旧主在任何情况下都不能再写。</p>
+
+    <p><em>详见：分布式与微服务专章（D4 / D13）、分布式事务方案谱系。</em></p>
+
+    <h2>八、分片与存储</h2>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>一句话</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Sharding 分片</strong></td><td>水平拆分</td><td>单表过大</td></tr>
+        <tr><td><strong>Hash 分片</strong></td><td>按 hash(key) 路由</td><td>分布均匀、范围查差</td></tr>
+        <tr><td><strong>Range 分片</strong></td><td>按区间路由</td><td>时间序列，易热点</td></tr>
+        <tr><td><strong>基因分片</strong></td><td>把业务维度编进分片键</td><td>同商户数据落同库</td></tr>
+        <tr><td><strong>广播表</strong></td><td>小字典表每个分片一份</td><td>避免跨库 join</td></tr>
+        <tr><td><strong>只读副本</strong></td><td>主写从读</td><td>读多写少，注意延迟</td></tr>
+        <tr><td><strong>热点分片</strong></td><td>流量集中到单个分片</td><td>大商户 / 爆款，需打散</td></tr>
+      </tbody>
+    </table>
+
+    <p>分片的核心问题是「按什么键路由」。Hash 分片分布均匀，但范围查询要扫所有分片；Range 分片对时间序列友好，但容易形成热点——最近的那一个区间总是最忙的。基因分片把业务维度编进分片键，让同一个商户的数据落在同一个库，代价是分布可能不均；广播表把小的字典表在每个分片都存一份，用来避免跨库 join。只读副本解决读多写少，但要注意主从延迟；热点分片是大商户或爆款造成的流量集中，需要在分片键上做打散。</p>
+
+    <p><em>详见：MySQL 专章（M7）、分布式架构专题。</em></p>
+
+    <h2>九、架构与模式</h2>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>一句话</th><th>典型</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Facade 门面</strong></td><td>给复杂子系统一个统一入口，内部编排</td><td>对外「一键同步」</td></tr>
+        <tr><td><strong>Interface 接口</strong></td><td>能力契约，只有签名</td><td>解耦与替换</td></tr>
+        <tr><td><strong>ACL 防腐层</strong></td><td>隔离外部模型，转成我方模型</td><td>对接第三方</td></tr>
+        <tr><td><strong>BFF</strong></td><td>面向端的聚合层</td><td>App / 小程序 / Web 各一层</td></tr>
+        <tr><td><strong>CQRS</strong></td><td>读写模型分离</td><td>读多写少、多维查询</td></tr>
+        <tr><td><strong>Event Sourcing</strong></td><td>存事件流，状态靠回放</td><td>审计、风控</td></tr>
+        <tr><td><strong>Outbox</strong></td><td>同库事务里写消息表</td><td>写库 + 发消息原子</td></tr>
+      </tbody>
+    </table>
+
+    <p>Facade 与 Interface 的区别值得单独记一句：<strong>接口回答「能做什么」，门面回答「怎么一次调用完」</strong>。前者是能力契约，只有签名；后者是给复杂子系统一个统一入口，内部做编排。ACL 防腐层隔离外部模型，把它转成我方模型，典型用于对接第三方；BFF 是面向端的聚合层，不同端的裁剪放在各自那一层；CQRS 分离读写模型，适合读多写少和多维查询；Event Sourcing 存事件流、状态靠回放，适合审计与风控；Outbox 在同一个库事务里写消息表，解决写库与发消息的原子性。</p>
+
+    <p><em>详见：设计模式与原则、系统设计、数据架构与治理。</em></p>
+
+    <h2>十、伸缩、发布与容灾</h2>
+
+    <h3>水平 vs 垂直</h3>
+
+    <table>
+      <thead>
+        <tr><th></th><th>水平（Scale Out）</th><th>垂直（Scale Up）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>做法</td><td>加实例</td><td>升单机配置</td></tr>
+        <tr><td>上限</td><td>基本无（受集群规模）</td><td>受硬件上限</td></tr>
+        <tr><td>成本</td><td>近似线性</td><td>非线性上升</td></tr>
+        <tr><td>适合</td><td>无状态服务</td><td>有状态早期、临时应急</td></tr>
+      </tbody>
+    </table>
+
+    <p>判断依据其实只有一条：这个服务是不是无状态。有状态的服务要水平扩展，得先把状态拆出去——拆到缓存、拆到独立存储、或者拆成按 key 分片的形态，否则加再多的实例也只会增加一致性的麻烦。</p>
+
+    <h3>K8s 伸缩</h3>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>管什么</th><th>注意</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>HPA</strong></td><td>Pod 副本数</td><td>无状态服务按 CPU / QPS</td></tr>
+        <tr><td><strong>VPA</strong></td><td>单 Pod 的资源请求</td><td>常需重启 Pod</td></tr>
+        <tr><td><strong>CA</strong></td><td>底层节点</td><td>Pod 调度不上去时加机器</td></tr>
+        <tr><td><strong>缩到 0</strong></td><td>无流量时零副本</td><td>冷启动代价</td></tr>
+      </tbody>
+    </table>
+
+    <p>这三个缩写在讨论里经常被混着用，其实它们管的是三个层次：HPA 扩副本数，VPA 扩单个 Pod 的资源请求（常常要重启 Pod 才生效），CA 扩底层节点（只有在 Pod 调度不上去时才需要）。此外还有「缩到 0」，没有流量时保持零副本，代价是冷启动。</p>
+
+    <h3>发布策略</h3>
+
+    <table>
+      <thead>
+        <tr><th>策略</th><th>做法</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>滚动</strong></td><td>逐批替换</td><td>新旧共存窗口</td></tr>
+        <tr><td><strong>金丝雀</strong></td><td>小比例放量观察</td><td>周期长，要流量染色</td></tr>
+        <tr><td><strong>蓝绿</strong></td><td>两套环境一键切</td><td>双倍资源</td></tr>
+        <tr><td><strong>重建</strong></td><td>先停再起</td><td>有停机</td></tr>
+      </tbody>
+    </table>
+
+    <p>四种策略的代价形状不同：滚动发布逐批替换，代价是新旧共存的窗口，这期间两个版本的语义必须兼容；金丝雀小比例放量观察，周期长，而且需要流量染色才能确定「这一批是小比例」；蓝绿准备两套环境一键切，代价是双倍资源；重建是先停再起，最简单也最贵，因为有停机。</p>
+
+    <h3>容灾</h3>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>一句话</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Failover</strong></td><td>主故障自动切备</td></tr>
+        <tr><td><strong>主备</strong></td><td>备不承接流量，成本低</td></tr>
+        <tr><td><strong>双活</strong></td><td>两边都承接，冲突复杂</td></tr>
+        <tr><td><strong>多可用区</strong></td><td>同城多机房打散</td></tr>
+        <tr><td><strong>多地域</strong></td><td>跨城 / 跨国，延迟高</td></tr>
+        <tr><td><strong>DR 灾难恢复</strong></td><td>机房级切换</td></tr>
+        <tr><td><strong>RTO / RPO</strong></td><td>多久恢复 / 最多丢多少</td></tr>
+      </tbody>
+    </table>
+
+    <p>这一组词的重点是分清「切换动作」和「部署形态」。Failover 是动作，主备和双活是形态；多可用区和多地域是打散的粒度，DR 是机房级的整体切换。RTO 与 RPO 必须一起谈：只谈 RTO 不谈 RPO，等于只说了一半的承诺——「三十分钟恢复」和「最多丢三十分钟的数据」是完全不同的两个承诺，而它们往往同时存在。</p>
+
+    <p><em>详见：可靠性工程、云原生与平台工程。</em></p>
+
+    <h2>十一、可观测</h2>
+
+    <table>
+      <thead>
+        <tr><th>术语</th><th>一句话</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>SLA</strong></td><td>对外承诺</td></tr>
+        <tr><td><strong>SLI</strong></td><td>实际测到的指标</td></tr>
+        <tr><td><strong>SLO</strong></td><td>内部目标</td></tr>
+        <tr><td><strong>四大黄金信号</strong></td><td>延迟、流量、错误、饱和度</td></tr>
+        <tr><td><strong>饱和度</strong></td><td>资源被打满的程度</td></tr>
+        <tr><td><strong>余量 Headroom</strong></td><td>不跑满，留出应对突发的空间（经验值，按场景定）</td></tr>
+        <tr><td><strong>混沌工程</strong></td><td>主动注入故障验证容错</td></tr>
+        <tr><td><strong>告警疲劳</strong></td><td>告警过多导致麻木</td></tr>
+      </tbody>
+    </table>
+
+    <p>三个 S 的关系常被读反：SLA 是对外承诺，SLI 是实际测到的指标，SLO 是内部目标。内部目标通常要比对外承诺更严，留出缓冲；反过来，如果对外承诺直接等于实际观测值，那它就不是承诺，只是一次统计。四大黄金信号是延迟、流量、错误、饱和度，其中饱和度是资源被打满的程度；余量是不跑满、留出应对突发的空间，具体比例按场景定。混沌工程是主动注入故障来验证容错，告警疲劳是告警太多导致麻木——后者的后果比很多人想的严重，因为真正重要的那一条也被一起淹没了。</p>
+
+    <p><em>详见：日志与可观测性、可靠性工程。</em></p>
+
+    <h2>十二、易混淆对照（26 组）</h2>
+
+    <p>这一节是全篇最该反复看的地方。26 组可以按主题分成八小类来记：1 到 4 组是缓存，5 到 11 组是故障与保护，12 到 17 组是事务与一致性，18 组是消息，19 到 20 组是锁与幂等，21 到 22 组是分片，23 到 24 组是容灾，25 到 26 组是伸缩。</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>A</th><th>B</th><th>怎么选</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>Cache Aside</td><td>Write Through</td><td>要不要自己控制缓存逻辑；要就旁路</td></tr>
+        <tr><td>2</td><td>Write Through</td><td>Write Back</td><td>能不能容忍宕机丢数据；能就回写</td></tr>
+        <tr><td>3</td><td>穿透</td><td>击穿</td><td>穿透是查不存在的；击穿是一个热点过期</td></tr>
+        <tr><td>4</td><td>击穿</td><td>雪崩</td><td>击穿是单 key；雪崩是一批同时失效</td></tr>
+        <tr><td>5</td><td>Fail-Open</td><td>Fail-Close</td><td>可用优先还是安全优先</td></tr>
+        <tr><td>6</td><td>Fail-Fast</td><td>Fail-Slow</td><td>该直接拒绝还是降级继续</td></tr>
+        <tr><td>7</td><td>熔断</td><td>限流</td><td>熔断防下游拖死自己；限流防自己被打垮</td></tr>
+        <tr><td>8</td><td>熔断</td><td>Fail-Open</td><td>熔断是对下游；Fail-Open 是校验组件失效时的默认动作</td></tr>
+        <tr><td>9</td><td>舱壁</td><td>熔断</td><td>舱壁防「一个慢拖垮全部」；熔断防「一直错还继续调」</td></tr>
+        <tr><td>10</td><td>降级</td><td>熔断</td><td>降级是给业务兜底结果；熔断是切断调用</td></tr>
+        <tr><td>11</td><td>重试</td><td>熔断</td><td>重试增加成功率；熔断阻止无效重试</td></tr>
+        <tr><td>12</td><td>2PC</td><td>TCC</td><td>强一致小量用 2PC；要预占资源用 TCC</td></tr>
+        <tr><td>13</td><td>TCC</td><td>Saga</td><td>TCC 靠预占无中间态；Saga 靠补偿，有中间态</td></tr>
+        <tr><td>14</td><td>Saga</td><td>Outbox</td><td>Saga 解决跨服务流程；Outbox 解决写库 + 发消息</td></tr>
+        <tr><td>15</td><td>本地消息表</td><td>事务消息</td><td>有没有支持半消息的 MQ</td></tr>
+        <tr><td>16</td><td>强一致</td><td>最终一致</td><td>业务能否容忍中间态</td></tr>
+        <tr><td>17</td><td>读己之写</td><td>单调读</td><td>前者保「自己写的能读到」，后者保「不会倒退」</td></tr>
+        <tr><td>18</td><td>At-Least-Once</td><td>Exactly-Once</td><td>消费端能否幂等；能就别追求端到端精确一次</td></tr>
+        <tr><td>19</td><td>乐观锁</td><td>悲观锁</td><td>冲突概率低用乐观，高用悲观</td></tr>
+        <tr><td>20</td><td>分布式锁</td><td>幂等</td><td>锁解决并发互斥；幂等解决重复执行</td></tr>
+        <tr><td>21</td><td>Hash 分片</td><td>Range 分片</td><td>要均匀用 Hash；要范围查用 Range</td></tr>
+        <tr><td>22</td><td>基因分片</td><td>广播表</td><td>前者解决大表路由；后者解决小表 join</td></tr>
+        <tr><td>23</td><td>主备</td><td>双活</td><td>成本 vs 可用性</td></tr>
+        <tr><td>24</td><td>Failover</td><td>Fail-Open / Close</td><td>前者是节点切换；后者是校验兜底策略</td></tr>
+        <tr><td>25</td><td>水平扩展</td><td>垂直扩展</td><td>服务是否无状态</td></tr>
+        <tr><td>26</td><td>HPA</td><td>VPA / CA</td><td>扩副本 / 扩单 Pod 资源 / 扩节点</td></tr>
+      </tbody>
+    </table>
+
+    <p>最容易读反的是第 3、4 组：三个「穿」的先后顺序经常被记混，而它们的解法完全不同，记反了就会用错药——拿布隆过滤器去治雪崩，等于在建一个更大的单点。其次是第 7 到 11 组：熔断总是被拿来和「别的保护词」比较，因为它同时和限流、降级、重试、舱壁都有交集；判断的关键永远是「这一次，我想切的是哪一段」。</p>
+
+    <p>第 18 组值得单独记：能不能接受「至少一次」，取决于消费端能不能幂等。能，就不必追求端到端精确一次——那是一条更贵、而且经常走不通的路。</p>
+
+    <p>用这张表的方式不是背，而是每次遇到两个词并列出现时，回来查一次「怎么选」那一列。查上三五次之后，这一列就变成了你自己的判据。</p>
+
+    <h2>十三、按场景找概念</h2>
+
+    <table>
+      <thead>
+        <tr><th>你在做什么</th><th>先看</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>加缓存</td><td>缓存四模式、穿透 / 击穿 / 雪崩、热 key / 大 key</td></tr>
+        <tr><td>依赖挂了</td><td>Fail 家族、熔断 / 舱壁 / 限流 / 降级、超时重试</td></tr>
+        <tr><td>跨服务数据一致</td><td>分布式事务方案、一致性级别、幂等</td></tr>
+        <tr><td>消息不丢不重</td><td>投递语义、死信、幂等消费</td></tr>
+        <tr><td>并发写同一份数据</td><td>乐观锁 / 悲观锁、分布式锁、幂等</td></tr>
+        <tr><td>单表太大</td><td>分片方式、基因分片、广播表</td></tr>
+        <tr><td>流量涨了</td><td>水平 / 垂直、HPA、限流、容量评估</td></tr>
+        <tr><td>要发布</td><td>滚动 / 金丝雀 / 蓝绿、回滚条件</td></tr>
+        <tr><td>机房故障</td><td>主备 / 双活、RTO / RPO、演练</td></tr>
+        <tr><td>出事定位</td><td>SLI / SLO、黄金信号、链路与日志</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张索引的用法很直接：先描述你正在做的事，再看右边该关注哪几个词。注意它给的是一组词而不是一个词——现实里的问题从来不是单一机制能解决的：加缓存会引出穿透和热 key，限流会引出余量和压测，发布策略会引出回滚条件。</p>
+
+    <h2>十四、一句话速记</h2>
+
+    <p>把上面这些压到极限，就是下面十行。它适合在脑子里过一遍，不适合当教材：</p>
+
+    <pre><code>缓存:旁路为主;穿透/击穿/雪崩要分清
+故障:fail-open 放行、fail-close 阻断;熔断切下游、舱壁隔线程、限流保自己
+事务:2PC 强但慢;TCC 预占;Saga 补偿;Outbox 解决写库+发消息
+消息:至少一次 + 业务幂等;死信兜底;延迟队列做超时
+锁:冲突低用乐观、高用悲观;锁管互斥、幂等管重复
+分片:Hash 均匀、Range 有序;基因保同商户同库、广播表免 join
+伸缩:水平加实例、垂直升配置;HPA 管 Pod、VPA 管资源、CA 管节点
+发布:日常滚动、核心金丝雀、极稳蓝绿
+容灾:主备省钱、双活复杂;多可用区起步、多地域做灾备
+监控:SLA 承诺、SLI 实测、SLO 目标;四大黄金信号</code></pre>
+
+    <p>这十行里，每一行都藏着一个「读反了就会吃亏」的点：缓存的旁路为主，是因为更新缓存比删除缓存更危险；故障那行的三个动作——放行、阻断、切断——对应三种完全不同的判断；事务那行的四个方案，按侵入性排开，选错方向往往不是因为不懂机制，而是因为没先问「业务能不能接受中间态」；容灾那行的「多可用区起步、多地域做灾备」，说的是成本台阶，不是理想状态的排序。</p>
+
+    <p>如果只想记一句，记这个：<strong>术语的价值不在于名称，而在于它对应哪一个取舍。</strong>两个词能并列出现在一张表里，就说明它们解的是同一类问题、只是取舍不同；说不出取舍，就还是没分清。</p>
+
+    <h2>十五、下一篇</h2>
+
+    <p>这一篇是索引，把散落各处的词按主题串了一遍。而下一组从这张表里挑出最容易被读反的一组，单独展开：<strong>限流与熔断</strong>——它们分别装在请求路径的哪一段、状态存在哪里、以及为什么「保护」这件事本身是有代价的。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

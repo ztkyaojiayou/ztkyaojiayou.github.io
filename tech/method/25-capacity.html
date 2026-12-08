@@ -1,0 +1,1380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>容量基线——同样的机器，差十倍 - 架构复盘与方法论</title>
+  <meta name="description" content="同一台 8 核 16G，纯 JSON 接口、带一次缓存调用、带一次数据库点查，容量能差一个数量级。容量从来不是一个数字，而是一个带假设的算式。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>容量基线——同样的机器，差十倍</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 25 篇</div>
+
+    <div class="takeaway">
+      <p>「8 核 16G 能扛多少 QPS」这个问题，<strong>离开负载画像就没有答案</strong>。</p>
+      <p>同一份代码，只改响应体大小和依赖数量，容量就差一个数量级。</p>
+      <p>所以经验数字只能做两件事：<strong>压测前给假设，出问题时排瓶颈</strong>；它不能做第三件事——替你做容量承诺。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先给结论</h2>
+
+    <p>写容量这件事，最容易犯的错是把别人的表格抄成自己的承诺。别人在某个业务形态、某种请求大小、某个缓存命中率下压出来的数字，换到你这里，可能连一半都不成立。所以这一篇的定位要先说清楚：它给的是<strong>提问用的参照</strong>，不是交付用的答案。</p>
+
+    <pre><code>一句话:经验数字用来做两件事——压测前给假设、出问题时排瓶颈;
+       它不能做第三件事——替你做容量承诺。</code></pre>
+
+    <p>把这句翻译成六条更具体的结论，后面的所有章节都是在展开它们：</p>
+
+    <ol>
+      <li><strong>同一台 8c16g，纯 JSON、带一次 Redis、带一次 MySQL 点查，可以差 5~10 倍。</strong>规格只是乘法里的一个因子，不是答案。</li>
+      <li><strong>所有数字分三列看：理想峰值、生产舒适区、规划值。</strong>理想值用于看天花板，生产值用于看可持续，规划值等于生产值乘 0.7，用于容量申请。</li>
+      <li><strong>应用层的上限由「线程数除以 RT、核数乘单核 QPS、连接数除以 RT、下游能力除以放大系数」四者取最小值决定。</strong>先去找最先被打满的那一项。</li>
+      <li><strong>中间件的上限由「CPU、磁盘 IOPS、网络带宽、单线程或锁」取最小值决定。</strong>MySQL 看 fsync，Redis 看单线程，Kafka 看磁盘与副本，MinIO 看小对象 IOPS，IoTDB 看 flush 与 compaction。</li>
+      <li><strong>加核不是线性的。</strong>应用受下游与 GC 限制，MySQL 受磁盘与锁限制，Redis 单分片加核基本无效，Kafka 受分区与磁盘限制。</li>
+      <li><strong>扩容前先判断「该不该扩」。</strong>单点、热 key、大事务、慢查询、连接池打满，这些情况下加机器通常只是把故障推迟。</li>
+    </ol>
+
+    <p>这六条里，第一条是现象，第三条和第四条是方法，第二条和第五条是口径，第六条是纪律。记住这六个位置，后面几十张表就都有了归属。</p>
+
+    <h2>二、为什么经验数字不能硬套</h2>
+
+    <h3>同样 8c16g，四种负载差 10 倍</h3>
+
+    <p>先看一个最直观的对比。四个接口跑在同一台 8 核 16G 的机器上，代码结构几乎一样，差别只是响应体大小和依赖数量：</p>
+
+    <table>
+      <thead>
+        <tr><th>负载</th><th>生产舒适区 QPS</th><th>第一瓶颈</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>纯 JSON，无依赖，1KB 响应</td><td>10k~18k</td><td>Tomcat 线程 / CPU</td></tr>
+        <tr><td>加 1 次 Redis GET</td><td>6k~11k</td><td>Redis RT / 网络</td></tr>
+        <tr><td>加 1 次 MySQL 主键查询</td><td>2.5k~5k</td><td>DB / 连接池</td></tr>
+        <tr><td>100KB 响应，带 TLS 与日志</td><td>1k~3k</td><td>带宽 / TLS / 序列化</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>同一份代码，只改响应体大小和依赖数量，容量就差一个数量级。</strong>机器没变，规格没变，变的只是「这个请求一路上摸了几次网络、几次磁盘」。所以「8c16g 能扛多少 QPS」这个问题，本身就是一个不完整的提问——它缺了主语。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 400" role="img" aria-label="同样 8c16g 在四种负载下的生产舒适区吞吐对比">
+        <text x="64" y="34" font-size="12" fill="#2c3e50">同一台 8 核 16G，只换负载，容量差一个数量级</text>
+
+        <line x1="70" y1="320" x2="650" y2="320" stroke="#c9cfd8" stroke-width="1.2"/>
+        <line x1="70" y1="320" x2="70" y2="70" stroke="#c9cfd8" stroke-width="1.2"/>
+
+        <line x1="70" y1="264" x2="650" y2="264" stroke="#e5e8ec" stroke-width="1" stroke-dasharray="5 4"/>
+        <line x1="70" y1="209" x2="650" y2="209" stroke="#e5e8ec" stroke-width="1" stroke-dasharray="5 4"/>
+        <line x1="70" y1="153" x2="650" y2="153" stroke="#e5e8ec" stroke-width="1" stroke-dasharray="5 4"/>
+
+        <text x="62" y="267" text-anchor="end" font-size="8" fill="#8a9199">5k</text>
+        <text x="62" y="212" text-anchor="end" font-size="8" fill="#8a9199">10k</text>
+        <text x="62" y="156" text-anchor="end" font-size="8" fill="#8a9199">15k</text>
+        <text x="62" y="324" text-anchor="end" font-size="8" fill="#8a9199">0</text>
+
+        <rect x="100" y="209" width="110" height="111" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="155" y="201" text-anchor="middle" font-size="9" fill="#3f9a63">10k~18k</text>
+        <text x="155" y="340" text-anchor="middle" font-size="8.5" fill="#5a6068">纯 JSON 1KB</text>
+        <text x="155" y="356" text-anchor="middle" font-size="7.5" fill="#8a9199">线程 / CPU</text>
+
+        <rect x="230" y="253" width="110" height="67" fill="#f5f6f8" stroke="#8a9199"/>
+        <text x="285" y="245" text-anchor="middle" font-size="9" fill="#5a6068">6k~11k</text>
+        <text x="285" y="340" text-anchor="middle" font-size="8.5" fill="#5a6068">+1 次 Redis</text>
+        <text x="285" y="356" text-anchor="middle" font-size="7.5" fill="#8a9199">Redis RT / 网络</text>
+
+        <rect x="360" y="292" width="110" height="28" fill="#f5f6f8" stroke="#8a9199"/>
+        <text x="415" y="284" text-anchor="middle" font-size="9" fill="#5a6068">2.5k~5k</text>
+        <text x="415" y="340" text-anchor="middle" font-size="8.5" fill="#5a6068">+1 次 MySQL</text>
+        <text x="415" y="356" text-anchor="middle" font-size="7.5" fill="#8a9199">DB / 连接池</text>
+
+        <rect x="490" y="287" width="110" height="33" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="545" y="279" text-anchor="middle" font-size="9" fill="#b06a6a">1k~3k</text>
+        <text x="545" y="340" text-anchor="middle" font-size="8.5" fill="#5a6068">100KB + TLS</text>
+        <text x="545" y="356" text-anchor="middle" font-size="7.5" fill="#8a9199">带宽 / 序列化</text>
+
+        <line x1="664" y1="80" x2="664" y2="300" stroke="#e5e8ec" stroke-width="1"/>
+
+        <text x="680" y="92" font-size="9.5" fill="#2c3e50">六个变量，每一个都能让容量腰斩</text>
+        <text x="680" y="122" font-size="8" fill="#5a6068">① 请求体 1KB → 10KB</text>
+        <text x="692" y="136" font-size="7.5" fill="#8a9199">应用与网关吞吐降到 30%~60%</text>
+        <text x="680" y="160" font-size="8" fill="#5a6068">② 读/写比 9:1 → 1:1</text>
+        <text x="692" y="174" font-size="7.5" fill="#8a9199">写入成瓶颈，容量常降一半以上</text>
+        <text x="680" y="198" font-size="8" fill="#5a6068">③ 依赖 0 → 3 个 RPC</text>
+        <text x="692" y="212" font-size="7.5" fill="#8a9199">QPS 降到 30%~60%，抖动被放大</text>
+        <text x="680" y="236" font-size="8" fill="#5a6068">④ 缓存命中 95% → 50%</text>
+        <text x="692" y="250" font-size="7.5" fill="#8a9199">回源量 ×10，数据库最先崩</text>
+        <text x="680" y="274" font-size="8" fill="#5a6068">⑤ keep-alive → 短连接</text>
+        <text x="692" y="288" font-size="7.5" fill="#8a9199">握手成本上升，吞吐降到 50%~80%</text>
+        <text x="680" y="312" font-size="8" fill="#5a6068">⑥ 热数据 10GB → 500GB</text>
+        <text x="692" y="326" font-size="7.5" fill="#8a9199">buffer pool 失效，点查从内存变磁盘</text>
+
+        <text x="64" y="382" font-size="9.5" fill="#8a9199">四根柱子是同一台机器、同一份代码风格，差别只来自响应体大小与依赖数量。</text>
+      </svg>
+      <figcaption>规格相同，负载不同，容量差一个数量级</figcaption>
+    </figure>
+
+    <h3>六个变量</h3>
+
+    <p>把「负载画像」这件事拆开，真正在动的其实是六个变量。它们不是理论上的敏感因素，而是每一次需求变更、每一次缓存策略调整都会碰到的东西：</p>
+
+    <table>
+      <thead>
+        <tr><th>变量</th><th>变化</th><th>对容量的影响</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>请求体 / 响应体</td><td>1KB → 10KB</td><td>应用与网关吞吐降到 30%~60%</td></tr>
+        <tr><td>读 / 写比</td><td>9:1 → 1:1</td><td>数据库写入成为瓶颈，容量常降一半以上</td></tr>
+        <tr><td>依赖数量</td><td>0 → 3 个 RPC</td><td>应用 QPS 降到 30%~60%，任一依赖抖动都会放大</td></tr>
+        <tr><td>缓存命中率</td><td>95% → 50%</td><td>回源量 ×10，数据库最先崩</td></tr>
+        <tr><td>连接复用</td><td>keep-alive → 短连接</td><td>TLS 与握手成本上升，吞吐降到 50%~80%</td></tr>
+        <tr><td>数据量 / 索引</td><td>热数据 10GB → 500GB</td><td>buffer pool 命中下降，点查从内存变磁盘</td></tr>
+      </tbody>
+    </table>
+
+    <p>还有三个「隐藏变量」：副本同步方式、批量大小、压缩算法。Kafka 的 acks、MySQL 的半同步、IoTDB 的刷盘策略，都能让同一台机器的数字差 2~5 倍。它们的共同点是——不出现在业务需求里，只出现在配置里，所以最容易被漏掉。</p>
+
+    <h3>一条纪律</h3>
+
+    <p>由此可以得出一条纪律，它是整篇里最便宜也最容易被跳过的一条：</p>
+
+    <p><strong>任何数字必须带假设。没有假设的数字，一律按广告处理。</strong></p>
+
+    <p>写容量方案时，至少写清下面这几项，缺一项，这个数字就不能跨团队比较：</p>
+
+    <pre><code>请求体大小   1KB / 10KB / 100KB
+读写字比例   9:1 / 1:1
+依赖数量     0 / 1 Redis / 1 DB / 3 RPC
+缓存命中率   90%
+连接方式     keep-alive + TLS
+数据规模     热数据 50GB
+副本与一致性 半同步 / acks=all
+P99 目标     200ms</code></pre>
+
+    <p>这八行看起来像表格洁癖，实际上是<strong>冲突的仲裁依据</strong>。当两个团队报出的单机 QPS 差了三倍，能不能吵出结论，全看这八行有没有写。</p>
+
+    <h2>三、口径与三列</h2>
+
+    <p>数字要能比较，前提是口径一致。而后端讨论里最常见的吵架，恰恰都发生在口径不一致上：一个说「我这台能跑两万」，另一个说「我这台只有三千」，其实一个说的是吞吐，一个说的是事务，谁也没说错。</p>
+
+    <h3>六个指标</h3>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>定义</th><th>用错会怎样</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>QPS</td><td>每秒请求数</td><td>拿 LVS 的 QPS 去推应用容量，忽略了两层之间的连接复用</td></tr>
+        <tr><td>TPS</td><td>每秒事务数</td><td>MySQL 的 TPS 常指 commit 次数；业务 TPS 可能一个事务含 10 条 SQL</td></tr>
+        <tr><td>吞吐</td><td>MB/s、msg/s、points/s、ops/s</td><td>把 Kafka 的 msg/s 和 MB/s 混着说，差 100 倍</td></tr>
+        <tr><td>并发</td><td>同时 in-flight 的请求或连接</td><td>把并发当 QPS，线程池会算错</td></tr>
+        <tr><td>RT</td><td>响应时间，必须看 P50 / P99</td><td>只看平均值，峰值时 P99 已经超时</td></tr>
+        <tr><td>放大系数</td><td>一个入口请求产生多少下游请求</td><td>容量只算入口，下游先崩</td></tr>
+      </tbody>
+    </table>
+
+    <p>这六个指标里，真正撑起所有计算的是 QPS、并发、RT 三者的换算关系，也就是 Little's law。它是所有容量计算的底座：</p>
+
+    <pre><code>并发 ≈ QPS × RT(秒)
+QPS ≈ 并发 / RT(秒)
+RT ≈ 并发 / QPS</code></pre>
+
+    <p>举个数：200 个 Tomcat 线程，RT 20ms，理论上限是 200 除以 0.02，也就是 10k QPS；一旦 RT 升到 100ms，同一个线程池的上限只剩 2k。线程数一个都没变，容量掉了五分之四——这就是为什么说「容量是算出来的，不是配出来的」。</p>
+
+    <h3>三列怎么定义</h3>
+
+    <p>本文所有表格都分三列，这三列不是同一个数字的三种保守程度，而是三个不同的问题：</p>
+
+    <table>
+      <thead>
+        <tr><th>列</th><th>含义</th><th>怎么用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>理想峰值</td><td>单请求、无依赖、小包、keep-alive、无 TLS、无日志，压测机多机打满</td><td>看组件天花板，判断「还有多少空间」</td></tr>
+        <tr><td>生产舒适区</td><td>有 TLS / 鉴权 / 日志 / 监控，混合读写，缓存命中 90% 左右，P99 稳定</td><td>日常容量规划的主数字</td></tr>
+        <tr><td>规划值</td><td>生产舒适区 × 0.7</td><td>容量申请、实例数计算</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>规划值不是保守，是给故障留位置。</strong>单副本故障、滚动发布、流量突增、慢查询，任何一个都会吃掉 20%~50% 的余量。把生产值直接当规划值去做容量申请，等于假设这一年里不出任何一次意外。</p>
+
+    <h3>最容易混的三件事</h3>
+
+    <ol>
+      <li><strong>QPS 不等于并发。</strong>1 万 QPS、RT 10ms，并发只有 100；RT 升到 1s，并发就是 1 万。</li>
+      <li><strong>平均值不等于 P99。</strong>平均 50ms、P99 500ms 的系统，用户感知是「经常卡」。</li>
+      <li><strong>TPS 不等于 QPS。</strong>一个下单请求可能包含 1 次库存扣减、1 次订单写入、1 次流水写入，数据库看到的是 3 个事务。</li>
+    </ol>
+
+    <p>这三条之所以反复被提，是因为它们在监控面板上长得几乎一样：都是几个数字，都在动，都看起来「还行」。等到出事的时候才发现，一直盯的那个数根本不是瓶颈所在。</p>
+
+    <h2>四、评估方法论</h2>
+
+    <p>有了口径，接下来是一条完整的推算路径：从业务量一路推到实例数。这条路径分六步，每一步都会引入一个误差来源，所以更适合把它当成「先估个量级」而不是「算个准确值」。</p>
+
+    <h3>第 1 步：业务量到请求量</h3>
+
+    <pre><code>日请求数 = DAU × 人均请求次数 × 页面/接口放大系数
+日均 QPS = 日请求数 / 86400
+峰值 QPS = 日均 QPS × 峰值系数</code></pre>
+
+    <p>举个数：DAU 1000 万，人均 20 次/天，页面放大 1.5。</p>
+
+    <pre><code>日请求 = 1000万 × 20 × 1.5 = 3 亿
+日均 QPS ≈ 3亿 / 86400 ≈ 3472
+峰值系数取 5 → 峰值 QPS ≈ 1.74 万</code></pre>
+
+    <p><strong>峰值系数没有统一值。</strong>新闻、社交、电商大促、票务开售，可能是 3、10、50 甚至 100。要拿自己的历史曲线去量，不要拍脑袋——这一项估错，后面全错，而且错得毫无痕迹。</p>
+
+    <h3>第 2 步：请求画像</h3>
+
+    <p>写清六件事：响应体大小、读 / 写比、依赖数量、缓存命中率、连接复用、P99 目标。然后回答一个问题：</p>
+
+    <p><strong>这个请求从入口到返回，一共摸了几次网络、几次磁盘、几次锁？</strong></p>
+
+    <p>一个详情页摸 8 个服务，应用层的 QPS 再高，容量也由最慢的那个下游决定。这也是为什么单看应用层的压测数字会过于乐观：你测的是一段，用户走的是全程。</p>
+
+    <h3>第 3 步：单机基线</h3>
+
+    <p>不要直接猜集群。先在一台目标规格上压出单机曲线，并且一次只改一个变量：</p>
+
+    <pre><code>固定负载 → 梯度加压 → 记录 QPS / P99 / 错误率 / CPU / IO / GC</code></pre>
+
+    <p>单机基线必须记录：请求体大小、缓存命中率、依赖是否 mock、TLS 是否开启、数据量、副本配置。<strong>换一个变量，基线就作废。</strong>这句话听起来苛刻，但它的实际含义是：基线是不可继承的资产，换个人、换个版本、换块盘，都得重跑。</p>
+
+    <h3>第 4 步：分层取最小值</h3>
+
+    <p>应用层的上限是四件事里最小的那个：</p>
+
+    <pre><code>单机 QPS ≈ min(
+  线程数 / RT,
+  核数 × 单核 QPS,
+  连接数 / RT,
+  下游能力 / 放大系数
+)</code></pre>
+
+    <p>中间件层同理：</p>
+
+    <pre><code>QPS ≈ min(
+  CPU 上限,
+  磁盘 IOPS / 每次 IO 次数,
+  网络带宽 / 单请求字节数,
+  单线程或锁的上限
+)</code></pre>
+
+    <p>光有公式还不够，还要知道每层「先满的时候长什么样」，因为瓶颈往往是从监控的某个角落先露头的：</p>
+
+    <table>
+      <thead>
+        <tr><th>层</th><th>先看什么</th><th>先满的信号</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>接入</td><td>网卡、连接数、TLS CPU</td><td>带宽打满、握手超时、conntrack 满</td></tr>
+        <tr><td>应用</td><td>线程池、GC、下游 RT</td><td>线程池排队、GC 停顿变长、P99 抬升</td></tr>
+        <tr><td>数据库</td><td>磁盘 await、buffer pool、锁</td><td>IO util 100%、锁等待、复制延迟</td></tr>
+        <tr><td>缓存</td><td>单分片 CPU、大 key、网络</td><td>单分片 QPS 到顶、慢查询、内存淘汰</td></tr>
+        <tr><td>消息</td><td>磁盘带宽、副本、分区</td><td>磁盘写满、ISR 收缩、消费 lag</td></tr>
+      </tbody>
+    </table>
+
+    <h3>第 5 步：压测找拐点</h3>
+
+    <p>拐点不是「QPS 不再涨」。QPS 不再涨的时候，系统往往已经过载很久了。真正的拐点出现在这四种现象里任意一种：</p>
+
+    <ul>
+      <li>P99 开始非线性上升；</li>
+      <li>错误率抬头（超时、连接拒绝、5xx）；</li>
+      <li>CPU 到 80% 以上且继续加压收益递减；</li>
+      <li>磁盘 await 或队列深度持续上升。</li>
+    </ul>
+
+    <p>至少跑三档：70%、100%、120%。<strong>100% 那档如果已经不稳定，说明你的「生产舒适区」要往下调。</strong></p>
+
+    <h3>第 6 步：冗余与故障域</h3>
+
+    <pre><code>规划容量 = 峰值 QPS × 1.3~2(突发与安全系数)
+实例数 = ceil(规划容量 / 单机规划值) + N+1</code></pre>
+
+    <p>N+1 是底线，不是加分项。跨 AZ 部署时，还要保证一个 AZ 挂掉之后剩余容量仍能承载峰值。三副本系统挂一个副本，剩余容量通常只有 50%~66%——这比多数人凭直觉估的「三分之二」还要低一些，因为剩余的副本要同时承担读写和同步压力。</p>
+
+    <h3>反推例子</h3>
+
+    <p>把上面几步串起来看一个例子。目标：峰值 2 万 QPS，单机生产 5k，规划值 3.5k，要求挂一台不掉容量。</p>
+
+    <pre><code>实例数 = ceil(20000 / 3500) + 1 = 6 + 1 = 7 台</code></pre>
+
+    <p>如果下游 MySQL 只能扛 8k QPS，而每个请求要 1 次查询，那么应用先扩到 7 台也没用：数据库会在 1.6 万 QPS 时先崩。<strong>容量永远是整条链路的最小值。</strong>这句话是整篇最重要的一句，因为扩容的冲动总是发生在应用层，而瓶颈经常在下一层。</p>
+
+    <h2>五、三档规格与换算</h2>
+
+    <h3>换算系数</h3>
+
+    <p>规格翻倍能不能带来容量翻倍？答案取决于组件处在哪一段。下面这张表以 8c16g 为 1.0，给出两组常见规格的相对能力：</p>
+
+    <table>
+      <thead>
+        <tr><th>组件</th><th>4c8g</th><th>16c32g</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Spring Boot</td><td>0.5~0.6</td><td>1.8~2.2</td><td>受 GC、线程池、下游限制</td></tr>
+        <tr><td>Nginx</td><td>0.5~0.6</td><td>1.8~2.2</td><td>到网卡线速后不再涨</td></tr>
+        <tr><td>MySQL</td><td>0.5~0.6</td><td>1.7~2.0</td><td>受磁盘 IOPS / 锁限制</td></tr>
+        <tr><td>PostgreSQL</td><td>0.5~0.6</td><td>1.7~2.0</td><td>同上；连接数先到顶</td></tr>
+        <tr><td>Redis 单分片</td><td>0.8~0.9</td><td>1.1~1.3</td><td>单线程，加核收益很小</td></tr>
+        <tr><td>Kafka</td><td>0.5~0.6</td><td>1.7~2.0</td><td>受磁盘带宽与分区限制</td></tr>
+        <tr><td>IoTDB</td><td>0.5~0.6</td><td>1.7~2.0</td><td>受 flush / compaction 限制</td></tr>
+        <tr><td>MinIO（单节点）</td><td>0.5~0.6</td><td>1.5~1.8</td><td>受磁盘与网络限制</td></tr>
+        <tr><td>LVS</td><td>—</td><td>—</td><td>4c 后基本网络受限，不必升配</td></tr>
+      </tbody>
+    </table>
+
+    <p>看这张表要注意两件事：一是没有一格到 4.0——规格翻四倍，容量绝不会翻四倍；二是 Redis 那一行几乎是一条平线，从 4c 到 16c 只涨了三成。</p>
+
+    <h3>四条非线性</h3>
+
+    <ol>
+      <li><strong>应用加核，被下游卡住。</strong>4 核加到 8 核，CPU 没满，但 DB 或 Redis 先满，吞吐不涨。</li>
+      <li><strong>数据库加核，被磁盘卡住。</strong>写入路径的 fsync 不随核数线性下降。</li>
+      <li><strong>Redis 单分片加核，基本无效。</strong>命令执行是单线程，加核只改善网络与后台线程。要扩就分片。</li>
+      <li><strong>网络先到线速。</strong>10GbE 理论 1.25GB/s，减去协议与副本开销，实际 800MB/s~1GB/s 就到顶。</li>
+    </ol>
+
+    <p>这四条的共同含义是：<strong>扩容只在你扩的那一维就是瓶颈时才有用。</strong>所以扩容决策的前置条件永远是「先确认瓶颈在哪」，而不是「先加了再说」。</p>
+
+    <h3>容器与 JVM 的两个坑</h3>
+
+    <ul>
+      <li><strong>CPU 限额不是核数。</strong>4c 的 cgroup quota 跑在 16c 宿主机上，可能被 throttling；压测时要看 <code>cpu.stat</code> 的 throttled 时间。</li>
+      <li><strong>JVM 堆不是越大越好。</strong>容器里堆通常给 limit 的 50%~75%，留出元空间、直接内存、线程栈和页缓存；堆太大，Full GC 一次就是几秒。</li>
+    </ul>
+
+    <p>这两个坑的共同点是：在 <code>top</code> 上看起来一切正常，但吞吐就是上不去。容器的 CPU 看起来只用了一半，实际是被限额掐着；堆看起来还有很多空间，实际是一次回收要停几秒。</p>
+
+    <h2>六、单机基线总表</h2>
+
+    <h3>假设</h3>
+
+    <p>下面所有数字都建立在同一组假设上，脱离这组假设，表就不成立：</p>
+
+    <pre><code>x86 / NVMe / 10GbE / keep-alive / 1KB 请求 / 无 TLS(注明除外)
+单实例 / 单分片 / 单 broker / P99 可控
+数值为经验区间,不是实测</code></pre>
+
+    <h3>总表</h3>
+
+    <p>下表以 8c16g 为基准（个别行注明规格），三列分别是理想峰值、生产舒适区和规划值：</p>
+
+    <table>
+      <thead>
+        <tr><th>组件</th><th>指标</th><th>理想峰值</th><th>生产舒适区</th><th>规划值</th><th>第一瓶颈</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Spring Boot / Tomcat</td><td>纯 JSON，无依赖</td><td>25k~40k QPS</td><td>10k~18k</td><td>7k~13k</td><td>线程池 / CPU</td></tr>
+        <tr><td>Spring Boot / Tomcat</td><td>+1 次 Redis</td><td>15k~25k QPS</td><td>6k~11k</td><td>4k~8k</td><td>Redis RT</td></tr>
+        <tr><td>Spring Boot / Tomcat</td><td>+1 次 MySQL 点查</td><td>6k~12k QPS</td><td>2.5k~5k</td><td>1.8k~3.5k</td><td>DB / 连接池</td></tr>
+        <tr><td>LVS DR（4c8g）</td><td>HTTP 短请求</td><td>50万~100万 QPS</td><td>20万~50万</td><td>14万~35万</td><td>网卡 / conntrack</td></tr>
+        <tr><td>LVS DR（4c8g）</td><td>并发连接</td><td>100万~200万</td><td>60万~120万</td><td>42万~84万</td><td>内存 / 内核表</td></tr>
+        <tr><td>Nginx</td><td>静态 1KB</td><td>18万~35万 QPS</td><td>7万~14万</td><td>5万~10万</td><td>CPU</td></tr>
+        <tr><td>Nginx</td><td>反向代理</td><td>9万~18万</td><td>3.5万~7万</td><td>2.5万~5万</td><td>上游 RT</td></tr>
+        <tr><td>Nginx</td><td>TLS 终止</td><td>7万~15万</td><td>2.5万~5.5万</td><td>1.8万~3.9万</td><td>TLS 握手</td></tr>
+        <tr><td>MySQL</td><td>主键点查</td><td>2万~5万 QPS</td><td>8k~2万</td><td>5.6k~14k</td><td>buffer pool / IO</td></tr>
+        <tr><td>MySQL</td><td>单行写</td><td>5k~1.2万 TPS</td><td>2k~5k</td><td>1.4k~3.5k</td><td>fsync / 锁</td></tr>
+        <tr><td>MySQL</td><td>批量写</td><td>2万~5万行/s</td><td>8k~2万</td><td>5.6k~14k</td><td>redo / 磁盘</td></tr>
+        <tr><td>PostgreSQL</td><td>主键点查</td><td>2.5万~6万 QPS</td><td>1万~2.5万</td><td>7k~17.5k</td><td>buffer / IO</td></tr>
+        <tr><td>PostgreSQL</td><td>单行写</td><td>3k~8k TPS</td><td>1.2k~3k</td><td>840~2.1k</td><td>WAL / vacuum</td></tr>
+        <tr><td>PostgreSQL</td><td>批量写</td><td>1.5万~4万行/s</td><td>6k~1.5万</td><td>4.2k~10.5k</td><td>WAL / 磁盘</td></tr>
+        <tr><td>Redis（4c8g 单分片）</td><td>GET/SET 非 pipeline</td><td>8万~15万 ops/s</td><td>3万~6万</td><td>2.1万~4.2万</td><td>单线程 / 网络</td></tr>
+        <tr><td>Redis（4c8g 单分片）</td><td>pipeline</td><td>15万~30万</td><td>5万~10万</td><td>3.5万~7万</td><td>网络</td></tr>
+        <tr><td>Redis（4c8g 单分片）</td><td>Lua</td><td>5万~10万</td><td>2万~4万</td><td>1.4万~2.8万</td><td>单线程</td></tr>
+        <tr><td>Kafka</td><td>1KB，acks=1</td><td>30万~80万 msg/s</td><td>10万~30万</td><td>7万~21万</td><td>磁盘 / 网络</td></tr>
+        <tr><td>Kafka</td><td>1KB，acks=all</td><td>15万~40万</td><td>5万~15万</td><td>3.5万~10.5万</td><td>副本同步</td></tr>
+        <tr><td>Kafka</td><td>吞吐</td><td>300~800 MB/s</td><td>150~400</td><td>105~280</td><td>磁盘带宽</td></tr>
+        <tr><td>IoTDB（单节点）</td><td>写入 points</td><td>100万~300万/s</td><td>30万~100万</td><td>21万~70万</td><td>flush / 磁盘</td></tr>
+        <tr><td>IoTDB（3 节点）</td><td>写入 points</td><td>300万~1000万/s</td><td>100万~300万</td><td>70万~210万</td><td>分片 / 网络</td></tr>
+        <tr><td>IoTDB（单节点）</td><td>简单点查</td><td>2万~10万 QPS</td><td>5k~3万</td><td>3.5k~21k</td><td>查询 / compaction</td></tr>
+        <tr><td>MinIO（4 节点）</td><td>4KB 小对象</td><td>3万~10万 ops/s</td><td>1万~4万</td><td>7k~28k</td><td>元数据 / IOPS</td></tr>
+        <tr><td>MinIO（4 节点）</td><td>大对象吞吐</td><td>15~30 GB/s</td><td>8~15</td><td>5.6~10.5</td><td>网络 / 磁盘</td></tr>
+        <tr><td>RocketMQ</td><td>1KB</td><td>20万~50万 msg/s</td><td>8万~20万</td><td>5.6万~14万</td><td>磁盘 / 刷盘</td></tr>
+        <tr><td>RabbitMQ</td><td>1KB</td><td>5万~15万 msg/s</td><td>2万~6万</td><td>1.4万~4.2万</td><td>队列 / CPU</td></tr>
+        <tr><td>ES（单节点）</td><td>索引</td><td>1万~4万 docs/s</td><td>3k~1.5万</td><td>2.1k~10.5k</td><td>磁盘 / merge</td></tr>
+        <tr><td>ES（单节点）</td><td>查询</td><td>2k~2万 QPS</td><td>800~8k</td><td>560~5.6k</td><td>CPU / 堆</td></tr>
+      </tbody>
+    </table>
+
+    <h3>怎么读这张表</h3>
+
+    <ul>
+      <li><strong>理想峰值</strong>是天花板，不是承诺；能看到「还有多少空间」就够了。</li>
+      <li><strong>生产舒适区</strong>是日常规划的主数字；P99 稳定、可长期跑。</li>
+      <li><strong>规划值</strong>等于生产乘 0.7；算实例数时用它，不要用理想值。</li>
+      <li><strong>第一瓶颈</strong>决定你该先看哪个指标；数字到了上限，先查瓶颈，不要盲目升配。</li>
+    </ul>
+
+    <p>如果请求画像与假设不同，按下面这张表做修正——它是整篇里最实用的一张，因为现实里的请求几乎从来不是「1KB、无 TLS、单依赖」：</p>
+
+    <table>
+      <thead>
+        <tr><th>变化</th><th>修正系数</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1KB → 10KB 响应</td><td>×0.3~0.6</td></tr>
+        <tr><td>加 TLS</td><td>×0.5~0.8</td></tr>
+        <tr><td>每请求多 1 个 RPC</td><td>×0.5~0.8</td></tr>
+        <tr><td>缓存命中 90% → 50%</td><td>回源量 ×5</td></tr>
+        <tr><td>Kafka acks=1 → all</td><td>×0.5~0.7</td></tr>
+        <tr><td>单条写 → 批量写</td><td>×3~10</td></tr>
+        <tr><td>keep-alive → 短连接</td><td>×0.5~0.8</td></tr>
+      </tbody>
+    </table>
+
+    <p>修正系数的用法是连乘，而且它们会互相叠加：一个 10KB 响应、带 TLS、多一个 RPC 的接口，乘完只剩原值的两成左右。这就是为什么「照表抄」在实际项目里总是偏乐观。</p>
+
+    <h2>七、Spring Boot 与 Tomcat</h2>
+
+    <h3>先算线程</h3>
+
+    <p>Tomcat 默认 <code>maxThreads=200</code>。这个默认值在很多场景下是够的，但判断「够不够」不能靠感觉，可以用 Little's law 反推：</p>
+
+    <pre><code>需要线程数 ≈ 目标 QPS × P99 RT(秒)</code></pre>
+
+    <p>例：目标 5k QPS，P99 50ms，需要 5000 乘 0.05，也就是 250 个线程。默认 200 会在 4k QPS 左右先排队——<strong>不是 CPU 不够，是线程不够。</strong></p>
+
+    <p>但线程不是越多越好：线程多了，上下文切换、内存、下游连接池都会成为新瓶颈。常见做法是线程数略高于「目标 QPS 乘 P99」，再配合限流，让排队在可控范围内发生，而不是在不可控的地方发生。</p>
+
+    <h3>三档基线</h3>
+
+    <p>格式为「理想 / 生产 / 规划」：</p>
+
+    <table>
+      <thead>
+        <tr><th>规格</th><th>纯 JSON</th><th>+1 Redis</th><th>+1 MySQL 点查</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4c8g</td><td>12k~24k / 5k~9k / 3.5k~6.3k</td><td>8k~15k / 3k~6k / 2.1k~4.2k</td><td>3k~7k / 1.5k~3.5k / 1k~2.5k</td></tr>
+        <tr><td>8c16g</td><td>25k~40k / 10k~18k / 7k~13k</td><td>15k~25k / 6k~11k / 4.2k~7.7k</td><td>6k~12k / 2.5k~5k / 1.8k~3.5k</td></tr>
+        <tr><td>16c32g</td><td>45k~72k / 18k~32k / 13k~22k</td><td>27k~45k / 11k~20k / 7.7k~14k</td><td>11k~22k / 4.5k~9k / 3.2k~6.3k</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>生产规划常用的安全区：单实例 1k~5k QPS。</strong>超过 5k，先确认线程、连接池、下游和 GC 都撑得住；纯缓存或静态接口可以更高。</p>
+
+    <h3>什么在吃 CPU</h3>
+
+    <table>
+      <thead>
+        <tr><th>消耗</th><th>说明</th><th>优化</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>TLS</td><td>握手与加解密，短连接更贵</td><td>会话复用、在网关终止、硬件加速</td></tr>
+        <tr><td>JSON 序列化</td><td>大对象、深嵌套、反射</td><td>精简 DTO、避免重复序列化</td></tr>
+        <tr><td>日志</td><td>同步落盘、全量打印</td><td>异步 appender、采样、控制级别</td></tr>
+        <tr><td>过滤器 / 拦截器</td><td>每个请求都跑</td><td>合并、缓存、跳过静态资源</td></tr>
+        <tr><td>GC</td><td>堆大、对象多、晋升快</td><td>调堆、减少临时对象、选合适收集器</td></tr>
+        <tr><td>下游等待</td><td>线程被占住</td><td>超时、熔断、异步化、连接池</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表里最容易被忽略的是最后一行：下游等待并不消耗 CPU，但它占用线程，于是你会在「CPU 只有 30%」的状态下看到吞吐上不去。这类问题加机器是有用的，但更便宜的做法是先降超时。</p>
+
+    <h3>调优顺序与失败模式</h3>
+
+    <p>顺序很重要：先测 RT 构成，再看线程池排队，再看连接池等待，再看 GC，最后才调 JVM 参数。反过来做，就是在一堆未知里调一个最不确定的旋钮。</p>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>线程池满，CPU 不高</td><td>下游 RT 高，线程被占</td><td>降超时、熔断、异步化、扩容</td></tr>
+        <tr><td>CPU 80% 但 QPS 不涨</td><td>序列化 / GC / 日志</td><td>抓火焰图，优化热点</td></tr>
+        <tr><td>Full GC 频繁</td><td>堆大、对象多、晋升快</td><td>调堆、减少大对象、换收集器</td></tr>
+        <tr><td>连接池等待</td><td>池太小或 DB 慢</td><td>查慢查询、调池、读写分离</td></tr>
+        <tr><td>P99 远高于 P50</td><td>锁、GC、下游抖动</td><td>看分位图与依赖耗时</td></tr>
+      </tbody>
+    </table>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>拿健康检查接口压测。</strong>它不查库、不序列化、不打日志，数字虚高。</li>
+      <li><strong>只压应用不压下游。</strong>应用 1 万 QPS，DB 3 千就崩，容量是 3 千。</li>
+      <li><strong>忽略 keep-alive。</strong>短连接下 TLS 握手会吃掉大量 CPU。</li>
+      <li><strong>把虚拟线程当银弹。</strong>它解决阻塞等待的线程成本，不解决 DB、连接池和下游容量。</li>
+      <li><strong>线程数越大越好。</strong>线程多了，上下文切换和连接池争用反而让 P99 变差。</li>
+    </ul>
+
+    <h2>八、LVS 与 Nginx</h2>
+
+    <h3>LVS</h3>
+
+    <p>LVS 是四层转发，工作在内核，常见 DR 模式。它通常不是瓶颈：</p>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>4c8g 基线</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>HTTP 短请求</td><td>理想 50万~100万 QPS，生产 20万~50万</td></tr>
+        <tr><td>并发连接</td><td>理想 100万~200万，生产 60万~120万</td></tr>
+        <tr><td>新建连接</td><td>10万~30万/s，受 conntrack 与网卡限制</td></tr>
+      </tbody>
+    </table>
+
+    <p>瓶颈依次是：网卡线速、conntrack 表、ARP 与邻居表、CPU 软中断。<strong>4c 之后继续加核，收益很小；先看网卡和内核参数。</strong></p>
+
+    <h3>Nginx</h3>
+
+    <p>Nginx 是七层代理，瓶颈在 CPU（尤其 TLS）和上游 RT。下表格式为「理想 / 生产 / 规划」：</p>
+
+    <table>
+      <thead>
+        <tr><th>规格</th><th>静态 1KB</th><th>反向代理</th><th>TLS 终止</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4c8g</td><td>10万~20万 / 4万~8万 / 2.8万~5.6万</td><td>5万~10万 / 2万~4万 / 1.4万~2.8万</td><td>4万~8万 / 1.5万~3万 / 1.05万~2.1万</td></tr>
+        <tr><td>8c16g</td><td>18万~35万 / 7万~14万 / 5万~10万</td><td>9万~18万 / 3.5万~7万 / 2.5万~5万</td><td>7万~15万 / 2.5万~5.5万 / 1.8万~3.9万</td></tr>
+        <tr><td>16c32g</td><td>30万~60万 / 12万~24万 / 8.4万~16.8万</td><td>15万~30万 / 6万~12万 / 4.2万~8.4万</td><td>12万~25万 / 4万~9万 / 2.8万~6.3万</td></tr>
+      </tbody>
+    </table>
+
+    <p>同一台 8c16g，静态文件能到 7 万到 14 万，TLS 终止只剩 2.5 万到 5.5 万。差的不是机器，是那一次握手。</p>
+
+    <h3>失败模式与误区</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>反代 QPS 上不去</td><td>上游 RT 高</td><td>查上游，不是加 Nginx</td></tr>
+        <tr><td>TLS 握手慢</td><td>短连接、证书链长</td><td>会话复用、OCSP stapling、网关终止</td></tr>
+        <tr><td>502 / 504</td><td>上游超时 / 连接池满</td><td>调 keepalive、超时、上游扩容</td></tr>
+        <tr><td>worker 连接满</td><td>worker_connections 太小</td><td>调大并评估内存</td></tr>
+      </tbody>
+    </table>
+
+    <p>常见误区有三条：</p>
+
+    <ul>
+      <li><strong>只测静态文件。</strong>生产是反代加 TLS，数字会掉一半以上。</li>
+      <li><strong>忽略 upstream keep-alive。</strong>每次新建连接，端口和握手成本都会上升。</li>
+      <li><strong>以为 Nginx 能无限扩。</strong>它是无状态的，但上游和带宽有上限。</li>
+    </ul>
+
+    <h2>九、MySQL</h2>
+
+    <h3>瓶颈在哪</h3>
+
+    <p>MySQL 的读路径看 buffer pool，写路径看 redo、fsync 与锁。两条路径的成本结构完全不同：</p>
+
+    <pre><code>点查:内存命中 → buffer pool → 索引 → 回表
+写入:redo log → binlog → 刷盘 → 副本同步</code></pre>
+
+    <p>一台 8c16g 的 MySQL，读通常先于写到顶；写入的 TPS 远低于读 QPS，因为每次 commit 都有 fsync 成本。如果再开 binlog、半同步、双 1 配置，写入还会再降一档——这就是为什么「读能扛两万，写只有几千」是常态而不是异常。</p>
+
+    <h3>三档基线</h3>
+
+    <p>格式为「理想 / 生产 / 规划」：</p>
+
+    <table>
+      <thead>
+        <tr><th>规格</th><th>主键点查</th><th>单行写</th><th>批量写</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4c8g</td><td>1万~2.5万 / 4k~1万 / 2.8k~7k</td><td>2.5k~6k / 1k~2.5k / 700~1.75k</td><td>1万~2.5万行 / 4k~1万 / 2.8k~7k</td></tr>
+        <tr><td>8c16g</td><td>2万~5万 / 8k~2万 / 5.6k~14k</td><td>5k~1.2万 / 2k~5k / 1.4k~3.5k</td><td>2万~5万行 / 8k~2万 / 5.6k~14k</td></tr>
+        <tr><td>16c32g</td><td>3.5万~9万 / 1.4万~3.5万 / 9.8k~24.5k</td><td>9k~2万 / 3.5k~9k / 2.45k~6.3k</td><td>3.5万~9万行 / 1.4万~3.5万 / 9.8k~24.5k</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>读多写少的系统，读副本可以线性扩；写路径最终受单主限制。</strong>单表写入到 5k TPS 左右，就该考虑分库分表、异步化或批量合并。这个数字不是天花板，而是「再往上调优的边际收益开始低于改架构」的分界线。</p>
+
+    <h3>读写扩展路径</h3>
+
+    <pre><code>读多 → 加从库 / 缓存 / 读写分离
+写多 → 批量 / 异步 / 分库分表
+单表大 → 归档 / 分区 / 分片
+热点行 → 拆库存 / 排队 / 合并请求</code></pre>
+
+    <p>连接池方面：每个应用实例 10~30 个连接是常见起点；数据库总连接数控制在 500~2000，超过后上下文切换和内存开销会反噬。连接池不是越大越好，这一点和应用线程池的规律完全一致。</p>
+
+    <h3>失败模式与误区</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>主从延迟</td><td>大事务、无主键、批量写</td><td>拆小事务、并行复制、关键读走主</td></tr>
+        <tr><td>锁等待</td><td>长事务、缺索引、热点行</td><td>查 <code>INNODB_TRX</code>、优化 SQL、拆热点</td></tr>
+        <tr><td>连接打满</td><td>池太大 / 泄漏 / 慢查询</td><td>查连接来源、降超时、限流</td></tr>
+        <tr><td>抖动</td><td>checkpoint、刷脏、备份</td><td>调刷盘、错峰备份、看 IO</td></tr>
+      </tbody>
+    </table>
+
+    <p>四条误区：</p>
+
+    <ul>
+      <li><strong>拿压测工具的零思考时间当生产。</strong>真实请求有网络、有业务逻辑，RT 高得多。</li>
+      <li><strong>buffer pool 冷启动就压。</strong>前几分钟的数字不代表稳态。</li>
+      <li><strong>忽略 binlog 与半同步。</strong>开与不开，写入 TPS 能差一倍。</li>
+      <li><strong>只看 QPS 不看锁。</strong>高并发下的行锁等待，会让 QPS 突然腰斩。</li>
+    </ul>
+
+    <h2>十、PostgreSQL</h2>
+
+    <h3>与 MySQL 的结构差异</h3>
+
+    <p>PG 是堆表加独立索引，更新会产生新版本，由 autovacuum 回收；连接是进程模型，单连接成本高，生产通常要 PgBouncer。WAL 是写入与复制的主线。这三件事决定了它的容量曲线和 MySQL 长得不一样：</p>
+
+    <pre><code>写入:WAL → 共享缓冲区 → checkpoint → 刷盘
+更新:新版本 → 旧版本等待 vacuum → 表膨胀
+连接:每个连接一个进程 → 必须池化</code></pre>
+
+    <h3>三档基线</h3>
+
+    <p>格式为「理想 / 生产 / 规划」：</p>
+
+    <table>
+      <thead>
+        <tr><th>规格</th><th>主键点查</th><th>单行写</th><th>批量写</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4c8g</td><td>1.2万~3万 / 5k~1.2万 / 3.5k~8.4k</td><td>1.5k~4k / 600~1.5k / 420~1.05k</td><td>7.5k~2万行 / 3k~7.5k / 2.1k~5.25k</td></tr>
+        <tr><td>8c16g</td><td>2.5万~6万 / 1万~2.5万 / 7k~17.5k</td><td>3k~8k / 1.2k~3k / 840~2.1k</td><td>1.5万~4万行 / 6k~1.5万 / 4.2k~10.5k</td></tr>
+        <tr><td>16c32g</td><td>4.5万~10万 / 1.8万~4.5万 / 12.6k~31.5k</td><td>5.5k~14k / 2.2k~5.5k / 1.54k~3.85k</td><td>2.7万~7万行 / 1.1万~2.7万 / 7.7k~18.9k</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>PG 的优势不在简单点查的数字，而在复杂查询、并行查询、JSONB 与 GIN、地理能力、扩展能力。</strong>拿一个简单点查的压测数字去判断「谁更强」，结论会失真——因为你测的那一维恰好不是它的强项，也不是大多数复杂业务真正吃力的地方。</p>
+
+    <h3>连接与 vacuum</h3>
+
+    <ul>
+      <li><strong>连接是进程。</strong>直接连几百个连接，内存和上下文切换就上来了；生产用 PgBouncer，事务级池化。</li>
+      <li><strong>长事务阻塞 vacuum。</strong>一个长事务会让旧版本无法回收，表膨胀、查询变慢。</li>
+      <li><strong>autovacuum 要调。</strong>大表、高更新表，默认参数往往不够；监控 <code>n_dead_tup</code> 与表膨胀。</li>
+      <li><strong>checkpoint 会抖。</strong>WAL 刷盘与 checkpoint 重叠时，RT 会尖刺；调 <code>checkpoint_completion_target</code> 与 WAL 大小。</li>
+    </ul>
+
+    <p>这四条都不是「性能参数」，而是「运维习惯」。PG 的容量能不能兑现，很大程度上取决于这几件事有没有人持续盯着——它不像点查那样可以靠加内存解决。</p>
+
+    <h3>失败模式与误区</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>连接数打满</td><td>直连、池太大、长事务</td><td>PgBouncer、降连接、查空闲事务</td></tr>
+        <tr><td>表膨胀</td><td>vacuum 跟不上</td><td>调 autovacuum、拆大事务、定期维护</td></tr>
+        <tr><td>写入抖动</td><td>checkpoint / WAL</td><td>调 checkpoint、扩 IO、错峰</td></tr>
+        <tr><td>查询突然慢</td><td>统计信息过期 / 执行计划变化</td><td>ANALYZE、看执行计划、固定计划</td></tr>
+      </tbody>
+    </table>
+
+    <p>四条误区：</p>
+
+    <ul>
+      <li><strong>不上连接池直接压。</strong>测出来的是进程切换成本，不是数据库能力。</li>
+      <li><strong>拿 OLTP 数字套分析查询。</strong>复杂查询的瓶颈是 CPU、内存、并行度，不是点查 QPS。</li>
+      <li><strong>忽略 vacuum。</strong>更新密集的表，不调 vacuum 迟早膨胀。</li>
+      <li><strong>以为 PG 一定比 MySQL 快。</strong>两者差距远小于索引、SQL、连接池、参数带来的差距。</li>
+    </ul>
+
+    <h2>十一、MySQL 与 PostgreSQL 怎么选</h2>
+
+    <h3>机制对比</h3>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>MySQL 8.x</th><th>PostgreSQL 16/17</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>存储 / 索引</td><td>InnoDB 聚簇索引，二级索引带主键回表</td><td>堆表 + 独立索引，visibility map</td></tr>
+        <tr><td>并发模型</td><td>线程，连接成本较低</td><td>进程，连接较重，生产要 PgBouncer</td></tr>
+        <tr><td>MVCC</td><td>undo log + purge</td><td>堆内多版本 + autovacuum</td></tr>
+        <tr><td>复制</td><td>binlog ROW、半同步，读写分离生态成熟</td><td>WAL 流复制 + 逻辑复制</td></tr>
+        <tr><td>复杂查询</td><td>窗口、CTE 可用，优化器相对弱</td><td>优化器强、并行查询、扩展丰富</td></tr>
+        <tr><td>JSON / 地理 / 全文</td><td>JSON 可用，地理能力弱</td><td>JSONB、GIN、地理、全文强</td></tr>
+        <tr><td>点查</td><td>聚簇索引，主键点查极快</td><td>堆表 + 索引回表，同样很快</td></tr>
+        <tr><td>写密集</td><td>简单主键写略优</td><td>频繁更新有 bloat 与 vacuum 压力</td></tr>
+        <tr><td>运维</td><td>国内生态、云厂商、工具链成熟</td><td>云上成熟，但连接与 vacuum 更吃经验</td></tr>
+      </tbody>
+    </table>
+
+    <h3>数字对比（8c16g）</h3>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>MySQL</th><th>PostgreSQL</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>主键点查（理想 / 生产）</td><td>2万~5万 / 8k~2万</td><td>2.5万~6万 / 1万~2.5万</td></tr>
+        <tr><td>单行写（理想 / 生产）</td><td>5k~1.2万 / 2k~5k</td><td>3k~8k / 1.2k~3k</td></tr>
+        <tr><td>批量写（理想 / 生产）</td><td>2万~5万行 / 8k~2万</td><td>1.5万~4万行 / 6k~1.5万</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>数字差异小于调优差异。</strong>不要用这张表选型，用查询形态、团队经验、生态与运维成本选。一个没调优好的库，输给调优好的另一家，差距远大于这两张表里的一两成。</p>
+
+    <h3>选型判据</h3>
+
+    <pre><code>点查为主、写密集、团队 MySQL 经验强、云厂商托管成熟 → MySQL
+复杂查询/报表混合、JSON/地理/全文、扩展与并行 → PostgreSQL
+高连接数 → MySQL 连接更轻;PG 必须上 PgBouncer
+频繁大范围更新 → PG 要接受 vacuum/bloat;MySQL 看 purge/undo
+强依赖特定扩展(如 PostGIS、向量检索、逻辑复制) → PostgreSQL</code></pre>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>「PG 更主流，所以一定更快」。</strong>主流是生态判断，不是性能判断；简单点查场景里聚簇索引很有优势。</li>
+      <li><strong>「MySQL 更简单，所以不用调」。</strong>大表、长事务、半同步、连接池，样样都要调。</li>
+      <li><strong>只看压测数字不看查询。</strong>你的业务是点查、范围查、聚合还是写入，结论完全不同。</li>
+      <li><strong>忽略团队。</strong>团队不熟的数据库，故障时的恢复速度可能比性能差距更致命。</li>
+    </ul>
+
+    <h2>十二、Redis</h2>
+
+    <h3>单线程意味着什么</h3>
+
+    <p>Redis 的命令执行是单线程（网络 IO 与后台线程另算），所以它的容量公式极其简单：</p>
+
+    <pre><code>单分片 QPS ≈ 1 / 单命令执行时间</code></pre>
+
+    <p>GET 与 SET 是微秒级，理论能到 10 万以上；但网络往返、序列化、大 key、Lua 脚本会把它拉下来。<strong>加核只改善网络与后台任务，不提升命令执行。</strong>这是它和另外几个组件最本质的区别：别的组件加核至少还有一点线性，它几乎没有。</p>
+
+    <h3>三档基线（单分片）</h3>
+
+    <p>格式为「理想 / 生产 / 规划」：</p>
+
+    <table>
+      <thead>
+        <tr><th>规格</th><th>GET/SET 非 pipeline</th><th>pipeline</th><th>Lua</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4c8g</td><td>8万~15万 / 3万~6万 / 2.1万~4.2万</td><td>15万~30万 / 5万~10万 / 3.5万~7万</td><td>5万~10万 / 2万~4万 / 1.4万~2.8万</td></tr>
+        <tr><td>8c16g</td><td>9万~18万 / 3.5万~7万 / 2.45万~4.9万</td><td>17万~35万 / 6万~12万 / 4.2万~8.4万</td><td>6万~12万 / 2.5万~5万 / 1.75万~3.5万</td></tr>
+        <tr><td>16c32g</td><td>10万~20万 / 4万~8万 / 2.8万~5.6万</td><td>20万~40万 / 7万~14万 / 4.9万~9.8万</td><td>7万~14万 / 3万~6万 / 2.1万~4.2万</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Redis 的扩展路径是集群分片，不是升配。</strong>单分片 3 万~6 万 ops/s 的生产区间，已经能覆盖大多数业务；再高就拆 key。</p>
+
+    <h3>大 key 与热 key</h3>
+
+    <table>
+      <thead>
+        <tr><th>问题</th><th>判据</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>大 key</td><td>单 value 超过 10KB，或集合元素超过 1 万</td><td>拆分、压缩、只存必要字段</td></tr>
+        <tr><td>热 key</td><td>单 key QPS 占分片 30% 以上</td><td>本地缓存、多副本、key 打散</td></tr>
+        <tr><td>慢命令</td><td>全量扫描命令、大集合成员读取、复杂 Lua</td><td>用游标命令、限制返回、拆分脚本</td></tr>
+      </tbody>
+    </table>
+
+    <p>大 key 的危害不只是慢：删除、迁移、持久化 fork 都会卡。热 key 的危害是单分片打满，加从库也只能分担读。这两类问题的共同点是——它们在平均指标上完全看不出来，只在某个分片的曲线上留一道尖刺。</p>
+
+    <h3>失败模式与误区</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>单分片 CPU 100%</td><td>热 key、大 key、Lua</td><td>拆 key、限流、分片</td></tr>
+        <tr><td>内存淘汰</td><td>maxmemory 太小、数据无 TTL</td><td>设 TTL、扩容、冷热分离</td></tr>
+        <tr><td>fork 卡顿</td><td>RDB 或 AOF rewrite</td><td>控制实例大小、错峰、关持久化换可用性</td></tr>
+        <tr><td>主从延迟</td><td>大事务、大 key</td><td>拆 key、监控延迟、关键读走主</td></tr>
+      </tbody>
+    </table>
+
+    <p>四条误区：</p>
+
+    <ul>
+      <li><strong>用 16 字节 value 压出 15 万，就以为生产能扛 15 万。</strong>生产 value 往往几百字节到几 KB。</li>
+      <li><strong>把 pipeline 数字当单请求能力。</strong>pipeline 是把多个命令打包，不能直接换算成业务 QPS。</li>
+      <li><strong>忽略持久化。</strong>开 AOF everysec、RDB fork，延迟和吞吐都会变。</li>
+      <li><strong>以为集群一定线性。</strong>分片能扩，但跨分片操作、热点 key、代理层都会打折。</li>
+    </ul>
+
+    <h2>十三、Kafka</h2>
+
+    <h3>一条消息的成本</h3>
+
+    <p>Kafka 写入不是「来一条写一条」，而是一条流水线：</p>
+
+    <pre><code>生产者批量 → broker 页缓存 → 分区日志追加 → 副本同步 → 刷盘</code></pre>
+
+    <p>所以单 broker 吞吐强依赖：消息大小、批量、压缩、acks、副本数、磁盘、分区数。这几个参数里，只有前两个属于应用侧能调的，后几个属于平台侧——这是 Kafka 容量讨论经常鸡同鸭讲的原因。</p>
+
+    <table>
+      <thead>
+        <tr><th>参数</th><th>影响</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>acks=1</td><td>只等 leader，吞吐高，故障时可能丢</td></tr>
+        <tr><td>acks=all</td><td>等 ISR 全部确认，吞吐降 30%~50%</td></tr>
+        <tr><td>批量 / linger</td><td>批量越大，吞吐越高，延迟越大</td></tr>
+        <tr><td>压缩</td><td>省带宽与磁盘，耗 CPU；文本压缩比高</td></tr>
+        <tr><td>副本数</td><td>3 副本写入放大 3 倍，跨 AZ 更贵</td></tr>
+        <tr><td>分区数</td><td>决定并行度，过多增加协调与 rebalance 成本</td></tr>
+      </tbody>
+    </table>
+
+    <h3>三档基线（单 broker）</h3>
+
+    <p>格式为「理想 / 生产 / 规划」：</p>
+
+    <table>
+      <thead>
+        <tr><th>规格</th><th>1KB，acks=1</th><th>1KB，acks=all</th><th>吞吐</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4c8g</td><td>15万~40万 msg/s / 5万~15万 / 3.5万~10.5万</td><td>8万~20万 / 2.5万~8万 / 1.75万~5.6万</td><td>150~400 MB/s / 75~200 / 52~140</td></tr>
+        <tr><td>8c16g</td><td>30万~80万 / 10万~30万 / 7万~21万</td><td>15万~40万 / 5万~15万 / 3.5万~10.5万</td><td>300~800 MB/s / 150~400 / 105~280</td></tr>
+        <tr><td>16c32g</td><td>50万~140万 / 18万~50万 / 12.6万~35万</td><td>25万~70万 / 9万~27万 / 6.3万~18.9万</td><td>500~1200 MB/s / 250~600 / 175~420</td></tr>
+      </tbody>
+    </table>
+
+    <p>10GbE 线速约 1.25GB/s，16c 那一档的 1200MB/s 已经接近网卡上限——也就是说，再往上加核，瓶颈不在 CPU 了。</p>
+
+    <h3>集群怎么估</h3>
+
+    <pre><code>集群写入 ≈ 单 broker 生产值 × broker 数 × 0.8~0.9</code></pre>
+
+    <p>0.8~0.9 是副本同步、协调、分区倾斜的折损。三副本、跨 AZ 时，再按网络与延迟打折。</p>
+
+    <p>分区数按「单分区 1万~5万 msg/s」估，不要为了并行度无限加分区：分区多了，rebalance、文件句柄、元数据都会变重。</p>
+
+    <h3>失败模式与误区</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>写入变慢</td><td>磁盘满、IO 饱和、ISR 收缩</td><td>查磁盘、扩 broker、降副本压力</td></tr>
+        <tr><td>消费 lag</td><td>消费者不足、处理慢、分区倾斜</td><td>加消费者、加分区、优化处理</td></tr>
+        <tr><td>rebalance 风暴</td><td>消费者频繁上下线、超时</td><td>调 session 与 timeout、滚动发布</td></tr>
+        <tr><td>磁盘写满</td><td>保留策略太长、流量突增</td><td>调 retention、压缩、扩容</td></tr>
+      </tbody>
+    </table>
+
+    <p>四条误区：</p>
+
+    <ul>
+      <li><strong>拿生产者的 send 速率当 broker 写入能力。</strong>批量大时，生产者数字会虚高。</li>
+      <li><strong>用 100 字节消息测，再用 10KB 消息上生产。</strong>吞吐会掉一个数量级。</li>
+      <li><strong>acks=0 的数字当可靠写入。</strong>那是「发出去就算」，不是「写成功」。</li>
+      <li><strong>忽略页缓存。</strong>刚启动或缓存冷时，数字会低很多。</li>
+    </ul>
+
+    <h2>十四、IoTDB</h2>
+
+    <h3>为什么写入能到百万级</h3>
+
+    <p>IoTDB 是时序数据库，写入路径是批量、列式、追加：</p>
+
+    <pre><code>设备批量写入 → 内存表 → 刷盘 → 压缩 → 合并</code></pre>
+
+    <p>它不需要像 OLTP 那样逐条事务、逐条索引、逐条 fsync。批量 100~1000 个点、schema 预定义、aligned 序列时，单节点百万点每秒是公开资料里的经验区间常客。</p>
+
+    <h3>三档基线</h3>
+
+    <p>格式为「理想 / 生产 / 规划」：</p>
+
+    <table>
+      <thead>
+        <tr><th>规格</th><th>写入 points/s</th><th>简单点查 QPS</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4c8g</td><td>50万~150万 / 15万~50万 / 10.5万~35万</td><td>1万~5万 / 3k~1.5万 / 2.1k~10.5k</td></tr>
+        <tr><td>8c16g</td><td>100万~300万 / 30万~100万 / 21万~70万</td><td>2万~10万 / 5k~3万 / 3.5k~21k</td></tr>
+        <tr><td>16c32g</td><td>180万~540万 / 55万~180万 / 38.5万~126万</td><td>3.5万~18万 / 9k~5.4万 / 6.3k~37.8k</td></tr>
+        <tr><td>3 节点（8c16g）</td><td>300万~1000万 / 100万~300万 / 70万~210万</td><td>视查询而定</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>写入与查询必须分开看。</strong>一边跑大批量写、一边跑大范围聚合，两边都会掉。</p>
+
+    <h3>前提与失败模式</h3>
+
+    <p>百万点每秒不是一个操作系统的默认能力，它有一组前提：</p>
+
+    <pre><code>批量 100~1000 点/次
+schema 预定义,避免动态建序列
+aligned 序列,减少重复时间戳
+刷盘策略按可靠性取舍
+不同时跑大查询/compaction</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>写入掉到十万级</td><td>逐条写、动态 schema、小批量</td><td>改批量、预定义 schema</td></tr>
+        <tr><td>查询慢</td><td>时间范围大、聚合多、未降采样</td><td>限范围、预聚合、降采样</td></tr>
+        <tr><td>compaction 堆积</td><td>写入太快、文件太多</td><td>调合并策略、扩容、错峰</td></tr>
+        <tr><td>序列爆炸</td><td>设备标签组合过多</td><td>控制 tag 基数、建模</td></tr>
+      </tbody>
+    </table>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>用 OLTP 的逐条写方式压 IoTDB。</strong>测出来的是接口开销，不是存储能力。</li>
+      <li><strong>不预定义 schema。</strong>动态建序列会锁元数据，写入掉一个数量级。</li>
+      <li><strong>只看写入不看查询。</strong>生产是读写混合，查询反压会拖垮写入。</li>
+      <li><strong>忽略 compaction。</strong>长期写入不调合并，文件和读放大都会失控。</li>
+    </ul>
+
+    <h2>十五、MinIO</h2>
+
+    <h3>小对象与大对象是两回事</h3>
+
+    <table>
+      <thead>
+        <tr><th>类型</th><th>瓶颈</th><th>指标</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>小对象（4KB）</td><td>元数据、IOPS、纠删码</td><td>ops/s</td></tr>
+        <tr><td>大对象（100MB 以上）</td><td>网络、磁盘带宽</td><td>GB/s</td></tr>
+      </tbody>
+    </table>
+
+    <p>小对象不是「小一点的大对象」，它走的是完全不同的瓶颈。用大文件压测的结果去推小文件 QPS，会高估 10 倍以上——因为前者几乎不碰元数据。</p>
+
+    <h3>基线</h3>
+
+    <p>条件是 4 节点，每节点 8c16g 加 4 块 NVMe：</p>
+
+    <table>
+      <thead>
+        <tr><th>指标</th><th>理想</th><th>生产</th><th>规划</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4KB 小对象</td><td>3万~10万 ops/s</td><td>1万~4万</td><td>7k~28k</td></tr>
+        <tr><td>大对象吞吐</td><td>15~30 GB/s</td><td>8~15</td><td>5.6~10.5</td></tr>
+        <tr><td>单节点 4KB</td><td>5k~2万 ops/s</td><td>2k~8k</td><td>1.4k~5.6k</td></tr>
+      </tbody>
+    </table>
+
+    <p>16c32g 节点按 1.5~1.8 倍估；纠删码、副本、加密都会打折。</p>
+
+    <h3>失败模式与误区</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th><th>处理</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>小对象 QPS 上不去</td><td>元数据、IOPS、纠删码</td><td>合并小文件、加节点、调纠删码参数</td></tr>
+        <tr><td>大对象带宽不足</td><td>网络、磁盘</td><td>加节点、万兆或 25GbE、并行上传</td></tr>
+        <tr><td>重建慢</td><td>单盘容量大、纠删码参数</td><td>控制盘容量、调参数、错峰</td></tr>
+        <tr><td>列表操作慢</td><td>对象数太多、前缀设计差</td><td>分前缀、避免全量列举</td></tr>
+      </tbody>
+    </table>
+
+    <p>四条误区：</p>
+
+    <ul>
+      <li><strong>用大文件测小对象。</strong>结论会高估一个数量级。</li>
+      <li><strong>忽略纠删码开销。</strong>省空间，但写放大和重建成本更高。</li>
+      <li><strong>单节点当生产。</strong>单节点没有冗余，故障即不可用。</li>
+      <li><strong>把对象存储当文件系统。</strong>随机写、改名、目录遍历都不是它的强项。</li>
+    </ul>
+
+    <h2>十六、RocketMQ / RabbitMQ / Elasticsearch</h2>
+
+    <h3>简表（8c16g）</h3>
+
+    <table>
+      <thead>
+        <tr><th>组件</th><th>指标</th><th>理想</th><th>生产</th><th>规划</th><th>第一瓶颈</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>RocketMQ</td><td>1KB msg/s</td><td>20万~50万</td><td>8万~20万</td><td>5.6万~14万</td><td>磁盘 / 刷盘</td></tr>
+        <tr><td>RabbitMQ</td><td>1KB msg/s</td><td>5万~15万</td><td>2万~6万</td><td>1.4万~4.2万</td><td>队列 / CPU</td></tr>
+        <tr><td>Elasticsearch</td><td>索引 docs/s</td><td>1万~4万</td><td>3k~1.5万</td><td>2.1k~10.5k</td><td>磁盘 / merge</td></tr>
+        <tr><td>Elasticsearch</td><td>查询 QPS</td><td>2k~2万</td><td>800~8k</td><td>560~5.6k</td><td>CPU / 堆</td></tr>
+      </tbody>
+    </table>
+
+    <h3>各自的第一瓶颈</h3>
+
+    <ul>
+      <li><strong>RocketMQ</strong>：顺序写加刷盘。同步刷盘、主从同步、消息堆积都会显著降吞吐；批量发送能拉高。</li>
+      <li><strong>RabbitMQ</strong>：队列与调度。队列多、消息小、ack 频繁时 CPU 先满；镜像队列会放大写。</li>
+      <li><strong>Elasticsearch</strong>：索引 merge 与查询堆。写入看 refresh 与 merge，查询看堆与分片数；深分页和聚合很贵。</li>
+    </ul>
+
+    <p>三者都别用「理想值」做容量申请；生产按 30%~50% 折损。</p>
+
+    <h2>十七、端到端算例</h2>
+
+    <p>前面每一层单独看都有数字，但真实的工作是「把它们串起来，算出要买几台机器」。下面走一遍完整链路。</p>
+
+    <h3>业务假设</h3>
+
+    <pre><code>DAU 1000 万,人均 20 次请求/天,页面放大 1.5
+日请求 3 亿 → 日均 3472 QPS → 峰值系数 5 → 峰值 1.74 万 QPS
+每次请求:1 次 Redis + 1 次 MySQL 读,200B 响应
+缓存命中率 90%
+P99 目标 200ms</code></pre>
+
+    <h3>逐层计算</h3>
+
+    <table>
+      <thead>
+        <tr><th>层</th><th>需求</th><th>单机规划值</th><th>实例数</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Nginx</td><td>1.74 万 QPS</td><td>5 万（反代）</td><td>1 台，按 HA 上 2 台</td></tr>
+        <tr><td>Spring Boot</td><td>1.74 万 QPS</td><td>3.5k（+1 Redis，+1 MySQL）</td><td>6 台</td></tr>
+        <tr><td>Redis</td><td>1.74 万 ops/s</td><td>3 万 / 分片</td><td>1 分片 + 1 从</td></tr>
+        <tr><td>MySQL</td><td>1740 QPS（命中 90%）</td><td>8k</td><td>1 主 + 1 从</td></tr>
+        <tr><td>Kafka（若异步）</td><td>1.74 万 msg/s</td><td>7 万 / broker</td><td>1 台够，但 HA 至少 3 broker</td></tr>
+      </tbody>
+    </table>
+
+    <p>应用那一格的计算是：17400 除以 3500 等于 5，再加 1 台冗余，共 6 台。注意这里的 3500 是「带一次 Redis 加一次 MySQL 点查」的规划值，不是纯 JSON 的 7k 到 13k——选错那一格，机器数会差一半。</p>
+
+    <h3>如果缓存命中率降到 50%</h3>
+
+    <pre><code>MySQL 读 = 1.74万 × 50% = 8700 QPS</code></pre>
+
+    <p>8k 的单机规划值已经不够，需要至少做一件事：</p>
+
+    <ul>
+      <li>加缓存或提升命中率；或</li>
+      <li>1 主 + 2 从，读流量分摊；或</li>
+      <li>应用层本地缓存加请求合并。</li>
+    </ul>
+
+    <p><strong>缓存命中率是容量的乘数，不是优化项。</strong>90% 降到 50%，回源量乘 5。上面这套算例里，命中率只差一个数字，MySQL 就要从 1 主 1 从变成 1 主 2 从——而这次扩容的触发点，根本不是流量涨了。</p>
+
+    <h3>这个例子想说明什么</h3>
+
+    <ol>
+      <li>每一层的除数不同：接入看 QPS，应用看单机规划，DB 看命中后的回源。</li>
+      <li>小系统常常是「HA 最小值」在决定实例数，不是容量：1.74 万 QPS 本来 5 台够，但为了挂一台不掉，要 6 台。</li>
+      <li>缓存命中率、峰值系数、放大系数，任何一个估错，结论都会偏一倍以上。</li>
+    </ol>
+
+    <h2>十八、生产折损、冗余与故障域</h2>
+
+    <h3>折损系数</h3>
+
+    <p>理想值到生产值之间有一道固定的折损。它不是偶然的，而是生产环境必开的那些东西造成的：</p>
+
+    <table>
+      <thead>
+        <tr><th>组件</th><th>生产 / 理想</th><th>主要折损</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Spring Boot</td><td>0.3~0.5</td><td>TLS、日志、鉴权、GC、下游</td></tr>
+        <tr><td>Nginx</td><td>0.4~0.6</td><td>TLS、gzip、上游 RT</td></tr>
+        <tr><td>MySQL</td><td>0.3~0.5</td><td>binlog、半同步、锁、冷缓存</td></tr>
+        <tr><td>PostgreSQL</td><td>0.3~0.5</td><td>WAL、vacuum、连接、checkpoint</td></tr>
+        <tr><td>Redis</td><td>0.4~0.6</td><td>持久化、大 key、网络</td></tr>
+        <tr><td>Kafka</td><td>0.4~0.6</td><td>副本、acks、批量不足</td></tr>
+        <tr><td>IoTDB</td><td>0.3~0.5</td><td>compaction、查询混跑</td></tr>
+        <tr><td>MinIO</td><td>0.5~0.7</td><td>纠删码、小对象、重建</td></tr>
+      </tbody>
+    </table>
+
+    <h3>实例数公式</h3>
+
+    <pre><code>单机规划值 = 生产舒适区 × 0.7
+实例数 = ceil(峰值 QPS / 单机规划值) + N+1</code></pre>
+
+    <p>如果跨 AZ，再加一条约束：</p>
+
+    <pre><code>单 AZ 容量 ≥ 峰值 × 1.2</code></pre>
+
+    <p>这条约束的意思是，保证一个 AZ 挂掉之后，剩余 AZ 仍能承接。它经常比容量本身更早触发扩容，因为两 AZ 各一半时，挂掉一个就只剩 50%。</p>
+
+    <h3>故障域</h3>
+
+    <table>
+      <thead>
+        <tr><th>故障</th><th>容量影响</th><th>要确认什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>应用挂 1 台</td><td>1/N</td><td>是否有 N+1，注册中心摘除是否及时</td></tr>
+        <tr><td>单 AZ 挂</td><td>50% 或 1/3</td><td>剩余 AZ 是否能承载峰值</td></tr>
+        <tr><td>MySQL 主挂</td><td>切换期间不可写</td><td>切换时间、半同步、数据一致性</td></tr>
+        <tr><td>Redis 主挂</td><td>短暂读失败</td><td>哨兵或集群切换、客户端重试</td></tr>
+        <tr><td>Kafka 挂 1 broker</td><td>副本重分配，吞吐下降</td><td>分区副本分布、ISR</td></tr>
+        <tr><td>MinIO 挂 1 节点</td><td>纠删码降级，重建中性能下降</td><td>纠删码参数、重建窗口</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表的用法是：<strong>在规划阶段就把每一行问一遍，而不是在故障当天才发现。</strong></p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li><strong>只按平均流量规划。</strong>峰值是平均的 3~10 倍。</li>
+      <li><strong>忘记发布损耗。</strong>滚动发布时，一部分实例不可用。</li>
+      <li><strong>忘记故障场景。</strong>单副本、单 AZ、单 broker，容量都要打折。</li>
+      <li><strong>把 N+1 当容量。</strong>N+1 是可用性，不是性能余量。</li>
+    </ul>
+
+    <h2>十九、压测校准：把别人的数字变成你的</h2>
+
+    <p>这一节是全文最重要的部分。前面所有的表都只是假设；只有压测能给出你系统的数字。</p>
+
+    <h3>六个「同」</h3>
+
+    <p>压测环境必须与生产同：</p>
+
+    <pre><code>同请求体大小      1KB 就是 1KB,不能拿 health 接口代替
+同读写比例        9:1 就是 9:1
+同缓存命中率      90% 就是 90%,不能压空缓存
+同依赖数量        该调 Redis 就调,该调 DB 就调
+同 TLS/日志/监控  生产开的,压测也要开
+同数据规模/副本   buffer pool 命中、副本同步不能省</code></pre>
+
+    <p>少一个「同」，数字就不能用。原因很直接：这些变量每一个都对应一个折损系数，缺一项，你测出来的就是另一个系统的数字。</p>
+
+    <h3>三点法</h3>
+
+    <pre><code>70% 目标流量 → 看是否稳定
+100% 目标流量 → 看 P99/错误率/资源
+120% 目标流量 → 找拐点与崩溃点</code></pre>
+
+    <p>每档至少跑 10~15 分钟，避开 JIT 预热与缓存冷启动；记录 QPS、P50/P95/P99、错误率、CPU、GC、连接池、磁盘 await、下游 RT。</p>
+
+    <h3>每次变更都要重测</h3>
+
+    <p>以下任一变化，容量数字作废：</p>
+
+    <ul>
+      <li>代码、框架、序列化方式变化；</li>
+      <li>SQL、索引、表结构变化；</li>
+      <li>缓存策略或命中率变化；</li>
+      <li>下游服务或副本配置变化；</li>
+      <li>数据量增长一个数量级；</li>
+      <li>JVM、容器、内核参数变化；</li>
+      <li>中间件版本升级。</li>
+    </ul>
+
+    <p>这一条听起来像洁癖，实际是「容量数字有保质期」的意思。一份三年前的压测报告，即使硬件没动，也很可能已经不成立。</p>
+
+    <h3>压测记录模板</h3>
+
+    <table>
+      <thead>
+        <tr><th>项</th><th>内容</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>目标</td><td>容量 / 扩展性 / 延迟 / 稳定性（只选一个）</td></tr>
+        <tr><td>环境</td><td>规格、版本、网络、副本、数据量</td></tr>
+        <tr><td>负载</td><td>请求体、读写比、依赖、缓存命中、TLS</td></tr>
+        <tr><td>施压</td><td>工具、并发、持续时间、是否多机</td></tr>
+        <tr><td>结果</td><td>QPS、P50/P99、错误率、CPU、GC、IO、下游</td></tr>
+        <tr><td>拐点</td><td>在哪个 QPS 或并发开始非线性</td></tr>
+        <tr><td>结论</td><td>单机规划值、瓶颈、下一步</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>报告里必须有一句：「本结论只适用于上述环境与负载。」</strong>没有这句话的容量结论，默认不可复用。</p>
+
+    <h2>二十、扩展性决策表</h2>
+
+    <p>把前面所有内容压成一张可以当场查的表。它的用法是：先找到症状那一行，再确认「先确认」那一列，最后才动手——而「不该做什么」这一列，往往比「该做什么」更值钱：</p>
+
+    <table>
+      <thead>
+        <tr><th>症状</th><th>先确认</th><th>该做什么</th><th>不该做什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>应用 CPU 80% 以上</td><td>是否无状态</td><td>水平扩实例</td><td>盲目加线程</td></tr>
+        <tr><td>应用 RT 高、CPU 低</td><td>下游 / 锁 / GC</td><td>查依赖、异步化、熔断</td><td>加机器</td></tr>
+        <tr><td>线程池排队</td><td>下游 RT、池大小</td><td>降超时、扩容、异步</td><td>只调大线程数</td></tr>
+        <tr><td>MySQL 读满</td><td>索引、缓存命中</td><td>加从库、缓存、读写分离</td><td>直接分库分表</td></tr>
+        <tr><td>MySQL 写满</td><td>事务大小、批量</td><td>批量、异步、分片</td><td>只加从库</td></tr>
+        <tr><td>单表过大</td><td>归档、分区</td><td>归档、分区、分片</td><td>只加索引</td></tr>
+        <tr><td>Redis 单分片满</td><td>热 key、大 key</td><td>拆 key、分片、本地缓存</td><td>只升配</td></tr>
+        <tr><td>Redis 内存满</td><td>TTL、淘汰</td><td>冷热分离、扩容</td><td>关持久化硬扛</td></tr>
+        <tr><td>Kafka 磁盘满</td><td>retention、压缩</td><td>调保留、压缩、扩 broker</td><td>只加分区</td></tr>
+        <tr><td>Kafka 消费 lag</td><td>消费者、分区</td><td>加消费者、加分区、优化处理</td><td>只加 broker</td></tr>
+        <tr><td>IoTDB compaction 堆积</td><td>写入批量、文件数</td><td>调合并、扩容、错峰</td><td>只加查询节点</td></tr>
+        <tr><td>MinIO 小对象慢</td><td>对象大小、纠删码</td><td>合并小文件、加节点</td><td>用大文件压测判断</td></tr>
+        <tr><td>连接数打满</td><td>池大小、泄漏</td><td>池化、网关、长连接</td><td>无限调大最大连接数</td></tr>
+        <tr><td>网络带宽满</td><td>响应体、压缩</td><td>压缩、CDN、扩带宽</td><td>只加应用实例</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表真正的价值在最后一列。扩容的直觉总是「加」，而这里几乎每一行都告诉你：先别加，先确认是哪一类问题。</p>
+
+    <h2>二十一、常见误区</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误区</th><th>实际</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>压测数字可以直接当生产</td><td>生产有 TLS、日志、鉴权、混合负载，通常只有 30%~50%</td></tr>
+        <tr><td>2</td><td>只看平均 RT</td><td>P99 才是用户感知；平均值会掩盖长尾</td></tr>
+        <tr><td>3</td><td>把并发当 QPS</td><td>并发等于 QPS 乘 RT，差一个 RT 就差几十倍</td></tr>
+        <tr><td>4</td><td>忽略响应体大小</td><td>1KB 到 10KB，吞吐可能掉一半以上</td></tr>
+        <tr><td>5</td><td>忽略放大系数</td><td>一个入口请求摸 8 个服务，容量由最慢下游决定</td></tr>
+        <tr><td>6</td><td>忽略缓存命中率</td><td>90% 降到 50%，回源量乘 5</td></tr>
+        <tr><td>7</td><td>只压应用不压下游</td><td>应用能扛，DB 先崩，整条链路还是崩</td></tr>
+        <tr><td>8</td><td>单机数字线性外推</td><td>加核受 GC、锁、磁盘、网络限制</td></tr>
+        <tr><td>9</td><td>忽略副本与故障</td><td>三副本挂一个，剩余容量可能只剩 50%~66%</td></tr>
+        <tr><td>10</td><td>忽略数据增长</td><td>热数据从 10GB 到 500GB，buffer pool 命中下降</td></tr>
+        <tr><td>11</td><td>忽略 TLS、日志、监控</td><td>这些是生产必开项，压测也要开</td></tr>
+        <tr><td>12</td><td>压测环境与生产不一致</td><td>数字只能证明「那台机器」，不能证明生产</td></tr>
+        <tr><td>13</td><td>把 P99 达标当容量够</td><td>还要看错误率、资源、故障场景</td></tr>
+        <tr><td>14</td><td>想用扩容解决单点与热点</td><td>单点、热 key、大事务，加机器通常无效</td></tr>
+      </tbody>
+    </table>
+
+    <p>十四条里，重复出现次数最多的是「只测一段」。单机不测下游、压测不看 TLS、容量只看应用层——本质都是同一个错误：把局部当整体。</p>
+
+    <h2>二十二、自测</h2>
+
+    <p>能用自己的话回答下面这些，就算过关：</p>
+
+    <ul>
+      <li>为什么同一台 8c16g，不同业务的 QPS 能差 10 倍？</li>
+      <li>QPS、并发、RT 三者的关系是什么？</li>
+      <li>理想值、生产舒适区、规划值分别怎么用？</li>
+      <li>给你 DAU 和人均请求数，怎么估峰值 QPS？</li>
+      <li>应用单机 QPS 的四个上限分别是什么？</li>
+      <li>Tomcat 线程数怎么用 Little's law 反推？</li>
+      <li>MySQL 读和写的瓶颈分别在哪？</li>
+      <li>PostgreSQL 的连接模型与 vacuum 会带来什么问题？</li>
+      <li>Redis 为什么加核不线性？扩展路径是什么？</li>
+      <li>Kafka 的 acks、批量、副本分别怎么影响吞吐？</li>
+      <li>IoTDB 的百万点每秒依赖哪些前提？</li>
+      <li>MinIO 的小对象和大对象为什么是两套瓶颈？</li>
+      <li>为什么「压测数字」必须来自你自己的环境？</li>
+      <li>单 AZ 故障后，容量还够不够，怎么算？</li>
+    </ul>
+
+    <h2>二十三、附录</h2>
+
+    <h3>附录 A · 单位换算</h3>
+
+    <pre><code>1 天 = 86400 秒
+1 万 QPS = 10k QPS
+1 Gbps = 125 MB/s
+10GbE ≈ 1.25 GB/s(理论),实际 0.8~1 GB/s
+4KB 随机读 1 万 IOPS ≈ 40 MB/s
+并发 = QPS × RT(秒)</code></pre>
+
+    <h3>附录 B · Little's law 与线程池</h3>
+
+    <pre><code>线程数 ≈ QPS × P99 RT(秒)
+QPS ≈ 线程数 / RT(秒)</code></pre>
+
+    <p>举几个常见档位：</p>
+
+    <table>
+      <thead>
+        <tr><th>目标 QPS</th><th>P99 RT</th><th>需要线程</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1k</td><td>20ms</td><td>20</td></tr>
+        <tr><td>5k</td><td>50ms</td><td>250</td></tr>
+        <tr><td>10k</td><td>100ms</td><td>1000</td></tr>
+      </tbody>
+    </table>
+
+    <p>连接池同理：</p>
+
+    <pre><code>连接数 ≈ QPS × 单次 DB RT(秒)</code></pre>
+
+    <p>20 个连接、5ms 查询，理论上限 4k QPS；查询变成 50ms，上限只剩 400 QPS。同一个池，十倍差距——这也解释了为什么「池子调大一点」经常解决不了任何问题。</p>
+
+    <h3>附录 C · 单机压测清单</h3>
+
+    <ul>
+      <li>压测机没有先饱和（CPU、网络、端口）</li>
+      <li>请求体与生产一致</li>
+      <li>读写比与生产一致</li>
+      <li>缓存命中率与生产一致</li>
+      <li>依赖服务真实可用，没有 mock</li>
+      <li>TLS、鉴权、日志、监控按生产开启</li>
+      <li>数据量与生产同量级，buffer pool 已预热</li>
+      <li>副本与持久化配置与生产一致</li>
+      <li>每档持续 10~15 分钟，避开 JIT 与缓存冷启动</li>
+      <li>记录 P50/P95/P99，不只平均</li>
+      <li>记录 CPU、GC、连接池、磁盘 await、下游 RT</li>
+      <li>找到拐点，不只测一个点</li>
+      <li>结论写清适用环境与负载</li>
+    </ul>
+
+    <h3>附录 D · 数字来源与验证级别</h3>
+
+    <pre><code>本文数字 = 公开资料里的经验区间 + 工程实践区间
+没有一条来自实测</code></pre>
+
+    <p>使用方式是四步，顺序不能跳：</p>
+
+    <ol>
+      <li>先用来做压测前的假设和排瓶颈的参照；</li>
+      <li>再用自己的环境压出单机基线；</li>
+      <li>用业务画像修正；</li>
+      <li>最后才写进容量方案，并注明环境与日期。</li>
+    </ol>
+
+    <p>如果自己的数字与本文差 2 倍以内，正常；差 10 倍，先检查假设（payload、缓存、副本、批量、TLS），不要急着怀疑硬件。</p>
+
+    <h3>附录 E · 规格与压测记录模板</h3>
+
+    <pre><code>环境:CPU/内存/磁盘/网络/OS/中间件版本
+负载:请求体/读写比/依赖/缓存命中/TLS
+数据:总量/热数据/buffer pool 命中
+副本:副本数/同步方式/跨 AZ
+结果:QPS/P50/P95/P99/错误率/CPU/GC/IO
+拐点:QPS/并发/资源
+结论:单机规划值/瓶颈/下一步
+日期与变更:代码版本/配置版本</code></pre>
+
+    <h2>二十四、下一篇</h2>
+
+    <p>这一篇讲的是「怎么给出一个可被推翻的容量假设」：三列口径、分层取最小、折损与故障域，最后仍然要落回一句话——<strong>只有压测能给出你自己的数字</strong>。</p>
+
+    <p>所以下一篇接着讲压测本身。它不是「把流量打上去」这么简单，最难的部分在于：目标要写成一句可判真假的话，验收要取输出侧或对端计数，而且要能分辨出「整张表都正常」其实是压力根本没加上去。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

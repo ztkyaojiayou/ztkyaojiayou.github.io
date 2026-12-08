@@ -1,0 +1,1352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Java 并发：JMM、锁与线程池 - 架构复盘与方法论</title>
+  <meta name="description" content="并发不是「多开几个线程」，而是多个执行流同时读写共享数据时，怎么不出错、不拖慢、不把系统拖死。JMM 管看到什么，锁管谁先动，线程池管最多几个人动。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>Java 并发——JMM、锁与线程池</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 38 篇</div>
+
+    <div class="takeaway">
+      <p>并发不是「多开几个线程」，而是：<strong>多个执行流同时读写共享数据时，怎么不出错、不拖慢、不把系统拖死。</strong></p>
+      <p>JMM 管「看到什么」，锁和 CAS 管「谁先动」，线程池管「最多几个人同时动」。</p>
+      <p>最容易踩的坑都不在 API 上：<strong>无界队列、在公共池里做阻塞调用、ThreadLocal 用完不 remove。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <p><em>版本说明：以 JDK 8 为主，虚拟线程与结构化并发标注为 JDK 21 的行为。</em></p>
+
+    <h2>一、先看一张地图</h2>
+
+    <p>并发这个话题看起来零散：一会儿是内存模型，一会儿是锁，一会儿又是线程池。但它们其实都在回答四个问题——多个线程怎么看到同一份数据、怎么不互相打架、怎么管理执行资源、出了问题怎么查怎么设计。</p>
+
+    <pre><code>① 多个线程怎么看到同一份数据？   → JMM / volatile / synchronized
+② 多个线程怎么不打架？           → 锁 / AQS / CAS / 并发容器
+③ 线程怎么管理？                 → 线程池 / CompletableFuture / ThreadLocal
+④ 出了问题怎么查、怎么设计？     → 死锁 / 虚拟线程 / 并发设计题</code></pre>
+
+    <p>这张图值得记住，因为后面每个主题都挂在它的某一格上。更实用的部分是：它能帮你把「现象」翻译成「原因」。代码跑出错误结果，先判断它属于哪一格，再去那一格找解法，比从 API 列表里一个个试要快得多。</p>
+
+    <p>而所有问题的源头，其实只有三个：看到的东西不一致、操作被拆开、执行顺序被重排。图上第一格是根，后三格都是解。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 360" role="img" aria-label="JMM 的可见性、原子性、有序性三个问题与各自的解法">
+        <text x="30" y="26" font-size="12" fill="#2c3e50">三个问题各管一段，别用一把锤子敲三颗钉子</text>
+
+        <rect x="30" y="44" width="280" height="118" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="48" y="70" font-size="11" fill="#b06a6a">问题一 · 可见性</text>
+        <text x="48" y="94" font-size="9" fill="#8a9199">线程 A 写了 flag，线程 B 看不到</text>
+        <text x="48" y="112" font-size="9" fill="#8a9199">写还留在自己的缓存里没同步出去</text>
+        <text x="48" y="130" font-size="9" fill="#8a9199">读被提到循环外，一直读同一个旧值</text>
+        <text x="48" y="148" font-size="9" fill="#8a9199">等待的循环于是永远不结束</text>
+
+        <rect x="340" y="44" width="280" height="118" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="358" y="70" font-size="11" fill="#b06a6a">问题二 · 原子性</text>
+        <text x="358" y="94" font-size="9" fill="#8a9199">count++ 被拆成读、改、写三步</text>
+        <text x="358" y="112" font-size="9" fill="#8a9199">两个线程各改一次，结果只加了一</text>
+        <text x="358" y="130" font-size="9" fill="#8a9199">volatile 只保证看得到，不保证不拆</text>
+        <text x="358" y="148" font-size="9" fill="#8a9199">所以这一类错误加了它照样错</text>
+
+        <rect x="650" y="44" width="280" height="118" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="668" y="70" font-size="11" fill="#b06a6a">问题三 · 有序性</text>
+        <text x="668" y="94" font-size="9" fill="#8a9199">重排让「赋引用」早于「初始化完」</text>
+        <text x="668" y="112" font-size="9" fill="#8a9199">另一个线程于是拿到非 null，却是</text>
+        <text x="668" y="130" font-size="9" fill="#8a9199">一个还没初始化完的对象</text>
+        <text x="668" y="148" font-size="9" fill="#8a9199">这就是 DCL 少写 volatile 的后果</text>
+
+        <line x1="170" y1="166" x2="170" y2="184" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M164 178 L170 190 L176 178 Z" fill="#c9cfd8"/>
+        <line x1="480" y1="166" x2="480" y2="184" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M474 178 L480 190 L486 178 Z" fill="#c9cfd8"/>
+        <line x1="790" y1="166" x2="790" y2="184" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M784 178 L790 190 L796 178 Z" fill="#c9cfd8"/>
+
+        <rect x="30" y="194" width="280" height="112" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="48" y="220" font-size="11" fill="#3f9a63">解法 · volatile 与加锁</text>
+        <text x="48" y="244" font-size="9" fill="#8a9199">写之后的读，能看到最新值</text>
+        <text x="48" y="262" font-size="9" fill="#8a9199">内存屏障挡住相关的重排</text>
+        <text x="48" y="280" font-size="9" fill="#8a9199">happens-before 是它背后的规则</text>
+
+        <rect x="340" y="194" width="280" height="112" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="358" y="220" font-size="11" fill="#3f9a63">解法 · 锁与 CAS</text>
+        <text x="358" y="244" font-size="9" fill="#8a9199">加锁把读改写包成一段，别人不能插</text>
+        <text x="358" y="262" font-size="9" fill="#8a9199">原子类用 CAS 自旋替代加锁</text>
+        <text x="358" y="280" font-size="9" fill="#8a9199">多变量一起改，只能靠锁</text>
+
+        <rect x="650" y="194" width="280" height="112" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="668" y="220" font-size="11" fill="#3f9a63">解法 · volatile 禁止重排</text>
+        <text x="668" y="244" font-size="9" fill="#8a9199">DCL 里的引用必须声明为 volatile</text>
+        <text x="668" y="262" font-size="9" fill="#8a9199">加锁带来的可见性同样能挡住重排</text>
+        <text x="668" y="280" font-size="9" fill="#8a9199">单线程里重排不受影响，语义不变</text>
+
+        <text x="30" y="336" font-size="10" fill="#8a9199">volatile 只补前两格的后半段与第三格；原子性还得靠锁或 CAS。混在一起问，就永远答不完整。</text>
+
+        <defs></defs>
+      </svg>
+      <figcaption>三个问题各有各的解法，不能互相顶替</figcaption>
+    </figure>
+
+    <p>这张图解释了为什么很多「已经加了 volatile 还是错」的现场：问题根本不在可见性那一格，而在原子性那一格。反过来说，很多「加了锁还是读到旧值」的现场，是因为两段代码锁的不是同一个对象，规则根本没生效。</p>
+
+    <p>所以下面十一节，本质上是把这张图逐格展开：先讲图上的三个问题，再讲锁、CAS、线程池这些解法，最后讲怎么把它们组合成一个不出事的系统。</p>
+
+    <h2>二、JMM、happens-before、volatile 与 DCL</h2>
+
+    <p>JMM 规定的是「多个线程读写共享变量时，什么时候能看到、能不能重排」。这个定义听起来抽象，但它的存在理由很具体：如果没有语言层面的规则，同一段代码在不同硬件、不同编译器上会给出不同结果，而程序员无从判断哪种是对的。</p>
+
+    <p>一个常见的类比是：每个线程有自己的小本子（工作内存），主内存是公告板。你改了自己的本子，别人不一定马上看到；volatile 的作用相当于「写完立刻贴到公告板，读之前先去公告板看」。</p>
+
+    <h3>为什么需要 JMM</h3>
+
+    <p>先看一段最简单的代码：</p>
+
+    <pre><code>// 线程 A
+flag = true;
+
+// 线程 B
+while (!flag) {
+    // 等
+}</code></pre>
+
+    <p>直觉上这段代码最终会结束。但如果没有规则，线程 B 可能永远看不到那次写：线程 A 的写可能还留在自己的小本子里；编译器或 CPU 可能把读操作提到循环外，于是循环反复读同一个旧值；线程 B 也可能一直在读本地副本。</p>
+
+    <p>JMM 就是给「什么时候能看到、能不能重排」定规则。这里有一个容易误解的地方：它不是物理内存模型。工作内存和主内存是概念模型，用来描述可见性关系，不是说硬件真的分成了两块内存。</p>
+
+    <h3>三个词：可见性、原子性、有序性</h3>
+
+    <table>
+      <thead>
+        <tr><th>词</th><th>意思</th><th>出问题的例子</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>可见性</strong></td><td>一个线程改了，另一个线程能不能看到</td><td>上面那个 flag 循环</td></tr>
+        <tr><td><strong>原子性</strong></td><td>一个操作会不会被拆开</td><td>count++ 不是原子</td></tr>
+        <tr><td><strong>有序性</strong></td><td>代码会不会被重排</td><td>DCL 单例拿到半初始化对象</td></tr>
+      </tbody>
+    </table>
+
+    <p>这三个词是排查并发问题的第一道分诊台。任何一次错误，先问它属于哪一类：是没看到、是被拆开了、还是顺序变了。分类对了，解法基本就定了；分类错了，就会陷入「换着 API 试」的循环。</p>
+
+    <h3>happens-before：六条最常用的规则</h3>
+
+    <p>先说一个最容易误解的点：happens-before 不是「时间上先发生」，而是「结果必须可见」。两个操作在时间上谁先，程序无法观察；能观察的只有「后者一定能看到前者的结果」。</p>
+
+    <table>
+      <thead>
+        <tr><th>规则</th><th>意思</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>程序顺序</td><td>同一线程里，前面的代码对后面的代码可见</td></tr>
+        <tr><td>监视器锁</td><td>解锁前的写，对后续加锁的线程可见</td></tr>
+        <tr><td>volatile</td><td>写 volatile 之前的操作，对读 volatile 之后的线程可见</td></tr>
+        <tr><td>线程启动</td><td>Thread.start() 之前的操作，对新线程可见</td></tr>
+        <tr><td>线程终止</td><td>线程里的操作，对 join() 之后的线程可见</td></tr>
+        <tr><td>传递性</td><td>A 可见 B，B 可见 C，则 A 可见 C</td></tr>
+      </tbody>
+    </table>
+
+    <p>六条里，最常用的是监视器锁和 volatile 两条，因为它们是把可见性「送给」其他线程的手段；传递性则是把零散的边连成链的规则，也是为什么「给一个变量加锁」有时能顺带保护另一个变量的原因。</p>
+
+    <h3>volatile 到底做了什么</h3>
+
+    <pre><code>volatile boolean flag = false;
+
+// 线程 A
+flag = true;
+
+// 线程 B
+while (!flag) { }</code></pre>
+
+    <p>volatile 保证两件事：</p>
+
+    <ol>
+      <li>可见性：写之后，其他线程能读到最新值。</li>
+      <li>有序性：禁止某些重排，靠插入内存屏障实现。</li>
+    </ol>
+
+    <p>但它不保证原子性，这一点必须单独强调：</p>
+
+    <pre><code>volatile int count = 0;
+count++;   // 读-改-写三步，仍然会丢更新</code></pre>
+
+    <p>原因很朴素：count++ 是三步操作，volatile 只保证每一步读到的都是最新值，不保证这三步之间没有别人插进来。所以「挥发性」和「原子性」是两件事，加了 volatile 的复合操作依然是错的。</p>
+
+    <h3>DCL 单例为什么需要 volatile</h3>
+
+    <pre><code>public class Singleton {
+    private static volatile Singleton instance;
+
+    public static Singleton getInstance() {
+        if (instance == null) {
+            synchronized (Singleton.class) {
+                if (instance == null) {
+                    instance = new Singleton();
+                }
+            }
+        }
+        return instance;
+    }
+}</code></pre>
+
+    <p>关键在于 new 这个动作本身不是一步：</p>
+
+    <pre><code>① 分配内存
+② 初始化对象
+③ 把引用赋给 instance</code></pre>
+
+    <p>② 和 ③ 是可能被重排的。如果线程 A 先执行 ③ 再执行 ②，线程 B 在第一次判空时就会看到 instance 已经不是 null，于是直接返回——但它拿到的是一个字段全为默认值的半成品对象。</p>
+
+    <p>volatile 禁止的正是这个重排。所以这个空判两次的写法之所以成立，靠的不是双重检查本身，而是那个 volatile 关键字。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>线程一直看不到 flag</td><td>没有 volatile，也没有锁</td></tr>
+        <tr><td>count++ 丢更新</td><td>volatile 不保证原子</td></tr>
+        <tr><td>DCL 拿到半初始化对象</td><td>没给 instance 加 volatile</td></tr>
+        <tr><td>加了 volatile 还是错</td><td>复合操作本身不是原子的</td></tr>
+      </tbody>
+    </table>
+
+    <p>四行里，第一行和第四行常常成对出现：有人加了 volatile 发现问题消失了一半，于是认为它「部分有用」，其实只是因为另一多半的可见性问题刚好被顺带解决了。真正的判断标准是：这个操作是不是复合操作。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>happens-before 和「时间先后」有什么区别？</li>
+      <li>volatile 的内存屏障具体插在哪？</li>
+      <li>volatile 和 synchronized 怎么选？</li>
+      <li>as-if-serial 是什么？单线程语义怎么保证？</li>
+    </ol>
+
+    <p>这四个问题的顺序不是随意的：第一个是概念，第二个是实现，第三个是选型，第四个是「为什么编译器重排了却不违反单线程语义」。能按这个顺序讲清，说明这一节是真的理解了。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：volatile 能保证原子性。不能，count++ 照样丢更新。</li>
+      <li>误区 2：JMM 就是物理内存模型。它是抽象规则，工作内存与主内存只是概念模型。</li>
+      <li>误区 3：DCL 不加 volatile 也行。测试环境跑一万次都对，线上仍可能拿到半初始化对象。</li>
+      <li>误区 4：加了锁就万事大吉。锁保护的是「同一把锁」下的代码，锁对象不同就完全无效。</li>
+    </ul>
+
+    <h2>三、synchronized 的锁升级与适用边界</h2>
+
+    <p>synchronized 是 JVM 内置锁，同一时刻只有一个线程能进临界区。它的优点是简单：不用手动释放，也不用担心忘写 finally。</p>
+
+    <p>类比是一扇门只有一把钥匙。偏向锁像「门牌上写了你的名字」，轻量级锁像「在门口排队等一会」，重量级锁像「去前台叫号，可能真的要睡着等」。三种状态的代价差了一个量级。</p>
+
+    <h3>它解决什么问题</h3>
+
+    <pre><code>public synchronized void add() {
+    count++;
+}</code></pre>
+
+    <p>没有锁时，两个线程同时执行 count++ 会丢更新，原因和上一节一样：读、改、写是三步。synchronized 保证同一时刻只有一个线程执行这段代码，于是三步之间不会有人插进来。</p>
+
+    <h3>三种写法</h3>
+
+    <pre><code>// 1. 实例方法：锁 this
+public synchronized void a() {}
+
+// 2. 静态方法：锁 Class 对象
+public static synchronized void b() {}
+
+// 3. 代码块：锁指定对象
+public void c() {
+    synchronized (lock) {
+        // 临界区
+    }
+}</code></pre>
+
+    <p>关键的一句话是：锁的是「对象」，不是「代码」。两个线程锁不同对象时互不影响，哪怕它们执行的是同一段代码。理解这一点之后，很多「明明加了锁却没生效」的问题就解释得通了。</p>
+
+    <h3>锁升级（JDK 8）</h3>
+
+    <pre><code>无锁 → 偏向锁 → 轻量级锁 → 重量级锁</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>状态</th><th>怎么理解</th><th>代价</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>偏向锁</td><td>只有一个线程用，记下线程 ID</td><td>几乎无开销</td></tr>
+        <tr><td>轻量级锁</td><td>有竞争，但很快</td><td>CAS 自旋</td></tr>
+        <tr><td>重量级锁</td><td>竞争激烈，要排队</td><td>操作系统互斥量，可能挂起</td></tr>
+      </tbody>
+    </table>
+
+    <p>三点需要注意：锁升级一般不可逆；JDK 15 起默认禁用偏向锁（JEP 374），后续版本移除；JDK 8 默认开启偏向锁。也就是说，「锁升级」这套描述对 JDK 8 最贴切，新版 JDK 上要按实际行为理解。</p>
+
+    <h3>synchronized 的边界</h3>
+
+    <table>
+      <thead>
+        <tr><th>特点</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>自动释放</td><td>代码块结束或异常都会自动释放</td></tr>
+        <tr><td>不可中断</td><td>等锁的线程不能主动中断</td></tr>
+        <tr><td>非公平</td><td>不保证先来先得</td></tr>
+        <tr><td>条件单一</td><td>只有一个等待队列，多条件要用 Condition</td></tr>
+        <tr><td>可重入</td><td>同一线程可以重复拿同一把锁</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表其实是「什么时候该换 ReentrantLock」的判据。需要可中断、需要 tryLock、需要多条件队列，三条里中一条，内置锁就不够用了；反之，能用内置锁就别换，因为它不会漏写 unlock。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>锁不住</td><td>锁对象每次都是新对象</td></tr>
+        <tr><td>锁到别人的临界区</td><td>锁了 String、Integer 这类常量池对象</td></tr>
+        <tr><td>死锁</td><td>两个线程锁顺序相反</td></tr>
+        <tr><td>性能差</td><td>临界区太大，锁住了 IO 或数据库调用</td></tr>
+        <tr><td>锁对象被重新赋值</td><td>synchronized(lock) 里的 lock 变了</td></tr>
+      </tbody>
+    </table>
+
+    <p>第二行值得单独提：字符串和包装类型的常量会被缓存共享，锁它们等于锁了一个全局对象，可能和毫不相干的代码互相阻塞。第五行则是另一个变体：锁的是一个变量，而变量后面被指向了新对象，于是下一次进入临界区锁的已经是另一把锁。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>对象头 Mark Word 在锁升级时怎么变？</li>
+      <li>偏向锁为什么被禁用？</li>
+      <li>synchronized 和 ReentrantLock 怎么选？</li>
+      <li>锁消除和锁粗化是什么？</li>
+    </ol>
+
+    <p>第三问的答案在上面的边界表里，第四问则是「JIT 反而在帮你减少加锁」。把这两问放在一起看，就会明白「synchronized 一定慢」这个说法在 JDK 6 之后已经不成立了。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：synchronized 一定慢。JDK 6 之后有偏向锁、轻量级锁和锁消除，轻竞争下并不慢。</li>
+      <li>误区 2：锁升级一定会发生。取决于竞争强度，无竞争时可能一直停在偏向锁。</li>
+      <li>误区 3：锁对象可以是任意新对象。每次 new Object() 锁的都是不同对象，等于没锁。</li>
+      <li>误区 4：锁范围越大越安全。锁住 IO 或数据库调用，会把所有线程一起拖死。</li>
+    </ul>
+
+    <h2>四、AQS、ReentrantLock、公平锁与条件队列</h2>
+
+    <p>AQS 是一个「排队加状态」的框架，ReentrantLock 用它实现可重入锁。理解它的价值在于：一旦看懂这一个框架，Semaphore、CountDownLatch、读写锁的实现思路也一并清楚了。</p>
+
+    <p>类比是银行办业务：state 是窗口状态（空闲还是占用、被占了几次），CLH 队列是排队的人，park 和 unpark 是「叫号」和「睡觉」。业务办完不是拍拍肩膀走人，而是要把状态改回去，并叫醒下一位。</p>
+
+    <h3>AQS 是什么</h3>
+
+    <p>AQS（AbstractQueuedSynchronizer）不是一把具体的锁，而是一个框架：</p>
+
+    <pre><code>一个 volatile int state  → 表示锁状态 / 资源数量
+一个 CLH 双向队列        → 放等待的线程
+park / unpark            → 让线程睡觉 / 醒来</code></pre>
+
+    <p>ReentrantLock、Semaphore、CountDownLatch、ReentrantReadWriteLock 都基于它。同一个 state，在不同子类里含义不同：在可重入锁里是重入次数，在信号量里是剩余许可数，在倒计时器里是还没减到零的计数。</p>
+
+    <h3>ReentrantLock 的基本用法</h3>
+
+    <pre><code>ReentrantLock lock = new ReentrantLock();
+
+lock.lock();
+try {
+    // 临界区
+} finally {
+    lock.unlock();   // 必须 finally
+}</code></pre>
+
+    <p>和内置锁的区别可以列成一张表：</p>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>synchronized</th><th>ReentrantLock</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>释放</td><td>自动</td><td>手动 finally</td></tr>
+        <tr><td>中断</td><td>不支持</td><td>lockInterruptibly()</td></tr>
+        <tr><td>尝试</td><td>不支持</td><td>tryLock() 或带超时的 tryLock</td></tr>
+        <tr><td>公平</td><td>非公平</td><td>可选公平或非公平</td></tr>
+        <tr><td>条件</td><td>一个等待队列</td><td>多个 Condition</td></tr>
+        <tr><td>读写锁</td><td>无</td><td>ReentrantReadWriteLock</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表的每一行都是一次「用复杂度换能力」的交易。多出来的能力都要靠代码纪律兑付，尤其是第一行：unlock 漏写一次，就是一把永远不释放的锁。</p>
+
+    <h3>公平锁与非公平锁</h3>
+
+    <pre><code>公平锁：  先看队列，排队的人优先
+非公平锁：先抢一下，抢不到再排队</code></pre>
+
+    <p>非公平锁的吞吐通常更高，因为它减少了线程唤醒与切换的开销——排队线程还在被唤醒的路上，新来的线程已经把活干完了。公平锁适合「必须按顺序」的场景，代价是吞吐，而且「公平」也只是近似，不保证绝对先来先得。</p>
+
+    <h3>Condition：多个等待队列</h3>
+
+    <pre><code>ReentrantLock lock = new ReentrantLock();
+Condition notFull = lock.newCondition();
+Condition notEmpty = lock.newCondition();</code></pre>
+
+    <p>生产者等 notFull，消费者等 notEmpty，两个队列互不干扰：队列满时只叫醒消费者，队列空时只叫醒生产者。内置锁只有一个等待队列，做不到这种细粒度，只能靠 notifyAll 把所有线程都叫醒再各自判断。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>锁永远不释放</td><td>忘记 unlock</td></tr>
+        <tr><td>线程卡死</td><td>await() 了，但没人 signal()</td></tr>
+        <tr><td>公平锁很慢</td><td>频繁唤醒与上下文切换</td></tr>
+        <tr><td>读写锁写饥饿</td><td>读锁一直被占用</td></tr>
+        <tr><td>tryLock 失败没处理</td><td>以为它一定成功</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行是最隐蔽的：tryLock 返回布尔值，很多人直接忽略，于是临界区在没拿到锁的情况下执行了。这种错误在低并发时永远不出现，上线后才偶发。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>state 在 ReentrantLock、Semaphore、CountDownLatch 里分别代表什么？</li>
+      <li>公平锁一定先来先得吗？</li>
+      <li>Condition.await() 和 Object.wait() 的区别？</li>
+      <li>读写锁的锁降级是什么？</li>
+    </ol>
+
+    <p>第一问能答清楚，说明你理解的是框架而不是 API；第二问的答案是否定的，能想到「近似公平」这层，就不会指望它承担严格顺序语义。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：AQS 是一把锁。它是框架，具体语义由子类定义。</li>
+      <li>误区 2：公平锁性能更好。通常非公平锁的吞吐更高。</li>
+      <li>误区 3：tryLock 一定成功。可能失败，必须判断返回值。</li>
+      <li>误区 4：unlock 可以省。必须放在 finally 里，否则一次异常就是一次死锁。</li>
+    </ul>
+
+    <h2>五、CAS、ABA、LongAdder 与原子类</h2>
+
+    <p>CAS 是「比较并交换」：如果当前值还是我看到的旧值，就改成新值；否则失败，重来。它把「判断」和「修改」合成了一条指令，于是不需要加锁也能保证原子性。</p>
+
+    <p>类比是柜台上的牌价：你看到是 100 元，你说「如果还是 100，我换成 200」。中间如果别人先换了，你的请求就失败，只能重新看一遍再试。整个过程中没人需要锁住柜台，但没人能改错。</p>
+
+    <h3>CAS 是什么</h3>
+
+    <pre><code>CAS(内存地址, 期望值, 新值)</code></pre>
+
+    <p>当前值等于期望值时改成新值并返回成功；否则失败，通常自旋重试。在 Java 里的用法是：</p>
+
+    <pre><code>AtomicInteger count = new AtomicInteger(0);
+count.compareAndSet(0, 1);   // 如果当前是 0，改成 1
+count.incrementAndGet();     // 内部就是 CAS 自旋</code></pre>
+
+    <p>原子类的价值是把「读-改-写」封装成一个原子动作，代价是所有竞争都变成自旋。低竞争时它比锁便宜，高竞争时它会空转烧 CPU。</p>
+
+    <h3>ABA 问题</h3>
+
+    <pre><code>线程 1：读到 A
+线程 2：把 A 改成 B，又改回 A
+线程 1：CAS 发现还是 A，以为没人改过，成功</code></pre>
+
+    <p>危害在于「中间状态重要」的场景：如果这个值是一个栈顶引用或链表节点，中间被弹出又压回，值虽然一样，结构已经变了，CAS 成功之后就可能把别人的数据弄丢。</p>
+
+    <p>解决办法有两个：加版本号的 AtomicStampedReference，以及加标记的 AtomicMarkableReference。两者的思路一样——不比较「值相等」，而是比较「值加版本」相等。</p>
+
+    <h3>LongAdder 为什么快</h3>
+
+    <p>AtomicLong 在高并发时，所有线程抢同一个值，CAS 一直失败自旋，忙了半天没进展。LongAdder 把计数分散到多个 Cell 上：</p>
+
+    <pre><code>线程 1 → Cell 1
+线程 2 → Cell 2
+线程 3 → Cell 3
+sum() 时再汇总</code></pre>
+
+    <p>竞争因此被摊开，每个线程只和自己的 Cell 打架。代价是 sum() 不是强一致快照——它在汇总的过程中可能有别的线程正在写。所以它适合统计和监控，不适合「精确余额」这种需要读到准确值的地方。</p>
+
+    <h3>原子类家族</h3>
+
+    <table>
+      <thead>
+        <tr><th>类</th><th>用途</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>AtomicInteger 或 AtomicLong</td><td>计数</td></tr>
+        <tr><td>AtomicReference</td><td>对象引用</td></tr>
+        <tr><td>AtomicStampedReference</td><td>带版本号的引用</td></tr>
+        <tr><td>LongAdder 或 LongAccumulator</td><td>高并发统计</td></tr>
+        <tr><td>AtomicIntegerArray</td><td>数组元素</td></tr>
+      </tbody>
+    </table>
+
+    <p>选型的关键不是「哪个更快」，而是「读的语义要多强」：需要精确值就用 Atomic 系列，只需要统计量级就用 LongAdder。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>高并发下 CAS 一直失败</td><td>自旋开销大</td></tr>
+        <tr><td>ABA 导致逻辑错误</td><td>没加版本号</td></tr>
+        <tr><td>LongAdder 的 sum 不准</td><td>它不是强一致快照</td></tr>
+        <tr><td>用 CAS 做复杂复合操作</td><td>多个变量无法一起原子</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行是根本性的限制：CAS 只能保护一个变量。一旦需要「两个变量同时改」，就必须回到锁，或者把它们打包成一个不可变对象整体替换。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>CAS 底层是怎么实现的？</li>
+      <li>ABA 在什么场景真的有害？</li>
+      <li>LongAdder 为什么比 AtomicLong 快？</li>
+      <li>伪共享是什么？为什么影响性能？</li>
+    </ol>
+
+    <p>第四问和 LongAdder 是连着的：Cell 分散之后，如果几个 Cell 落在同一条缓存行上，它们仍然会互相失效，性能提升就打了折扣。这也是为什么真正的实现要为 Cell 做填充。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：无锁一定比有锁快。高竞争下 CAS 自旋可能比阻塞更慢。</li>
+      <li>误区 2：CAS 没有开销。它有 CPU 指令成本和自旋成本。</li>
+      <li>误区 3：LongAdder 适合所有计数。它的读取不是强一致的。</li>
+      <li>误区 4：ABA 只是理论问题。栈和链表这类结构会真的出错。</li>
+    </ul>
+
+    <h2>六、线程池：参数、队列、拒绝、容量、监控与关闭</h2>
+
+    <p>线程池是「提前养一批线程，任务来了复用」，避免频繁创建销毁带来的开销。它的核心不是「池」，是「有界」：有界的队列、有上限的线程、明确的拒绝策略，三者合起来才是可用的。</p>
+
+    <p>类比是餐厅里固定数量的服务员：客人来了就服务，而不是每个客人雇一个服务员。客人太多时先在等候区排队；等候区也满了才临时加人；再加不了，只能拒绝。等候区大小、临时工上限、拒绝方式，正好对应线程池的三个参数。</p>
+
+    <h3>七个参数</h3>
+
+    <pre><code>new ThreadPoolExecutor(
+    corePoolSize,      // 核心线程数
+    maximumPoolSize,   // 最大线程数
+    keepAliveTime,     // 非核心线程空闲多久回收
+    TimeUnit.SECONDS,
+    workQueue,         // 任务队列
+    threadFactory,     // 线程工厂（命名、异常处理）
+    handler            // 拒绝策略
+);</code></pre>
+
+    <p>七个参数里，真正决定行为的是「队列」和「最大线程数」的组合。队列无界时最大线程数永远不会生效，这一点下面会展开。</p>
+
+    <h3>任务来了怎么走</h3>
+
+    <pre><code>① 线程数 &lt; core        → 新建核心线程执行
+② 线程数 &gt;= core       → 放进队列
+③ 队列满了            → 新建线程，直到 max
+④ 线程数 = max 且队列满 → 拒绝策略</code></pre>
+
+    <p>注意顺序：先入队，再扩到最大线程数。很多人以为「先扩到最大线程数再排队」，这是错的——这个误解直接导致了后面所有的容量估算偏差。</p>
+
+    <p>换个角度记：线程池并不急着开线程，它先榨干队列的缓冲能力。所以队列一设成无界，第 ③④ 步就永远不会被触发。</p>
+
+    <h3>队列选型</h3>
+
+    <table>
+      <thead>
+        <tr><th>队列</th><th>特点</th><th>风险</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>ArrayBlockingQueue</td><td>有界数组</td><td>推荐，容量要评估</td></tr>
+        <tr><td>LinkedBlockingQueue</td><td>默认无界，也可指定容量</td><td>无界会堆积，最终内存溢出</td></tr>
+        <tr><td>SynchronousQueue</td><td>不存任务，直接交接</td><td>没空闲线程就新建</td></tr>
+        <tr><td>PriorityBlockingQueue</td><td>带优先级</td><td>无界</td></tr>
+        <tr><td>DelayQueue</td><td>延迟任务</td><td>无界</td></tr>
+      </tbody>
+    </table>
+
+    <p>最常见的事故是这一行代码：</p>
+
+    <pre><code>Executors.newFixedThreadPool(10);
+// 内部是 new LinkedBlockingQueue&lt;&gt;() → 无界队列
+// maximumPoolSize 永远不会生效，任务无限堆积</code></pre>
+
+    <p>它看起来只设了 10 个线程，实际上队列可以无限长。于是过载不会表现为「拒绝」，而会表现为「延迟缓慢上升」，等发现时已经是内存溢出。</p>
+
+    <h3>拒绝策略</h3>
+
+    <table>
+      <thead>
+        <tr><th>策略</th><th>行为</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>AbortPolicy</td><td>抛 RejectedExecutionException，默认策略</td></tr>
+        <tr><td>CallerRunsPolicy</td><td>调用线程自己执行，相当于降速</td></tr>
+        <tr><td>DiscardPolicy</td><td>静默丢弃</td></tr>
+        <tr><td>DiscardOldestPolicy</td><td>丢最老的，再提交</td></tr>
+      </tbody>
+    </table>
+
+    <p>生产上的建议很直接：不要静默丢弃，至少记录日志、打点监控或者走降级。CallerRunsPolicy 是四种里最容易被低估的，它把压力反弹给调用方，等于一个天然的背压机制。</p>
+
+    <h3>线程数怎么定</h3>
+
+    <pre><code>CPU 密集型：CPU 核数 + 1
+IO 密集型： CPU 核数 × (1 + 等待时间 / 计算时间)</code></pre>
+
+    <p>但公式只是起点，真实值要靠压测。需要一起确认的至少有四件事：任务里有没有阻塞的 IO、数据库或远程调用；下游能承受多少并发；内存与连接数够不够；队列积压能不能接受。</p>
+
+    <p>四个问题里任何一条没答案，算出来的线程数就只是数字。尤其第二条：线程池的容量本质上受下游容量约束，池配得再大，下游扛不住也只会把故障放大。</p>
+
+    <h3>监控</h3>
+
+    <pre><code>ThreadPoolExecutor pool = ...;
+
+pool.getActiveCount();          // 活跃线程
+pool.getQueue().size();         // 队列长度
+pool.getCompletedTaskCount();   // 完成任务数
+pool.getLargestPoolSize();      // 历史最大线程数
+pool.getRejectedExecutionCount(); // 拒绝数（自定义统计）</code></pre>
+
+    <p>这些值要暴露成指标，并且四个维度一起看：活跃线程与最大线程之比说明饱和度，队列长度与容量之比说明缓冲耗尽的速度，拒绝数说明已经越界，任务响应时间与排队时间说明用户实际感受到的延迟。</p>
+
+    <p>只看活跃线程是最常见的错误：队列堆到几万条时，活跃线程可能还稳稳停在核心线程数上，看起来一切正常。</p>
+
+    <h3>关闭</h3>
+
+    <pre><code>pool.shutdown();                  // 不再接新任务，等已提交任务跑完
+pool.awaitTermination(30, SECONDS);
+
+pool.shutdownNow();               // 中断线程，返回未执行任务</code></pre>
+
+    <p>三点要注意：shutdown 不会中断正在跑的任务；shutdownNow 也不保证任务一定停，要看任务是否响应中断；关闭时要处理未执行的任务，别直接丢掉。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>任务无限堆积</td><td>无界队列</td></tr>
+        <tr><td>最大线程数不生效</td><td>队列无界，永远到不了 max</td></tr>
+        <tr><td>内存溢出</td><td>队列堆积</td></tr>
+        <tr><td>线程泄漏</td><td>线程池没关闭，或任务长期阻塞</td></tr>
+        <tr><td>异常静默消失</td><td>execute 抛出的异常没人处理</td></tr>
+        <tr><td>拒绝时丢数据</td><td>用了 DiscardPolicy</td></tr>
+      </tbody>
+    </table>
+
+    <p>第五行要特别说：execute 提交的任务如果抛异常，异常会由线程的未捕获异常处理器接走，调用方完全不知情。所以要么自己包一层 try-catch，要么使用 submit 并通过 Future 取结果，要么在任务内部就把异常兜住并记录。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>为什么线程池先入队再扩到最大线程数？</li>
+      <li>核心线程会销毁吗？</li>
+      <li>线程池怎么复用线程？</li>
+      <li>submit 和 execute 的异常处理有什么区别？</li>
+    </ol>
+
+    <p>第一问的答案在设计意图里：队列是廉价的缓冲，线程是昂贵且会争抢下游的资源，所以先缓冲再扩容。第二问的答案取决于配置，核心线程默认常驻，也可以通过参数允许回收。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：核心线程数等于最大线程数。不一定，要看队列容量与流量特征。</li>
+      <li>误区 2：队列越大越好。无界队列会掩盖过载，最后以内存溢出收场。</li>
+      <li>误区 3：线程池越大越好。线程一多，上下文切换、内存占用和下游压力都会上来。</li>
+      <li>误区 4：拒绝策略用默认的就好。默认会抛异常，应该显式选择。</li>
+      <li>误区 5：shutdown 会立刻停止。它只是不再接新任务。</li>
+    </ul>
+
+    <h2>七、CompletableFuture：编排、异常、线程池与超时</h2>
+
+    <p>CompletableFuture 是「可编排的异步任务」，能把多个异步步骤串起来、合并、处理异常。它解决的是「异步之后怎么组合」这个问题，而不是「异步本身」。</p>
+
+    <p>类比是点外卖：下单、商家接单、骑手取餐、送达，可以串行也可以并行；哪一步失败，都要有兜底。整条链路上任何一环没有超时，用户就会一直停在加载中。</p>
+
+    <h3>最简单的异步</h3>
+
+    <pre><code>CompletableFuture&lt;String&gt; future = CompletableFuture.supplyAsync(() -&gt; {
+    return "hello";
+});
+
+String result = future.join();   // 等结果</code></pre>
+
+    <p>runAsync 没有返回值，supplyAsync 有返回值。选哪个只取决于任务要不要产出，不影响线程模型。</p>
+
+    <h3>默认线程池的坑</h3>
+
+    <pre><code>CompletableFuture.supplyAsync(() -&gt; {
+    // 默认用 ForkJoinPool.commonPool()
+    return doSomething();
+});</code></pre>
+
+    <p>公共池的并行度大约是「CPU 核数减一」。如果里面做阻塞的 IO、数据库或远程调用，就会把公共池占死，影响所有用默认池的任务——包括框架内部可能也在用的那些。</p>
+
+    <p>建议永远是显式传线程池：</p>
+
+    <pre><code>ExecutorService pool = ...;
+CompletableFuture.supplyAsync(() -&gt; doSomething(), pool);</code></pre>
+
+    <p>显式传池还有一个隐性好处：池是你自己的，隔离、监控、拒绝策略都能按业务配，出事时也找得到原因。</p>
+
+    <h3>编排：thenApply、thenCompose、thenCombine</h3>
+
+    <table>
+      <thead>
+        <tr><th>方法</th><th>作用</th><th>类比</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>thenApply</td><td>转换结果</td><td>把结果加工一下</td></tr>
+        <tr><td>thenCompose</td><td>再开一个异步任务，扁平化</td><td>下一步也是异步</td></tr>
+        <tr><td>thenCombine</td><td>合并两个独立异步结果</td><td>两个都到了再合并</td></tr>
+        <tr><td>allOf</td><td>等所有完成</td><td>等所有人到齐</td></tr>
+        <tr><td>anyOf</td><td>任意一个完成</td><td>谁先到算谁</td></tr>
+      </tbody>
+    </table>
+
+    <pre><code>CompletableFuture&lt;String&gt; a = supplyAsync(() -&gt; "A", pool);
+CompletableFuture&lt;String&gt; b = supplyAsync(() -&gt; "B", pool);
+
+String result = a.thenCombine(b, (x, y) -&gt; x + y).join();</code></pre>
+
+    <p>thenApply 与 thenCompose 的区别，就是「映射」与「扁平化」的区别：前者返回普通值，后者返回另一个异步任务，如果不扁平化就会嵌套两层。</p>
+
+    <h3>异常处理</h3>
+
+    <pre><code>CompletableFuture&lt;String&gt; f = supplyAsync(() -&gt; {
+    if (true) throw new RuntimeException("boom");
+    return "ok";
+}, pool);
+
+String result = f
+    .exceptionally(ex -&gt; "fallback")
+    .join();</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>方法</th><th>作用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>exceptionally</td><td>异常时给兜底值</td></tr>
+        <tr><td>handle</td><td>正常与异常都处理</td></tr>
+        <tr><td>whenComplete</td><td>只观察，不改变结果</td></tr>
+      </tbody>
+    </table>
+
+    <p>注意：如果异常没被处理，join 会抛出一个包装过的异常。更麻烦的是「连 join 都没写」的情况——任务失败得干干净净，日志里什么都没有。</p>
+
+    <h3>超时</h3>
+
+    <p>JDK 9 及以后有现成方法：</p>
+
+    <pre><code>future.orTimeout(1, TimeUnit.SECONDS);
+future.completeOnTimeout("default", 1, TimeUnit.SECONDS);</code></pre>
+
+    <p>JDK 8 没有这两个方法，常用三种替代：调用带超时的 get；用定时线程池主动调用 completeExceptionally；或者干脆用带超时配置的远程调用客户端。</p>
+
+    <h3>上下文传递</h3>
+
+    <p>ThreadLocal 不会自动传到异步线程：</p>
+
+    <pre><code>ThreadLocal&lt;String&gt; tl = new ThreadLocal&lt;&gt;();
+tl.set("user");
+
+CompletableFuture.runAsync(() -&gt; {
+    System.out.println(tl.get());   // null
+}, pool);</code></pre>
+
+    <p>三种解决方式：把上下文作为参数显式传进去，最土但最可靠；包装 Runnable 或 Supplier，在任务开始前 set、结束后 remove；或者使用 TransmittableThreadLocal（TTL）这类专门解决线程池传递问题的工具。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>公共池被拖死</td><td>在默认公共池里做阻塞 IO</td></tr>
+        <tr><td>异常消失</td><td>没 join 也没 get，也没 exceptionally</td></tr>
+        <tr><td>超时没处理</td><td>没设超时，或没兜底</td></tr>
+        <tr><td>上下文丢失</td><td>ThreadLocal 不跨线程</td></tr>
+        <tr><td>死锁</td><td>任务互相等待，或同池嵌套提交</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行是最难查的：同一个线程池里，父任务等着子任务的结果，而子任务排在队列里等线程——池子一旦满，谁都不会前进。规避方式要么给嵌套调用单独一个池，要么干脆避免在池内同步等待。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>thenApply 和 thenCompose 的区别？</li>
+      <li>公共池的线程数是多少？为什么不适合阻塞任务？</li>
+      <li>怎么给 CompletableFuture 做超时和降级？</li>
+      <li>异步任务里的异常怎么统一处理？</li>
+    </ol>
+
+    <p>第四问最实际的答案是：在任务入口处包一层统一捕获，记录上下文后再决定是抛还是吞。散落在每个 then 里写 exceptionally，迟早会漏。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：异步一定快。任务很小或竞争很大时，异步反而更慢。</li>
+      <li>误区 2：默认公共池万能。阻塞任务会拖死公共池。</li>
+      <li>误区 3：异常会自动抛出。不 join 也不 get，可能永远不知道失败。</li>
+      <li>误区 4：ThreadLocal 会自动传递。不会。</li>
+    </ul>
+
+    <h2>八、ThreadLocal：泄漏、上下文、Inheritable 与 TTL</h2>
+
+    <p>ThreadLocal 给每个线程一份独立的变量副本。它不是「共享变量的替代品」，而是「同一个人在不同场景下各有一份值」的工具。</p>
+
+    <p>类比是每个员工一个私人储物柜，钥匙在自己手里，别人看不到。但员工离职（线程结束）时柜子要清空；线程池里的员工不离职，柜子就一直被占着——这就是泄漏的由来。</p>
+
+    <h3>基本用法</h3>
+
+    <pre><code>private static final ThreadLocal&lt;User&gt; CURRENT_USER = new ThreadLocal&lt;&gt;();
+
+CURRENT_USER.set(user);
+try {
+    // 使用
+} finally {
+    CURRENT_USER.remove();   // 必须 remove
+}</code></pre>
+
+    <p>这里的 static final 与 finally 里的 remove，是两个不能省的约定：前者保证同一个 ThreadLocal 对象被复用，后者保证线程复用时不会读到上一个任务的值。</p>
+
+    <h3>底层结构</h3>
+
+    <pre><code>Thread
+└── ThreadLocalMap
+    └── Entry
+        ├── key   = WeakReference&lt;ThreadLocal&gt;
+        └── value = 强引用</code></pre>
+
+    <p>三个要点：key 是弱引用，所以 ThreadLocal 对象本身可能被回收；value 是强引用，key 没了 value 还在；线程池里的线程长期存活，value 就一直挂着。第一点和第二点合起来，就是泄漏的机制。</p>
+
+    <h3>为什么会泄漏</h3>
+
+    <pre><code>① ThreadLocal 对象被回收 → key 变成 null
+② value 还在 ThreadLocalMap 里
+③ 线程池线程一直活着
+④ value 无法回收 → 泄漏</code></pre>
+
+    <p>解决办法只有一句话：用完 remove，尤其是在线程池里。弱引用只是让 ThreadLocal 对象本身能被回收，它不会替你把 value 摘掉。</p>
+
+    <h3>InheritableThreadLocal 的局限</h3>
+
+    <pre><code>InheritableThreadLocal&lt;String&gt; tl = new InheritableThreadLocal&lt;&gt;();
+tl.set("parent");
+
+new Thread(() -&gt; {
+    System.out.println(tl.get());   // parent，子线程创建时复制
+}).start();</code></pre>
+
+    <p>它的局限全在「创建」两个字上：只在创建线程时复制；线程池复用线程，不会重新复制；异步任务和线程池里经常因此失效。解决方式要么手动传参，要么用 TransmittableThreadLocal（TTL）这类工具。</p>
+
+    <h3>常见用途</h3>
+
+    <table>
+      <thead>
+        <tr><th>用途</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>用户上下文</td><td>当前登录用户</td></tr>
+        <tr><td>traceId</td><td>链路追踪</td></tr>
+        <tr><td>事务上下文</td><td>框架的事务同步</td></tr>
+        <tr><td>租户 ID</td><td>多租户隔离</td></tr>
+        <tr><td>请求参数</td><td>避免层层传参</td></tr>
+      </tbody>
+    </table>
+
+    <p>这五种用途有一个共性：都是「一次请求内不变、贯穿整条调用链」的信息。反过来说，如果某个值在同一请求内会变，就不适合放在这里——线程复用时会变成共享状态。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>内存泄漏</td><td>线程池线程没 remove</td></tr>
+        <tr><td>数据串线程</td><td>上一个任务的值没清</td></tr>
+        <tr><td>子线程拿不到</td><td>Inheritable 在池里失效</td></tr>
+        <tr><td>异步任务拿不到</td><td>ThreadLocal 不跨线程</td></tr>
+      </tbody>
+    </table>
+
+    <p>第二行是最干净的错误来源：用户 A 的请求走了，线程被复用给用户 B，如果没 remove，B 就会读到 A 的身份。这类问题在压测和低峰期都不出现，只在并发时偶发。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>为什么 key 是弱引用，value 是强引用？</li>
+      <li>线程池里怎么传递上下文？</li>
+      <li>ThreadLocal 和 synchronized 的区别？</li>
+      <li>为什么 remove 比 set(null) 更好？</li>
+    </ol>
+
+    <p>第三问的答案在于方向：synchronized 是让多个线程排队访问同一份数据，ThreadLocal 是让每个线程各有一份，两者解决的是相反的问题。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：ThreadLocal 是「线程本地变量」。它是线程本地副本，变量本身仍是共享的那个 ThreadLocal 对象。</li>
+      <li>误区 2：弱引用就不会泄漏。key 弱、value 强，照样泄漏。</li>
+      <li>误区 3：InheritableThreadLocal 在线程池里能用。经常失效，因为不重新复制。</li>
+      <li>误区 4：不 remove 也没事。线程池里迟早出事。</li>
+    </ul>
+
+    <h2>九、并发容器与 BlockingQueue 选型</h2>
+
+    <p>并发容器是「已经处理好锁和可见性」的集合；阻塞队列是「满了等、空了等」的队列。前者解决正确性，后者解决节奏配合。</p>
+
+    <p>类比是装好红绿灯的路口与传送带：并发容器让你不用自己指挥交通；阻塞队列让生产快时能等一等、消费快时不会空转。</p>
+
+    <h3>常见并发容器</h3>
+
+    <table>
+      <thead>
+        <tr><th>容器</th><th>特点</th><th>适合</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>ConcurrentHashMap</td><td>分段或桶级锁，加 CAS</td><td>高并发键值访问</td></tr>
+        <tr><td>CopyOnWriteArrayList</td><td>写时复制，读无锁</td><td>读多写极少</td></tr>
+        <tr><td>ConcurrentLinkedQueue</td><td>无锁队列</td><td>高并发队列</td></tr>
+        <tr><td>BlockingQueue</td><td>阻塞队列</td><td>生产者消费者</td></tr>
+        <tr><td>ConcurrentSkipListMap</td><td>跳表，有序</td><td>并发有序 Map</td></tr>
+      </tbody>
+    </table>
+
+    <p>选型的关键是先问「读写比例」和「要不要有序」，再看容器。两者都不问就直接用 HashMap 加锁，通常是最差的选择。</p>
+
+    <h3>BlockingQueue 家族</h3>
+
+    <table>
+      <thead>
+        <tr><th>队列</th><th>有界</th><th>特点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>ArrayBlockingQueue</td><td>是</td><td>数组实现，公平可选</td></tr>
+        <tr><td>LinkedBlockingQueue</td><td>默认无界</td><td>链表实现，可指定容量</td></tr>
+        <tr><td>SynchronousQueue</td><td>0</td><td>不存，直接交接</td></tr>
+        <tr><td>PriorityBlockingQueue</td><td>无界</td><td>优先级</td></tr>
+        <tr><td>DelayQueue</td><td>无界</td><td>延迟任务</td></tr>
+        <tr><td>LinkedTransferQueue</td><td>无界</td><td>转移队列</td></tr>
+      </tbody>
+    </table>
+
+    <p>最常用的是 ArrayBlockingQueue：有界、容量可控，过载时会明确地表现出来，而不是悄悄堆积。</p>
+
+    <h3>生产者消费者最小例子</h3>
+
+    <pre><code>BlockingQueue&lt;Task&gt; queue = new ArrayBlockingQueue&lt;&gt;(1000);
+
+// 生产者
+queue.put(task);        // 满了阻塞
+// 或
+queue.offer(task, 1, TimeUnit.SECONDS); // 满了等 1 秒，失败返回 false
+
+// 消费者
+Task task = queue.take();   // 空了阻塞
+// 或
+Task task = queue.poll(1, TimeUnit.SECONDS);</code></pre>
+
+    <p>生产上的四条建议：队列必须有界；生产端用带超时的 offer，不要无限 put；消费端要处理中断和关闭信号；队列长度要进监控。第一条决定系统会不会崩，后三条决定崩的时候是否优雅。</p>
+
+    <h3>CopyOnWriteArrayList 的代价</h3>
+
+    <pre><code>读：直接读旧数组，无锁
+写：复制整个数组，改完替换引用</code></pre>
+
+    <p>它适合读多写极少的场景，比如监听器列表、配置列表。不适合写多或者数据量大的场景——每次写都要复制整个数组，内存和 CPU 两笔账一起付。另外它的迭代器是弱一致的，迭代过程中看不到新写入的数据，这一点在业务上必须提前接受。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>内存溢出</td><td>无界队列堆积</td></tr>
+        <tr><td>生产者永久阻塞</td><td>put 满了，没人消费</td></tr>
+        <tr><td>写时复制容器写多很慢</td><td>每次写都复制数组</td></tr>
+        <tr><td>迭代看不到最新数据</td><td>弱一致迭代器</td></tr>
+        <tr><td>消费者退出丢任务</td><td>没处理关闭流程</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行是优雅关闭的常见缺口：消费者线程收到退出信号直接 return，队列里剩下的任务既没人处理也没人记录，于是「重启一次丢一批数据」。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>ArrayBlockingQueue 和 LinkedBlockingQueue 怎么选？</li>
+      <li>SynchronousQueue 用在哪？缓存型线程池为什么用它？</li>
+      <li>写时复制适合什么场景？为什么写多不行？</li>
+      <li>阻塞队列怎么优雅关闭？</li>
+    </ol>
+
+    <p>第二问的答案在于语义：SynchronousQueue 不存储元素，提交任务就必须有线程当场接走，接不走就新建线程。所以配合它的线程池会随流量弹性伸缩，代价是高峰时线程数可能失控。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：并发容器等于线程安全的一切。复合操作仍要自己保证原子性。</li>
+      <li>误区 2：无界队列没事。它会堆积、溢出，并让延迟持续飙升。</li>
+      <li>误区 3：写时复制适合写多。写多会复制到崩溃。</li>
+      <li>误区 4：阻塞队列不用管关闭。关闭时要中断、放毒丸或者设超时。</li>
+    </ul>
+
+    <h2>十、死锁、锁竞争、排查与预防</h2>
+
+    <p>死锁是两个线程互相等对方持有的锁；锁竞争是很多线程抢同一把锁。前者是「卡死」，后者是「慢死」，处理方式完全不同。</p>
+
+    <p>死锁的类比是两个人各拿一半钥匙，都不肯先放，谁也开不了门。锁竞争的类比是早高峰只有一个闸机，队伍很长，但闸机一直在动。</p>
+
+    <h3>死锁的四个条件</h3>
+
+    <pre><code>① 互斥：资源一次只能一个线程用
+② 持有并等待：拿着一个，等另一个
+③ 不可抢占：不能强行抢
+④ 循环等待：你等我，我等你</code></pre>
+
+    <p>四个条件同时满足，才可能死锁。这句话的实用价值是：预防只需要破坏其中任意一个，通常最容易破坏的是第四个——统一加锁顺序。</p>
+
+    <h3>一个最小死锁</h3>
+
+    <pre><code>Object A = new Object();
+Object B = new Object();
+
+// 线程 1
+synchronized (A) {
+    sleep(100);
+    synchronized (B) { }
+}
+
+// 线程 2
+synchronized (B) {
+    sleep(100);
+    synchronized (A) { }
+}</code></pre>
+
+    <p>两段代码各自都很正确，合起来就是死锁。中间那个 sleep 不是必需的，但它让死锁更容易稳定复现——这也是这类问题在测试环境很难复现、上线后却频繁发生的原因。</p>
+
+    <h3>排查</h3>
+
+    <pre><code>jstack -l &lt;pid&gt; &gt; /tmp/thread.txt
+grep -A 30 'Found one Java-level deadlock' /tmp/thread.txt</code></pre>
+
+    <p>输出会直接告诉你：哪两个线程、各自持有什么锁、在等什么锁、以及完整栈。这也是排查的第一步应该是拿线程栈、而不是先猜代码。</p>
+
+    <p>顺带把线程状态记住：BLOCKED 是在等监视器锁；WAITING 是主动等待（wait 或 join）；TIMED_WAITING 是限时等待。大量线程停在 BLOCKED，说明锁竞争；大量停在 WAITING，说明在等某个永远不会来的通知。</p>
+
+    <h3>锁竞争</h3>
+
+    <pre><code>大量线程 BLOCKED 在同一把锁
+  → CPU 可能不高，但吞吐上不去
+  → 线程池队列堆积</code></pre>
+
+    <p>排查方法是：用 jstack 统计线程状态分布，找出那把锁对象，再看谁持锁时间最长。竞争的本质往往不是「锁太多」，而是「临界区里有慢操作」。</p>
+
+    <h3>预防</h3>
+
+    <pre><code>① 统一锁顺序
+② 用 tryLock(timeout)
+③ 减小锁粒度 / 缩短持锁时间
+④ 不在持锁时调用外部 IO / RPC
+⑤ 用并发容器 / 无锁结构
+⑥ 不同业务用不同锁 / 线程池</code></pre>
+
+    <p>六条里，第四条最能救命：持锁调用下游，等于把锁的持有时间交给别人决定。下游一慢，本地所有线程都在锁上排队，故障从下游传染到本服务。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>死锁</td><td>锁顺序相反</td></tr>
+        <tr><td>吞吐低</td><td>锁竞争激烈</td></tr>
+        <tr><td>线程池耗尽</td><td>持锁等下游</td></tr>
+        <tr><td>活锁</td><td>线程一直重试，没人前进</td></tr>
+        <tr><td>饥饿</td><td>低优先级线程一直拿不到锁</td></tr>
+      </tbody>
+    </table>
+
+    <p>活锁和死锁的区别值得记：死锁是「都不动」，活锁是「都在动，但毫无进展」——CPU 很高，业务零进度。两者在监控上长得完全相反。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>死锁和活锁的区别？</li>
+      <li>死锁一定 CPU 高吗？</li>
+      <li>怎么用 jstack 快速定位？</li>
+      <li>数据库死锁和 Java 死锁怎么区分？</li>
+    </ol>
+
+    <p>第二问的答案是不一定：死锁线程在等待，CPU 可能很低，这也是为什么「CPU 不高但没响应」同样需要看线程栈。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：死锁一定 CPU 高。死锁线程在等，CPU 可能很低。</li>
+      <li>误区 2：只有 synchronized 会死锁。ReentrantLock、数据库锁、分布式锁都会。</li>
+      <li>误区 3：加超时就能根治。超时能缓解，但可能把死锁变成偶发的失败。</li>
+      <li>误区 4：锁顺序不重要。统一顺序是最有效的预防手段。</li>
+    </ul>
+
+    <h2>十一、虚拟线程、结构化并发与反应式</h2>
+
+    <p>虚拟线程是 JDK 21 的「轻量线程」，让阻塞式代码也能支撑高并发；它不是万能。理解它的关键是分清「线程」和「载体」：真正占操作系统线程的是载体，虚拟线程只是排队等着上载体的任务。</p>
+
+    <p>类比是平台线程像正式员工，数量有限；虚拟线程像临时工，便宜、可以大量招，但真正干活还要用有限的工位。招人不是瓶颈，工位才是。</p>
+
+    <h3>平台线程的问题</h3>
+
+    <pre><code>// 每个请求一个平台线程
+new Thread(() -&gt; {
+    // 阻塞等 DB / RPC
+}).start();</code></pre>
+
+    <p>三个问题：线程创建与切换成本高；阻塞时占着线程不放；高并发下线程数会爆炸。三者叠加，结果就是「一类请求把线程池占满，其他请求全部排队」。</p>
+
+    <h3>虚拟线程怎么用（JDK 21）</h3>
+
+    <pre><code>Thread t = Thread.ofVirtual().start(() -&gt; {
+    // 阻塞代码
+});
+t.join();</code></pre>
+
+    <p>更常见的是按任务创建：</p>
+
+    <pre><code>try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+    executor.submit(() -&gt; doSomething());
+}</code></pre>
+
+    <p>三个关键点：每个任务一个虚拟线程，不要池化；阻塞时会自动让出载体线程；适合 IO 密集或阻塞型场景。第二点是它的立身之本，第三点则划定了它的适用范围。</p>
+
+    <h3>不适合什么</h3>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>CPU 密集型</td><td>虚拟线程不会让 CPU 变快</td></tr>
+        <tr><td>大量 synchronized 阻塞</td><td>可能 pin 住载体线程（JDK 21）</td></tr>
+        <tr><td>JNI 或本地阻塞</td><td>同样可能 pin</td></tr>
+        <tr><td>需要池隔离与限流</td><td>虚拟线程本身不限制并发</td></tr>
+      </tbody>
+    </table>
+
+    <p>关于 pin：JDK 21 里某些 synchronized 与 JNI 场景会把载体线程钉住，载体被钉住就无法复用于其他虚拟线程。后续版本在持续改善，具体行为以实际使用的 JDK 为准。</p>
+
+    <h3>结构化并发</h3>
+
+    <p>JDK 21 的预览特性，思路是让子任务的生命周期跟随一个作用域：</p>
+
+    <pre><code>try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {
+    var user = scope.fork(() -&gt; loadUser());
+    var order = scope.fork(() -&gt; loadOrder());
+    scope.join();
+    scope.throwIfFailed();
+    // 合并
+}</code></pre>
+
+    <p>好处是子任务有明确的生命周期，失败一起取消，不会泄漏线程。它解决的是 CompletableFuture 里那个老问题：异步任务发出去之后，谁负责在失败时把它们全部收掉。</p>
+
+    <h3>反应式</h3>
+
+    <pre><code>非阻塞 + 事件驱动 + 背压</code></pre>
+
+    <p>它适合高并发 IO 与流式处理，代价是学习曲线、调试难度和生态绑定。而虚拟线程让阻塞式代码也能高并发，于是很多场景不必再上反应式——如果团队没有现成的反应式经验，从阻塞加虚拟线程开始通常是更便宜的路。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>虚拟线程没变快</td><td>CPU 密集或锁竞争</td></tr>
+        <tr><td>载体线程被 pin</td><td>synchronized 或 JNI 阻塞</td></tr>
+        <tr><td>无限创建任务</td><td>没有限流与背压</td></tr>
+        <tr><td>以为能替代线程池</td><td>虚拟线程不负责限流与隔离</td></tr>
+      </tbody>
+    </table>
+
+    <p>第四行是最容易误解的：虚拟线程让「创建线程」变便宜，但没有让你「同时打下游的请求数」变安全。限流、隔离、监控这些事，仍然要自己配。</p>
+
+    <h3>深挖问题</h3>
+
+    <ol>
+      <li>虚拟线程和平台线程的区别？</li>
+      <li>为什么不要池化虚拟线程？</li>
+      <li>pinning 是什么？</li>
+      <li>虚拟线程和反应式怎么选？</li>
+    </ol>
+
+    <p>第二问的理由很直接：池化是为了复用昂贵的资源，而虚拟线程本身很便宜，池化反而引入了队列和容量问题，把简单问题复杂化。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：虚拟线程一定快。CPU 密集或锁竞争场景不会。</li>
+      <li>误区 2：可以无限创建。任务无限，下游和内存照样崩。</li>
+      <li>误区 3：虚拟线程能替代线程池。它不提供限流、隔离与监控。</li>
+      <li>误区 4：虚拟线程能解决所有并发问题。共享数据的竞争照样要锁。</li>
+    </ul>
+
+    <h2>十二、并发设计题：限流、批量聚合、生产者消费者、异步编排</h2>
+
+    <p>这类设计题考的不是 API，而是三句话：有界、可退、可观测。有界指队列和线程都有上限，可退指过载时有确定的后退方式，可观测指出事时能看见。</p>
+
+    <p>类比是设计一条生产线：入口限流，中间有界队列，工人数量固定，堵了就降级或拒绝，并且有仪表盘。少任何一个环节，生产线都会在某天突然停摆。</p>
+
+    <h3>限流</h3>
+
+    <pre><code>令牌桶：  按固定速率发令牌，有令牌才能过，允许突发
+漏桶：    固定速率流出，平滑流量
+滑动窗口：统计最近一段时间内的请求数</code></pre>
+
+    <p>三个关键决策：限流放网关还是服务端，通常都要；单机限流还是分布式限流，取决于实例数和精度要求；被限流之后怎么办，拒绝、排队还是降级。第三个决策最容易被跳过，也最影响用户体验。</p>
+
+    <h3>批量聚合</h3>
+
+    <pre><code>请求 1 → 暂存
+请求 2 → 暂存
+...
+数量到 N 或超时 → 一次批量处理</code></pre>
+
+    <p>四个关键点：队列有界；超时要能触发，不能一直等；失败要有重试或补偿；批量大小按下游能力定。第二条最常被忽略——攒不够 N 就一直攒，最后每个用户都在等一个永远不会满的批次。</p>
+
+    <h3>生产者消费者</h3>
+
+    <pre><code>BlockingQueue&lt;Task&gt; queue = new ArrayBlockingQueue&lt;&gt;(1000);</code></pre>
+
+    <p>关键仍然是有界、带超时的入队、处理中断与关闭、监控队列长度与消费速率。这四条在前面线程池和阻塞队列两节都出现过，因为它们是同一套东西的两种用法。</p>
+
+    <h3>异步编排</h3>
+
+    <pre><code>CompletableFuture.allOf(...)   → 等所有
+CompletableFuture.anyOf(...)   → 任意一个</code></pre>
+
+    <p>关键点：自定义线程池，不要用公共池；超时加兜底；异常统一处理；上下文显式传递。四条里前两条决定系统会不会被拖死，后两条决定出问题时能不能查到。</p>
+
+    <h3>一个通用 checklist</h3>
+
+    <pre><code>[ ] 队列有界吗？
+[ ] 有超时吗？
+[ ] 有拒绝 / 降级吗？
+[ ] 有监控吗（队列长度 / 活跃线程 / 拒绝数 / RT）？
+[ ] 能优雅关闭吗？
+[ ] 失败会丢数据吗？
+[ ] 下游能承受这个并发吗？</code></pre>
+
+    <p>这七问可以直接套在任何并发设计上。它们不保证设计最优，但能保证不会犯结构性错误——而结构性错误恰恰是上线后最难补救的那一类。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：并发等于多开线程。并发设计的核心是限流、隔离、背压与可观测。</li>
+      <li>误区 2：队列越大越好。队列只是缓冲，不是过载的解法。</li>
+      <li>误区 3：拒绝等于丢数据。可以降级、转异步、落盘或补偿。</li>
+      <li>误区 4：异步一定快。任务小或竞争大时，异步反而更慢。</li>
+    </ul>
+
+    <h2>十三、十个最贵的误解</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误解</th><th>事实</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>volatile 能保证原子性</td><td>只保证可见性与有序性，count++ 照样丢更新</td></tr>
+        <tr><td>2</td><td>线程池先扩到 max，再排队</td><td>实际顺序是先 core，再队列，再 max，最后拒绝</td></tr>
+        <tr><td>3</td><td>无界队列安全</td><td>会堆积、内存溢出、延迟飙升</td></tr>
+        <tr><td>4</td><td>线程池越大越好</td><td>上下文切换、内存、下游压力都会上来</td></tr>
+        <tr><td>5</td><td>无锁一定比有锁快</td><td>高竞争下 CAS 自旋可能更慢</td></tr>
+        <tr><td>6</td><td>公平锁性能更好</td><td>通常非公平锁吞吐更高</td></tr>
+        <tr><td>7</td><td>ThreadLocal 用弱引用就不会泄漏</td><td>key 弱、value 强，线程池里照样泄漏</td></tr>
+        <tr><td>8</td><td>写时复制适合写多</td><td>每次写都复制数组，写多会崩</td></tr>
+        <tr><td>9</td><td>虚拟线程万能</td><td>CPU 密集、锁竞争、无限任务都不行</td></tr>
+        <tr><td>10</td><td>异步一定快</td><td>任务小或竞争大时，异步反而更慢</td></tr>
+      </tbody>
+    </table>
+
+    <p>这十条，是「知道名词」和「真正理解」的分水岭。前五条几乎每个团队都踩过至少一条，而且踩的时候都不觉得自己在犯错——因为这些误解本身听起来都很合理。</p>
+
+    <h2>十四、自测清单</h2>
+
+    <p>能用自己的话讲清下面这些，就算过关：</p>
+
+    <ul>
+      <li>JMM 的可见性、原子性、有序性分别是什么。</li>
+      <li>volatile 做了什么、没做什么。</li>
+      <li>DCL 单例为什么需要 volatile。</li>
+      <li>synchronized 锁升级的过程与适用边界。</li>
+      <li>AQS 的 state、队列与 park 是怎么回事。</li>
+      <li>CAS、ABA、LongAdder 各自的取舍。</li>
+      <li>线程池的任务执行顺序，以及为什么无界队列危险。</li>
+      <li>CompletableFuture 的编排、异常、超时与线程池。</li>
+      <li>ThreadLocal 为什么泄漏，线程池里怎么传上下文。</li>
+      <li>死锁怎么排查、怎么预防。</li>
+      <li>虚拟线程适合什么、不适合什么。</li>
+      <li>并发设计题里的「有界、可退、可观测」。</li>
+    </ul>
+
+    <p>这份清单的用法和上一篇一样：不是背答案，而是自查。哪一条讲不完整，基本就对应你最近一次卡住的地方——并发问题的排查经验，几乎都是这样一条一条补出来的。</p>
+
+    <h2>十五、下一篇</h2>
+
+    <p>这一篇讲的是「多个线程同时读写共享数据时，怎么不出错、不拖慢、不把系统拖死」。</p>
+
+    <p>下一篇换一个更底层的视角：<strong>JVM——内存、GC 与类加载</strong>——你的对象分配在哪里、什么时候被回收、类是怎么被加载进内存的。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

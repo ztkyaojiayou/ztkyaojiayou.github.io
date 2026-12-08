@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Spring Boot：自动配置的边界 - 架构复盘与方法论</title>
+  <meta name="description" content="自动配置解决的是「约定」这一层：它给了你默认，也划了边界。越过边界——组件选型、版本矩阵、注解生效条件——就得自己接手。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>Spring Boot——自动配置的边界</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 37 篇</div>
+
+    <div class="takeaway">
+      <p>自动配置的价值，是<strong>把大量「默认」替你定好，你只要在边界内写业务。</strong></p>
+      <p>但它只管「约定」这一层：<strong>组件不引入就不生效，版本不匹配就启动失败，注解加了没有代理也白加。</strong></p>
+      <p>边界之外的部分，从注册中心到熔断规则，<strong>没有一条能靠自动配置替你负责。</strong></p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目。</em></p>
+
+    <h2>一、先看一张地图</h2>
+
+    <p>这类框架常被当成「一个东西」来学，但它的真实面貌是「一组组件的集合」。这些组件聚在一起，其实只在回答四个问题：服务之间怎么找到彼此、配置怎么统一并动态下发、流量怎么进来又怎么调出去、出了问题怎么保护和怎么定位。</p>
+
+    <pre><code>① 服务怎么找到彼此          → 注册中心
+② 配置怎么统一、怎么动态刷新 → 配置中心
+③ 流量怎么进来、怎么调出去   → 网关 / 声明式调用 / 负载均衡
+④ 出问题怎么保护、怎么定位   → 熔断限流 / 链路追踪 / 灰度</code></pre>
+
+    <p>这张图值得记住，因为后面每一个主题都挂在它的某一格上。挂不上去的组件，往往是团队自己加的，而不是这套体系里本来安排的位置。</p>
+
+    <p>而在这张图之下，还有一层更基础的东西：自动配置。它替你把大量默认值定好了——依赖怎么放、配置项写在哪、Bean 怎么装起来。但它同时也划了一条边界：越往下，它能替你决定的事越少。</p>
+
+    <figure>
+      <svg viewBox="0 0 960 340" role="img" aria-label="自动配置的三层：约定、条件装配、扩展点">
+        <text x="30" y="26" font-size="12" fill="#2c3e50">自动配置只覆盖「约定」这一段，越往下越要自己接</text>
+
+        <rect x="30" y="50" width="560" height="72" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="50" y="76" font-size="11" fill="#3f9a63">第一层 · 约定</text>
+        <text x="50" y="98" font-size="9" fill="#8a9199">starter 的命名、配置项的前缀、默认值的取值、版本之间的对应关系</text>
+        <text x="50" y="114" font-size="9" fill="#8a9199">按约定放依赖、按约定写配置，它就猜得出你要什么</text>
+
+        <rect x="30" y="136" width="560" height="72" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="50" y="162" font-size="11" fill="#5a6068">第二层 · 条件装配</text>
+        <text x="50" y="184" font-size="9" fill="#8a9199">类路径上有才生效，Bean 存在才生效，配置项打开才生效</text>
+        <text x="50" y="200" font-size="9" fill="#8a9199">条件不满足时不报错，只是静默不做——「加了没反应」都出在这一层</text>
+
+        <rect x="30" y="222" width="560" height="72" rx="4" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.8"/>
+        <text x="50" y="248" font-size="11" fill="#b06a6a">第三层 · 扩展点</text>
+        <text x="50" y="270" font-size="9" fill="#8a9199">路由与过滤器、声明式调用的拦截、熔断与灰度的接入位置</text>
+        <text x="50" y="286" font-size="9" fill="#b06a6a">它留给你位置，但不替你做决定；默认值只能当起点</text>
+
+        <line x1="610" y1="48" x2="610" y2="288" stroke="#c9cfd8" stroke-width="1.2"/>
+        <path d="M604 282 L610 296 L616 282 Z" fill="#c9cfd8"/>
+
+        <text x="626" y="86" font-size="9" fill="#3f9a63">自动配置覆盖到此</text>
+        <text x="626" y="102" font-size="8.5" fill="#8a9199">这部分不需要证明自己</text>
+
+        <text x="626" y="172" font-size="9" fill="#5a6068">条件满足才装配</text>
+        <text x="626" y="188" font-size="8.5" fill="#8a9199">不满足就是「不存在」</text>
+
+        <text x="626" y="258" font-size="9" fill="#b06a6a">剩下的都得自己定</text>
+        <text x="626" y="274" font-size="8.5" fill="#8a9199">取值要按业务量级与团队能力算</text>
+
+        <text x="30" y="326" font-size="10" fill="#8a9199">所以读这类框架，第一个问题不是「它有什么功能」，而是「它在哪一层帮我、在哪一层把责任还给我」。</text>
+
+        <defs></defs>
+      </svg>
+      <figcaption>三层往下走，能替你决定的越来越少</figcaption>
+    </figure>
+
+    <p>第一层是约定。自动配置的核心产出其实不是代码，是约定：starter 的命名规律、配置项的前缀、默认值的取值，以及各版本之间的对应关系。你按约定放依赖、按约定写配置，它就能猜出你要什么。这一层之所以可靠，是因为它不依赖你理解它。</p>
+
+    <p>第二层是条件装配。它只在条件满足时才生效——类路径上有没有这个类、容器里有没有这个 Bean、配置项有没有打开。条件不满足时它不报错，只是安静地什么都不做。所以「依赖加了却没反应」这类问题，几乎总是这一层的事，而不是功能本身不存在。</p>
+
+    <p>第三层是扩展点。路由怎么配、调用怎么拦、熔断规则从哪里来、灰度按什么维度切——这些位置它留给你，但不替你做决定。默认值只能当起点，真正的取值要按业务量级和团队能力算出来。</p>
+
+    <p>后面七节，讲的基本都是第三层的事。因为第一层和第二层出了问题，现象往往很明确（启动失败、依赖缺失）；真正让人在深夜反复排查的，永远是第三层里那些「配了但不对」的取值。</p>
+
+    <h2>二、组件全景、版本与选型</h2>
+
+    <p>先摆一个事实：它是一组组件的集合，不是单个框架。这句话听上去像废话，但选型时经常被忽略——不少人默认「引入依赖就有了全部能力」，实际上注册中心、配置中心、网关、熔断，每一件都要单独选、单独接、单独运维。</p>
+
+    <p>一个更贴切的类比是装修一套房子：水电、门锁、监控、消防各是各的，各有各的品牌、工期和验收标准。买了「装修套餐」不等于这些就自动到位了，只是省掉了逐项找人的部分。</p>
+
+    <h3>组件全景</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>常见选择</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>注册中心</td><td>Eureka、Consul、Nacos、Zookeeper、K8s DNS</td></tr>
+        <tr><td>配置中心</td><td>Spring Cloud Config、Nacos Config、Apollo、Consul KV</td></tr>
+        <tr><td>网关</td><td>Spring Cloud Gateway、Nginx、Kong、APISIX、Envoy</td></tr>
+        <tr><td>负载均衡</td><td>Spring Cloud LoadBalancer、Ribbon（老）</td></tr>
+        <tr><td>声明式调用</td><td>OpenFeign、RestTemplate、WebClient、HTTP Interface</td></tr>
+        <tr><td>熔断与限流</td><td>Sentinel、Resilience4j、Hystrix（老）</td></tr>
+        <tr><td>链路追踪</td><td>Micrometer Tracing、Sleuth（老）、OpenTelemetry</td></tr>
+        <tr><td>消息</td><td>Spring Cloud Stream、Kafka 或 RocketMQ 的 Binder</td></tr>
+        <tr><td>分布式事务</td><td>Seata</td></tr>
+      </tbody>
+    </table>
+
+    <p>表格里每一行都代表一次独立的选择，而且这些选择并不互相绑定——你可以用 Consul 做注册、用 Nacos 做配置、用 Resilience4j 做熔断。标了「老」的几项，多半还能跑，但新项目一般不会从它们开始。</p>
+
+    <h3>两套常见组合</h3>
+
+    <p>实际落地时，组件很少逐个挑，而是成套地用。常见的有两套：</p>
+
+    <pre><code>Spring Cloud 官方组合：
+  Eureka 或 Consul + Config + Gateway + LoadBalancer
+  + OpenFeign + Resilience4j + Micrometer Tracing
+
+以 Nacos 为核心的组合：
+  Nacos（注册 + 配置）+ Gateway + LoadBalancer
+  + OpenFeign + Sentinel + RocketMQ + Seata</code></pre>
+
+    <p>官方组合更贴近框架自身的迭代节奏，版本对齐容易，文档也集中；以 Nacos 为核心的那套把注册与配置合成一个组件，接进来的中间件更全，但版本要对齐生态自己的兼容表。没有绝对的好坏，看团队、看已有生态、看运维能力。</p>
+
+    <h3>版本兼容</h3>
+
+    <p>Spring Boot、Spring Cloud 和生态组件的版本是强绑定的，大体按年份对齐：</p>
+
+    <pre><code>Spring Boot 版本 ↔ Spring Cloud 版本 ↔ 生态组件版本</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>Spring Boot</th><th>Spring Cloud</th><th>生态组件（Nacos 等）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>2.6 / 2.7</td><td>2021.0.x</td><td>2021.0.x</td></tr>
+        <tr><td>3.0 / 3.1</td><td>2022.0.x</td><td>2022.0.x</td></tr>
+        <tr><td>3.2 / 3.3</td><td>2023.0.x</td><td>2023.0.x</td></tr>
+      </tbody>
+    </table>
+
+    <p>必须强调一句：以官方兼容表为准，不要混搭。混搭最典型的后果不是编译报错，而是启动时报一个看起来毫不相关的错误——某个类找不到，或者某个方法不存在，排查成本极高，因为你不会第一时间怀疑版本。</p>
+
+    <h3>选型原则</h3>
+
+    <table>
+      <thead>
+        <tr><th>维度</th><th>要问的问题</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>团队</td><td>有没有运维和排查这个组件的能力</td></tr>
+        <tr><td>规模</td><td>服务数、团队数、流量有多大</td></tr>
+        <tr><td>生态</td><td>云厂商、已有中间件、监控体系是否匹配</td></tr>
+        <tr><td>成本</td><td>机器、人力、学习曲线各要付多少</td></tr>
+        <tr><td>演进</td><td>将来能不能替换、能不能回滚</td></tr>
+      </tbody>
+    </table>
+
+    <p>五个维度里，最容易被低估的是「团队」和「演进」。组件选进来容易，换出去很难——一旦成为流量入口或数据主源，替换成本就随规模指数上升。所以选型时问「三年后还要它吗」，比问「它的功能全不全」更有用。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>启动报版本不兼容</td><td>Boot 与 Cloud 混搭</td></tr>
+        <tr><td>组件不生效</td><td>没引入 starter，或没开注解</td></tr>
+        <tr><td>注册不上</td><td>网络、命名空间、配置写错</td></tr>
+        <tr><td>配置不刷新</td><td>没加刷新注解，或推送没到达</td></tr>
+        <tr><td>熔断不生效</td><td>规则、依赖、代理三者之一没到位</td></tr>
+      </tbody>
+    </table>
+
+    <p>这些现象有一个共同点：报错信息通常指不到真正的原因。版本混搭往往在启动阶段以类或方法找不到的形式出现；组件不生效是完全静默的；注册不上多半是网络或命名空间；配置不刷新要分清是没加刷新注解还是推送没到；熔断不生效则要依次确认规则有没有配、依赖有没有引、代理有没有生效。排查顺序比经验更重要。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：认为它就是 Netflix 那一套。实际上 Netflix 系组件大多已进入维护状态，主流选择早就多元化了。</li>
+      <li>误区 2：认为版本可以随便搭。三者之间有严格的兼容矩阵，混搭的代价往往在启动或运行期才暴露。</li>
+      <li>误区 3：认为组件越多越好。每接一个组件就多一套配置、一套监控、一套故障模式，复杂度与运维成本同步上升。</li>
+      <li>误区 4：认为框架能解决所有微服务问题。数据一致性、业务边界这些问题仍在应用层，框架不替你回答。</li>
+      <li>误区 5：选型只看功能列表。功能只是入场券，团队能不能运维、出事能不能回滚同样重要。</li>
+    </ul>
+
+    <h2>三、注册中心与配置中心</h2>
+
+    <p>注册中心是电话簿，配置中心是公告栏。电话簿解决「怎么找到人」：新员工登记号码，找人时查本子。公告栏解决「改了大家都能看到」：一份内容改了，所有看板的人都看到新的。</p>
+
+    <p>两者的运维要求也完全不同。电话簿怕的是查到过期号码；公告栏怕的是改了没人知道，或者改错了收不回来——所以公告栏还必须配版本、回滚和灰度。这也是为什么配置中心往往比注册中心更难选：它的失败是「行为变了」，而注册中心的失败多半只是「调用失败一次」。</p>
+
+    <h3>注册中心</h3>
+
+    <table>
+      <thead>
+        <tr><th>组件</th><th>一致性</th><th>特点</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Eureka</td><td>AP</td><td>自我保护，客户端缓存</td></tr>
+        <tr><td>Consul</td><td>CP</td><td>Raft，服务发现加 KV</td></tr>
+        <tr><td>Nacos</td><td>AP / CP 可切</td><td>命名服务走 AP，配置走 CP</td></tr>
+        <tr><td>Zookeeper</td><td>CP</td><td>临时节点，Watcher</td></tr>
+        <tr><td>K8s DNS</td><td>—</td><td>云原生，依赖 K8s</td></tr>
+      </tbody>
+    </table>
+
+    <p>注册中心通常更看重可用性（AP）：实例列表短暂旧一点是可以接受的，最坏也就是调到一个刚下线的实例，靠重试和健康检查兜住；而如果为了强一致把它做成 CP，代价是它自己一抖，整个调用面都受影响。</p>
+
+    <p>Nacos 的特殊之处是两种模式可以切：命名服务走 AP，配置走 CP。这本身就说明「注册中心必须强一致」这个印象并不成立——同一个组件在不同用途下，对一致性的要求并不一样。</p>
+
+    <h3>服务注册与发现流程</h3>
+
+    <pre><code>服务启动 → 注册到注册中心
+消费者拉取或订阅实例列表
+负载均衡选一个实例调用
+心跳 / 健康检查
+实例下线 → 摘除</code></pre>
+
+    <p>这条链路上任何一环慢，最终都表现成「调用不到」。心跳与健康检查决定摘除速度：当摘除慢于实例真实下线的速度时，就会出现一段「调用打到已下线实例」的窗口。这个窗口只能靠超时、重试和客户端的本地缓存来吸收，不能靠祈祷它不存在。</p>
+
+    <h3>配置中心</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>动态刷新</td><td>不重启即可生效</td></tr>
+        <tr><td>版本与回滚</td><td>每一次变更都可追溯</td></tr>
+        <tr><td>灰度</td><td>按实例或分组生效</td></tr>
+        <tr><td>权限与审计</td><td>谁在什么时候改了什么</td></tr>
+        <tr><td>推送或长轮询</td><td>决定生效的实时性</td></tr>
+      </tbody>
+    </table>
+
+    <p>一个常见的用法是这样的：</p>
+
+    <pre><code>@RefreshScope
+@RestController
+public class ConfigController {
+    @Value("${feature.enabled:false}")
+    private boolean enabled;
+}</code></pre>
+
+    <p>这段代码的重点不是注解本身，而是它把「配置变了」变成了「Bean 重新绑定」。所以判断配置有没有生效，不能只看配置中心里的值——要确认刷新注解覆盖到了这个 Bean，也要确认推送真的到达了这台实例。</p>
+
+    <h3>命名空间与分组</h3>
+
+    <pre><code>namespace（环境 / 租户）
+  └── group（业务 / 团队）
+        └── dataId（配置）</code></pre>
+
+    <p>这三层结构的用途，是把「环境」「团队」「配置项」分开。分得清的团队，配置是资产；分不清的团队，配置本身就是故障源。一句话：不要把测试配置上生产——而在执行层面，这句话的等价表述就是 namespace 与 group 不要写错。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>调用到已下线实例</td><td>注册中心未及时摘除</td></tr>
+        <tr><td>配置不生效</td><td>没刷新、推送失败、优先级被覆盖</td></tr>
+        <tr><td>配置出错</td><td>没有灰度、没有回滚</td></tr>
+        <tr><td>注册中心挂了</td><td>客户端缓存和本地快照兜底</td></tr>
+        <tr><td>环境混用</td><td>namespace 或 group 配错</td></tr>
+      </tbody>
+    </table>
+
+    <p>第三行值得单独说：配置出错的杀伤面比代码出错更大，因为代码错了有发布流程兜着，配置错了往往一条推送就到全量实例。所以「配置必须有灰度和回滚」，不是合规要求，是止损要求。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：注册中心必须强一致。实际上通常 AP 更实用，短暂的列表陈旧比整体不可用便宜得多。</li>
+      <li>误区 2：Nacos 只能做注册中心。它还能做配置中心，很多人只用了一半。</li>
+      <li>误区 3：配置改了马上全量生效。还有推送、缓存和优先级，这三样任何一样都可能让变更「看起来没生效」。</li>
+      <li>误区 4：注册中心挂了服务就挂。客户端通常有缓存，短期内还能按旧列表继续调用。</li>
+      <li>误区 5：namespace 只是个名字。它是环境与租户的隔离边界，写错的后果是数据串环境。</li>
+    </ul>
+
+    <h2>四、网关、响应式模型与线程</h2>
+
+    <p>网关是所有流量的统一入口，负责路由、鉴权、限流和灰度。它基于响应式模型，因此有一条硬约束：不能阻塞。</p>
+
+    <p>类比是小区大门和前台。所有人先到这里登记、验证、分流；前台的人手很少，所以不能让每个人站着聊半天。前台一旦被某个人占住，后面排队的人全都进不来。</p>
+
+    <h3>能做什么</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>路由</td><td>按路径、域名、Header 转发</td></tr>
+        <tr><td>鉴权</td><td>JWT、OAuth2、签名</td></tr>
+        <tr><td>限流</td><td>按 IP、用户、接口</td></tr>
+        <tr><td>熔断与重试</td><td>保护后端</td></tr>
+        <tr><td>日志与链路</td><td>统一入口统一埋点</td></tr>
+        <tr><td>灰度</td><td>按 Header 或用户分流</td></tr>
+        <tr><td>协议转换</td><td>HTTP、WebSocket、gRPC</td></tr>
+      </tbody>
+    </table>
+
+    <p>这些能力之所以放在网关而不是各服务里，是因为它们都依赖「看得到全量流量」。每个服务各写一份鉴权，规则迟早不一致；而放在网关，只有一处需要改。</p>
+
+    <h3>路由配置</h3>
+
+    <pre><code>spring:
+  cloud:
+    gateway:
+      routes:
+        - id: order
+          uri: lb://order-service
+          predicates:
+            - Path=/api/order/&#42;&#42;
+          filters:
+            - StripPrefix=2
+            - AddRequestHeader=X-From, gateway</code></pre>
+
+    <ul>
+      <li>uri 以 lb 开头，表示走注册中心与负载均衡，而不是写死地址。</li>
+      <li>predicates 决定这条路由匹配哪些请求。</li>
+      <li>filters 负责改写、限流、熔断这类动作。</li>
+    </ul>
+
+    <p>配置本身不难，难的是路由的边界怎么划。一条路由对应一个后端服务，如果一个服务被拆成好几条路径规则，说明它的前缀设计可能已经乱了。</p>
+
+    <h3>响应式模型的线程</h3>
+
+    <pre><code>少量 EventLoop 线程处理大量连接
+不能阻塞！</code></pre>
+
+    <p>这个模型的前提是：任何一段代码都不许长时间占住线程。常见的破坏方式有三种：在过滤器里做同步的数据库或远程调用、处理大文件或大报文、以及阻塞式的鉴权。三者都会把 EventLoop 从「调度者」变成「苦力」，吞吐断崖式下跌。</p>
+
+    <p>确实需要阻塞时，要切到弹性线程池上去做，不要占着 EventLoop。这条规则听起来像性能优化，实际上是可用性问题：占满之后，连健康检查都会没响应。</p>
+
+    <h3>限流</h3>
+
+    <pre><code>Redis + Lua 令牌桶
+KeyResolver 按 IP / 用户 / 接口
+超限返回 429</code></pre>
+
+    <p>网关限流的职责是保护后端，让涌进来的流量被削到后端能承受的量。但这不等于「限流放在网关就够了」——服务内部同样要有限流，因为网关看不见服务之间的调用，也看不见内部的任务提交。</p>
+
+    <h3>鉴权</h3>
+
+    <ul>
+      <li>JWT 校验：在入口验签，确认身份可信。</li>
+      <li>OAuth2 Token：需要和授权服务对齐格式与过期策略。</li>
+      <li>签名与时间戳：用于服务之间的调用鉴权。</li>
+      <li>职责划分：网关做粗粒度，服务做细粒度。</li>
+    </ul>
+
+    <p>最后一条是最容易做坏的：如果网关什么权限都判，它的规则会越来越厚；如果服务什么都不判，任何绕过网关的调用都是后门。合理的切法是网关判「能不能进这个系统」，服务判「能不能做这个操作」。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>502 或 504</td><td>后端不可用或超时</td></tr>
+        <tr><td>网关 CPU 高</td><td>阻塞调用或大报文</td></tr>
+        <tr><td>限流误杀</td><td>阈值或维度配得不对</td></tr>
+        <tr><td>鉴权失败</td><td>Token、时钟、密钥</td></tr>
+        <tr><td>整体不可用</td><td>网关没有高可用</td></tr>
+      </tbody>
+    </table>
+
+    <p>最后一行是结构性风险：网关是全站流量的单点，它的高可用不是「部署两台」，而是「两台以上，且入口层不会因为一台故障就把流量全压到另一台」。这一层的容量规划，通常比任何微服务都更保守。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：网关只是转发。它还承担鉴权、限流和观测，这些职责决定它不能太薄。</li>
+      <li>误区 2：网关可以做业务。一旦开始写业务逻辑，它就会长成新的单体。</li>
+      <li>误区 3：响应式一定比传统 MVC 快。里面只要有阻塞调用，反而更糟。</li>
+      <li>误区 4：限流放网关就够了。服务内部也要保护自己。</li>
+      <li>误区 5：网关不会挂。它是单点，必须专门做高可用和降级预案。</li>
+    </ul>
+
+    <h2>五、声明式调用、负载均衡、超时与重试</h2>
+
+    <p>声明式调用的价值，是让你「像调本地方法一样调远程服务」；负载均衡负责从实例列表里挑一个；超时和重试负责在出错时保护调用方。</p>
+
+    <p>类比是打电话：声明式客户端是拨号盘，负载均衡是接线员，超时是「等多久挂断」，重试是「没接通再打一次」。四个动作都有明确的边界，缺一个，另外三个就会互相伤害。</p>
+
+    <h3>声明式客户端</h3>
+
+    <pre><code>@FeignClient(name = "order-service", fallback = OrderFallback.class)
+public interface OrderClient {
+    @GetMapping("/orders/{id}")
+    Order get(@PathVariable("id") Long id);
+}</code></pre>
+
+    <p>接口定义好之后，还要在启动类上打开它：</p>
+
+    <pre><code>@EnableFeignClients
+@SpringBootApplication
+public class App {}</code></pre>
+
+    <p>这种写法的代价是抽象：调用远程和调用本地长得一模一样，于是很容易忘记它的延迟高了三个数量级。所以「像本地方法」只是语法上的方便，不是性能上的等价。</p>
+
+    <h3>负载均衡</h3>
+
+    <pre><code>Spring Cloud LoadBalancer（新）
+Ribbon（老，已淘汰）</code></pre>
+
+    <ul>
+      <li>策略包括轮询、随机、权重、同机房优先。</li>
+      <li>实例列表来自注册中心，不是本地配置。</li>
+      <li>需要配合健康检查与摘除。</li>
+    </ul>
+
+    <p>策略选择影响很大：同机房优先能显著降低跨机房延迟，但在机房级故障时会瞬间变成跨机房全量。所以策略要配，但不能只配策略，还要配容量冗余。</p>
+
+    <h3>超时</h3>
+
+    <pre><code>feign:
+  client:
+    config:
+      default:
+        connectTimeout: 1000
+        readTimeout: 3000</code></pre>
+
+    <p>一定要显式设置。默认值可能很长，故障时会把线程一直占着——上游以为自己在等结果，实际上在等一个永远不会来的响应。超时的取值应该来自下游的 P99，而不是拍脑袋。</p>
+
+    <h3>重试</h3>
+
+    <ul>
+      <li>只重试幂等操作，否则一次重试就是一笔重复数据。</li>
+      <li>用指数退避加随机抖动，避免所有调用方在同一时刻一起重试。</li>
+      <li>必须设上限，重试次数不能是「直到成功」。</li>
+      <li>只在一层重试，不要每层都重试。</li>
+      <li>熔断已经打开时不要再重试。</li>
+    </ul>
+
+    <p>声明式客户端、负载均衡、熔断组件都可能各自重试，注意它们会叠加：三层各重试三次，一次用户请求就变成二十七次下游调用。这是「重试风暴」的典型来源，也是最容易被忽略的放大效应。</p>
+
+    <h3>降级</h3>
+
+    <pre><code>@Component
+public class OrderFallback implements OrderClient {
+    @Override
+    public Order get(Long id) {
+        return Order.empty();
+    }
+}</code></pre>
+
+    <p>也可以用工厂方式拿到异常，从而在降级逻辑里区分「超时」和「业务失败」。区别很重要：前者可以兜底成空结果并记一笔，后者不该被当成故障吞掉。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>超时</td><td>下游慢，或默认超时太长</td></tr>
+        <tr><td>重试风暴</td><td>多层都在重试</td></tr>
+        <tr><td>负载不均</td><td>策略或实例权重不合理</td></tr>
+        <tr><td>降级不生效</td><td>没开启或没配置</td></tr>
+        <tr><td>序列化不兼容</td><td>字段或版本不一致</td></tr>
+      </tbody>
+    </table>
+
+    <p>第一行里「默认超时太长」比「下游慢」更常见：下游只是慢了 3 秒，但因为超时设成了 60 秒，线程全被占住，故障于是从下游蔓延到上游。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：默认超时够用。它往往太长，必须显式设成业务能接受的量级。</li>
+      <li>误区 2：重试越多越可靠。重试只会放大故障，不会消灭故障。</li>
+      <li>误区 3：所有操作都能重试。非幂等操作重试会产生重复。</li>
+      <li>误区 4：负载均衡一定均匀。它受实例权重、连接数和长连接影响。</li>
+      <li>误区 5：降级就是返回空。没有业务兜底和监控的降级，只是把错误藏起来。</li>
+    </ul>
+
+    <h2>六、熔断与限流</h2>
+
+    <p>这一组能力可以被三个日常物件概括：熔断是保险丝，限流是水龙头，舱壁是船舱隔板。电流过大自动断、开太大就限、一个舱进水不沉整船——三个比喻对应三种不同的保护目的。</p>
+
+    <h3>Sentinel</h3>
+
+    <table>
+      <thead>
+        <tr><th>能力</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>流量控制</td><td>按 QPS 或线程数</td></tr>
+        <tr><td>熔断降级</td><td>慢调用比例、异常比例、异常数</td></tr>
+        <tr><td>热点参数</td><td>对单个参数限流</td></tr>
+        <tr><td>系统自适应</td><td>按负载或 CPU 调整</td></tr>
+        <tr><td>集群流控</td><td>控制集群总 QPS</td></tr>
+        <tr><td>规则持久化</td><td>Nacos、数据库、文件</td></tr>
+      </tbody>
+    </table>
+
+    <pre><code>@SentinelResource(value = "getOrder", blockHandler = "blocked", fallback = "fallback")
+public Order getOrder(Long id) { ... }</code></pre>
+
+    <p>这里有三个容易忽略的点：规则要持久化，否则重启就丢；注解要真正生效，需要代理和配置都到位；blockHandler 与 fallback 的语义不同——前者处理限流与熔断，后者处理业务异常。把两者混用，会让「被限流」看起来像「业务失败」，监控口径就全乱了。</p>
+
+    <h3>Resilience4j</h3>
+
+    <table>
+      <thead>
+        <tr><th>模块</th><th>作用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>CircuitBreaker</td><td>熔断</td></tr>
+        <tr><td>RateLimiter</td><td>限流</td></tr>
+        <tr><td>Bulkhead</td><td>舱壁隔离</td></tr>
+        <tr><td>Retry</td><td>重试</td></tr>
+        <tr><td>TimeLimiter</td><td>超时</td></tr>
+      </tbody>
+    </table>
+
+    <pre><code>@CircuitBreaker(name = "order", fallbackMethod = "fallback")
+@RateLimiter(name = "order")
+public Order getOrder(Long id) { ... }</code></pre>
+
+    <p>它把五种保护拆成独立模块，好处是可以单独取舍——只想要超时就不要引入熔断，只想要舱壁就不要引入重试。代价是组合方式要自己设计，模块之间的先后顺序会影响最终行为。</p>
+
+    <h3>熔断的三种状态</h3>
+
+    <pre><code>Closed → 失败率或慢调用超阈值 → Open
+Open → 等待窗口 → Half-Open
+Half-Open → 试探成功 → Closed；失败 → Open</code></pre>
+
+    <p>三个状态构成一个反馈回路：闭合时放行并统计，打开时直接拒绝，半开时少量试探。理解这个回路之后，「熔断太敏感」这类问题就有解了——去看阈值、统计窗口和最小请求数，而不是直接调大阈值。</p>
+
+    <h3>舱壁</h3>
+
+    <ul>
+      <li>线程池隔离：不同依赖用不同的线程池。</li>
+      <li>信号量隔离：更轻，但不能真正限制执行时间。</li>
+      <li>不同依赖不同池：一个慢依赖不能占满所有资源。</li>
+    </ul>
+
+    <p>目的是把故障限制在一个舱室里。没有隔离时，一个慢依赖就能把公共线程池占满，结果是「一个下游慢，整个服务挂」——这不是下游的问题，是没有舱壁的问题。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>规则不生效</td><td>没持久化、没代理、版本不匹配</td></tr>
+        <tr><td>熔断太敏感</td><td>阈值、统计窗口、最小请求数</td></tr>
+        <tr><td>限流误杀</td><td>阈值或维度设错</td></tr>
+        <tr><td>降级没兜底</td><td>没写 fallback</td></tr>
+        <tr><td>线程池打满</td><td>没有做隔离</td></tr>
+      </tbody>
+    </table>
+
+    <p>第一行是最典型的「配了等于没配」：控制台上规则看得见，重启之后全没了。所以规则持久化应该和代码一起进版本管理，而不是留在控制台里靠人记。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：加个注解就生效。还需要规则、代理和持久化三样齐备。</li>
+      <li>误区 2：熔断等于重试。熔断是停止调用，重试是再调一次，方向正好相反。</li>
+      <li>误区 3：限流能解决所有过载。还需要降级、扩容和削峰配合。</li>
+      <li>误区 4：降级就是返回空。空值必须有业务含义，也要有监控。</li>
+      <li>误区 5：一个池管所有依赖。一个慢依赖会拖垮全部。</li>
+    </ul>
+
+    <h2>七、链路追踪、可观测性与灰度</h2>
+
+    <p>链路追踪回答的是「一次请求走了哪些服务、慢在哪」；可观测性是指标、日志、链路三者的组合；灰度是新版本先给少量流量。</p>
+
+    <p>类比很清楚：链路追踪是快递单号，能看到每个站点；指标是仪表盘，日志是日记；灰度是新菜先给少量客人试吃。三者缺一，你都会在故障时缺少一半信息。</p>
+
+    <h3>三件套</h3>
+
+    <table>
+      <thead>
+        <tr><th>信号</th><th>回答什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Metrics</td><td>系统整体怎么样</td></tr>
+        <tr><td>Logs</td><td>具体发生了什么</td></tr>
+        <tr><td>Traces</td><td>一次请求走了哪些服务、慢在哪</td></tr>
+      </tbody>
+    </table>
+
+    <p>三者的分工不是替代关系，是层次关系：指标告诉你「有事」，链路告诉你「哪里有事」，日志告诉你「到底出了什么事」。只做其中一层，排查时一定要跨层拼凑。</p>
+
+    <h3>追踪方案</h3>
+
+    <table>
+      <thead>
+        <tr><th>版本</th><th>方案</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Spring Boot 2.x</td><td>Sleuth 加 Zipkin</td></tr>
+        <tr><td>Spring Boot 3.x</td><td>Micrometer Tracing 加 OpenTelemetry 或 Brave</td></tr>
+        <tr><td>通用</td><td>OpenTelemetry</td></tr>
+      </tbody>
+    </table>
+
+    <ul>
+      <li>traceId 与 spanId：一次请求一个链路标识，一段调用一个跨度标识。</li>
+      <li>上下文传播：跨线程、跨服务都要带，常见格式是 W3C 或 B3。</li>
+      <li>采样：全采太贵，采样太低看不清。</li>
+      <li>日志关联：日志里必须打 traceId，否则链路和日志对不上。</li>
+    </ul>
+
+    <p>第三点是最需要拿量级去算的：采样率决定成本，也决定你能否看到长尾问题。第四点决定了这套东西到底有没有用——链路追到某个服务，但那个服务没打 traceId，等于路只修了一半。</p>
+
+    <h3>灰度</h3>
+
+    <pre><code>按 Header / 用户 / 比例 / 地域
+网关路由 → 新版本实例
+观察指标 → 全量或回滚</code></pre>
+
+    <p>灰度不是「部署两套」，而是「可控地切流量」。部署只是前提，真正的动作是切比例、看指标、判进退。没有观察和回滚的灰度，只是多部署了一套实例。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>链路断</td><td>上下文没传</td></tr>
+        <tr><td>指标基数爆炸</td><td>标签太多</td></tr>
+        <tr><td>采样偏高或偏低</td><td>成本与可见性的取舍</td></tr>
+        <tr><td>灰度不生效</td><td>路由、标签、实例三者之一</td></tr>
+        <tr><td>回滚慢</td><td>没有预案</td></tr>
+      </tbody>
+    </table>
+
+    <p>第二行是很多团队踩过的坑：把用户 ID 之类的高基数维度打成标签，指标系统会膨胀到存不下。标签只能放低基数的维度，高基数的维度用日志和链路去看。</p>
+
+    <h3>常见误区</h3>
+
+    <ul>
+      <li>误区 1：有日志就够了。还要指标和链路。</li>
+      <li>误区 2：链路追踪能替代日志。两者互补，不是替代。</li>
+      <li>误区 3：采样越高越好。成本会先于收益把你拦住。</li>
+      <li>误区 4：灰度就是部署两套。还要路由、观察和回滚。</li>
+      <li>误区 5：服务目标只是运维的事。业务和研发都要参与制定。</li>
+    </ul>
+
+    <h2>八、十个最贵的误解</h2>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误解</th><th>事实</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>它就是 Netflix 那一套</td><td>组件早已多元化</td></tr>
+        <tr><td>2</td><td>版本可以随便搭</td><td>有严格兼容矩阵</td></tr>
+        <tr><td>3</td><td>Nacos 只能做注册中心</td><td>还能做配置</td></tr>
+        <tr><td>4</td><td>Eureka 是 CP</td><td>它是 AP</td></tr>
+        <tr><td>5</td><td>网关可以阻塞</td><td>响应式 EventLoop 不能阻塞</td></tr>
+        <tr><td>6</td><td>默认超时够用</td><td>往往太长，要显式设</td></tr>
+        <tr><td>7</td><td>重试越多越可靠</td><td>会放大故障</td></tr>
+        <tr><td>8</td><td>熔断等于重试</td><td>熔断是停止调用</td></tr>
+        <tr><td>9</td><td>链路追踪等于日志</td><td>互补，不是替代</td></tr>
+        <tr><td>10</td><td>灰度等于部署两套</td><td>还要路由、观察、回滚</td></tr>
+      </tbody>
+    </table>
+
+    <p>这十条，是「会用」和「懂治理」的分水岭。前者能把这些组件跑起来，后者知道每个组件在什么条件下会保护你、在什么条件下会反过来伤你。</p>
+
+    <h2>九、自测清单</h2>
+
+    <p>能用自己的话讲清下面十句，就算过关：</p>
+
+    <ul>
+      <li>组件全景，以及三者版本之间的兼容关系。</li>
+      <li>注册中心的 AP 与 CP 之分，以及几种注册中心的区别。</li>
+      <li>配置中心的动态刷新、版本、灰度与回滚。</li>
+      <li>网关的路由、鉴权、限流，以及响应式模型的线程约束。</li>
+      <li>声明式调用的负载均衡、超时、重试与降级。</li>
+      <li>Sentinel 的流控、熔断、热点与规则持久化。</li>
+      <li>Resilience4j 的熔断、限流、舱壁与重试。</li>
+      <li>链路追踪的 traceId、spanId 与采样。</li>
+      <li>灰度、回滚与可观测性三者的关系。</li>
+      <li>版本升级、兼容问题与排障顺序。</li>
+    </ul>
+
+    <p>这份清单的用处不是背答案，而是自查：哪一条讲不完整，基本就能对上你最近一次排查时卡住的地方。</p>
+
+    <h2>十、下一篇</h2>
+
+    <p>这一篇讲的是「框架给了你哪些默认、边界画在哪里、边界之外要自己接什么」。</p>
+
+    <p>下一篇换一个更底层的角度：<a href="38-java-concurrency.html">Java 并发</a>——多个线程同时读写共享数据时，JMM 保证什么、锁保护什么、线程池替你限制什么。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

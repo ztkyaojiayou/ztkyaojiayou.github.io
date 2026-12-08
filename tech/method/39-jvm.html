@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>JVM：内存、GC 与类加载 - 架构复盘与方法论</title>
+  <meta name="description" content="JVM 不需要背成一本参数手册。真正要弄清的是三件事：内存怎么分、对象怎么死、字节码怎么变快。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://fonts.miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">邹同琨</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>JVM——内存、GC 与类加载</h1>
+    <div class="post-meta">架构复盘与方法论 · 第 39 篇</div>
+
+    <div class="takeaway">
+      <p>JVM 不需要背成一本参数手册。真正要弄清的只有三件事：<strong>内存怎么分、对象怎么死、字节码怎么变快。</strong></p>
+      <p>而这三件事其实共用一套解释：<strong>先问「在哪个区域」，再问「在哪个时机」。</strong></p>
+      <p>所以这一篇不堆参数，只讲模型、取舍、失败模式和误区——细节和实验留给对应的专题。</p>
+    </div>
+
+    <p><em>说明：本文涉及的系统与规模做过脱敏处理，数字用于说明方法与量级关系，不一一对应某个具体项目；JDK 的默认值、参数与阈值随版本、业务与硬件变化，上线前必须自己实测。</em></p>
+
+    <h2>零、先看一张地图</h2>
+
+    <p>JVM 看起来内容很多，参数手册动辄几百项，但如果只提炼结构，其实就五块。这五块不是并列的知识点，而是同一条链上的五个环节。</p>
+
+    <ul>
+      <li><strong>内存</strong>：区域怎么划分、对象一生走过哪些地方、逃逸分析能不能让它不落堆</li>
+      <li><strong>回收</strong>：谁算活着、用哪种算法清、分代怎么分、收集器怎么选、停顿三角怎么权衡</li>
+      <li><strong>类加载</strong>：五个阶段、双亲委派、什么时候会被打破、类冲突与元空间泄漏</li>
+      <li><strong>执行</strong>：解释与 JIT 如何分工、热点了怎么编译、编译后为什么会去优化、预热与安全点</li>
+      <li><strong>诊断</strong>：OOM 有哪几种、怎么区分泄漏与容量不足、工具链怎么用、GC 日志看什么</li>
+    </ul>
+
+    <p>前两块是静态结构与动态清理的关系：内存回答「对象放在哪」，回收回答「对象什么时候消失」。第三、第四块回答代码怎么进来、进来之后怎么变快。第五块则把前面四块全部用在故障现场——一个请求超时、一次 OOM、一段越来越慢的接口，最后都会落到这五块里的某一块上。</p>
+
+    <p>所以读这一篇的方式应该是：每看到一个现象，先在脑子里定位它属于哪一块，再看它属于哪个区域、哪个时机。定不到位置的结论，基本都是背下来的，出事时用不上。</p>
+
+    <h2>一、内存区域、对象生命周期、逃逸分析</h2>
+
+    <p>一句话：JVM 把内存分成几块——堆放对象，栈放调用帧，方法区放类元数据，此外还有直接内存、Code Cache 这类堆外区域。</p>
+
+    <p>换成类比，它像一家工厂。仓库（堆）里堆货物（对象），公告板（方法区）上贴图纸（类元数据），每个工人有自己的工作台（栈）放当前工序，工具箱（直接内存、Code Cache）放的是特殊工具。仓库是全厂共用的，工作台是每个人自己的——这个区别决定了后面所有泄漏问题的形态。</p>
+
+    <h3>运行时区域</h3>
+
+    <p>JVM 在启动时就把内存划分成若干区域。每个区域的线程归属、存放内容、以及耗尽之后的报错文案都不一样。这张表最大的用处不是背，而是排查时能直接对上号：看到一个 OOM，不必猜，先看错误文案就知道该去哪个区域找。</p>
+
+    <table>
+      <thead>
+        <tr><th>区域</th><th>线程</th><th>放什么</th><th>典型错误</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>PC 寄存器</td><td>私有</td><td>当前字节码地址</td><td>无</td></tr>
+        <tr><td>虚拟机栈</td><td>私有</td><td>栈帧、局部变量、操作数栈</td><td>StackOverflowError 或 OOM</td></tr>
+        <tr><td>本地方法栈</td><td>私有</td><td>native 调用</td><td>同上</td></tr>
+        <tr><td>堆</td><td>共享</td><td>对象、数组</td><td>Java heap space</td></tr>
+        <tr><td>方法区（元空间）</td><td>共享</td><td>类元数据、常量池、静态变量</td><td>Metaspace</td></tr>
+        <tr><td>直接内存</td><td>共享</td><td>NIO DirectByteBuffer</td><td>Direct buffer memory</td></tr>
+        <tr><td>Code Cache</td><td>共享</td><td>JIT 编译后的机器码</td><td>编译线程停止、性能下降</td></tr>
+      </tbody>
+    </table>
+
+    <p>表里有两个属性最关键：<strong>私有还是共享</strong>，<strong>堆内还是堆外</strong>。私有区域随线程生灭，线程结束就跟着消失；共享区域随进程生灭，一旦有对象被长期持有，就再也下不来。堆内区域能被 heap dump 看见，堆外区域不能——这两条合起来，解释了后面一半的排查困境。</p>
+
+    <p>还有一条版本差异必须记住：<strong>JDK 8 的方法区由 Metaspace 实现，位于本地内存，不在堆里。</strong>永久代被移除之后，元空间的上限不再由 -Xmx 决定，而是由 -XX:MaxMetaspaceSize 这个独立的开关约束。很多人调大堆之后依然 OOM，原因就在这里。</p>
+
+    <h3>对象生命周期</h3>
+
+    <p>一个新对象从创建到回收，路径大致是固定的。把它画成一条线，比记十篇文章都直观。</p>
+
+    <pre><code>new
+  → 逃逸分析（可能栈上分配 / 标量替换）
+  → TLAB（Eden 内，线程私有）
+  → Eden
+  → Minor GC → Survivor（年龄 +1）
+  → 年龄够 / 动态年龄 / Survivor 满 → 老年代
+  → Full GC</code></pre>
+
+    <p>这条链上有三个岔路口值得单独记住。</p>
+
+    <p>第一，<strong>TLAB 是 Eden 里划出来的一小块私有区域</strong>。对象优先在这里分配，避免多线程同时申请内存时的竞争。所以「分配很快」这个印象，本质是 TLAB 带来的指针碰撞。</p>
+
+    <p>第二，<strong>Minor GC 之后活下来的对象会在两块 Survivor 之间来回搬</strong>。每搬一次年龄加一，空间不够时其中一块直接清空，这就是复制算法的实际形态。</p>
+
+    <p>第三，<strong>什么时候离开新生代，不止看年龄</strong>。这一步是误解最集中的地方，所以单独展开。</p>
+
+    <figure>
+      <svg viewBox="0 0 900 360" role="img" aria-label="JVM 内存区域与对象晋升路径">
+        <text x="30" y="26" font-size="12" fill="#2c3e50">对象从分配、晋升到回收的完整路径</text>
+
+        <rect x="30" y="60" width="230" height="200" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="46" y="82" font-size="10" fill="#5a6068">新生代（复制算法）</text>
+
+        <rect x="46" y="96" width="130" height="70" rx="3" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="111" y="120" text-anchor="middle" font-size="9.5" fill="#3f9a63">Eden</text>
+        <text x="111" y="138" text-anchor="middle" font-size="8" fill="#8a9199">TLAB 在这里划</text>
+        <text x="111" y="154" text-anchor="middle" font-size="8" fill="#8a9199">大量对象死在这里</text>
+
+        <rect x="46" y="180" width="62" height="62" rx="3" fill="#f5f6f8" stroke="#8a9199"/>
+        <text x="77" y="206" text-anchor="middle" font-size="9" fill="#5a6068">Survivor</text>
+        <text x="77" y="224" text-anchor="middle" font-size="8" fill="#8a9199">S0</text>
+        <rect x="114" y="180" width="62" height="62" rx="3" fill="#f5f6f8" stroke="#8a9199"/>
+        <text x="145" y="206" text-anchor="middle" font-size="9" fill="#5a6068">Survivor</text>
+        <text x="145" y="224" text-anchor="middle" font-size="8" fill="#8a9199">S1</text>
+
+        <rect x="300" y="60" width="200" height="200" rx="4" fill="#fdf3f3" stroke="#d98b8b" stroke-width="1.8"/>
+        <text x="316" y="82" font-size="10" fill="#b06a6a">老年代</text>
+        <text x="316" y="104" font-size="8.5" fill="#8a9199">标记-清除 / 标记-整理</text>
+        <text x="316" y="124" font-size="8.5" fill="#8a9199">存活率高，回收代价大</text>
+        <text x="316" y="144" font-size="8.5" fill="#b06a6a">Full GC 才清这里</text>
+
+        <line x1="262" y1="230" x2="296" y2="230" stroke="#8a9199" stroke-width="1.2" marker-end="url(#arr)"/>
+        <line x1="180" y1="230" x2="298" y2="120" stroke="#8a9199" stroke-width="1.2" marker-end="url(#arr)"/>
+        <text x="212" y="176" font-size="8" fill="#8a9199">晋升（四条路之一）</text>
+
+        <rect x="540" y="60" width="150" height="80" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="556" y="82" font-size="9.5" fill="#5a6068">元空间</text>
+        <text x="556" y="102" font-size="8" fill="#8a9199">类元数据、常量池</text>
+        <text x="556" y="118" font-size="8" fill="#8a9199">在本地内存，不在堆</text>
+
+        <rect x="540" y="160" width="150" height="80" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
+        <text x="556" y="182" font-size="9.5" fill="#5a6068">直接内存 / Code Cache</text>
+        <text x="556" y="202" font-size="8" fill="#8a9199">DirectByteBuffer</text>
+        <text x="556" y="218" font-size="8" fill="#8a9199">JIT 机器码</text>
+
+        <rect x="700" y="60" width="170" height="180" rx="4" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="716" y="82" font-size="9.5" fill="#b06a6a">堆外的两个盲区</text>
+        <text x="716" y="104" font-size="8" fill="#8a9199">heap dump 只包含堆</text>
+        <text x="716" y="122" font-size="8" fill="#8a9199">堆外与线程栈看不到</text>
+        <text x="716" y="144" font-size="8" fill="#8a9199">Xmx 也不是进程上限</text>
+        <text x="716" y="166" font-size="8" fill="#b06a6a">泄漏排查的第一道坎</text>
+
+        <text x="30" y="296" font-size="9.5" fill="#5a6068">四条晋升路径：年龄达阈值、动态年龄、大对象、Survivor 放不下。</text>
+        <text x="30" y="318" font-size="9.5" fill="#5a6068">所以「一定要熬到 15 岁」是错的：流量一大，对象可能一两岁就进老年代。</text>
+        <text x="30" y="340" font-size="9" fill="#8a9199">先定位区域，再定位时机，多数 OOM 的唯一答案就出来了。</text>
+
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#8a9199"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>区域决定「去哪找」，时机决定「为什么现在炸」</figcaption>
+    </figure>
+
+    <h3>晋升的四条路</h3>
+
+    <p>晋升到老年代从来不是只有一条路。四条里最常被忽略的是第二条和第四条，而它们恰好是线上最常见的真实原因。</p>
+
+    <pre><code>① 年龄达到 MaxTenuringThreshold（默认 15）
+② 动态年龄：Survivor 中同龄对象总大小超过 TargetSurvivorRatio
+③ 大对象（取决于收集器；G1 里叫 Humongous）
+④ Survivor 放不下 → 直接进老年代，严重时触发 Full GC</code></pre>
+
+    <p><strong>所以「一定要熬到 15 岁」是错的。</strong> 流量一大，Eden 里的对象就多，Minor GC 之后 Survivor 装不下，一批同龄对象就整体晋升。表现出来就是「明明配了 15 岁，对象却在一两岁时就进了老年代」。</p>
+
+    <p>这一条为什么值得单独记，因为它直接推翻了一个流传很广的调优动作：把阈值调大并不会让对象活得更久，只会让它多搬几次。真正要调的是新生代的大小与 Survivor 的比例。</p>
+
+    <h3>逃逸分析</h3>
+
+    <p>C2 在编译时可以做一件很激进的事：证明某个对象没有逃出方法，于是它根本不需要被分配在堆上。</p>
+
+    <pre><code>public int sum() {
+    Point p = new Point(1, 2);   // 没有逃出这个方法
+    return p.x + p.y;
+}</code></pre>
+
+    <p>这段代码在 C2 眼里可以更简单。它可能做两件事：<strong>标量替换</strong>，把 p 拆成两个局部变量，对象根本不创建；<strong>栈上分配</strong>，让对象随栈帧分配，方法返回就自动消失，完全不参与 GC。</p>
+
+    <p>但要强调，<strong>这不是保证</strong>。只有 C2 编译后的代码才可能这么干，解释执行阶段对象照旧在堆上；而且「是否逃逸」必须能被证明——一旦方法把引用返回出去、存进字段、或者传给一个分析不了的方法，这个结论立刻失效，对象老老实实回堆。</p>
+
+    <p>于是出现一个常见错判：压测时看起来对象分配很少，以为代码写得好，其实是 JIT 把对象优化掉了；换成真实调用链之后，分配量又回到原样。</p>
+
+    <h3>失败模式</h3>
+
+    <p>内存这一块的失败模式不多，但每一条都对应一个明确的区域，所以它们也是最好的排查入口。</p>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Java heap space</td><td>堆泄漏，或容量本来就不够</td></tr>
+        <tr><td>Metaspace</td><td>类加载器泄漏、动态类不断生成</td></tr>
+        <tr><td>Direct buffer memory</td><td>直接内存没有释放，或上限设置得太小</td></tr>
+        <tr><td>unable to create new native thread</td><td>线程数过多，或系统层面的限制</td></tr>
+        <tr><td>StackOverflowError</td><td>递归太深，或栈本来就太小</td></tr>
+        <tr><td>频繁 Minor GC</td><td>分配率高，或新生代太小</td></tr>
+        <tr><td>对象提前晋升</td><td>Survivor 太小，或动态年龄生效</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表可以当速查用。看到 Java heap space 就往堆里查；看到 Metaspace 就去数类加载器；看到 Direct buffer memory 就去查 NIO 和直接内存上限；看到 unable to create new native thread 就去数线程和系统限制。凡是方向和堆无关的那几条，调 -Xmx 都不会有任何效果。</p>
+
+    <h3>深挖问题</h3>
+
+    <p>这一节的四个问题，能用自己的话答上来才算真懂，答不上来说明还停在背的层面。</p>
+
+    <ul>
+      <li>堆和栈分别放什么？——堆放对象与数组，栈放栈帧、局部变量和操作数栈；前者共享，后者私有。</li>
+      <li>对象一定在堆上吗？——不一定。逃逸分析成立时，C2 可以标量替换或栈上分配。</li>
+      <li>什么时候晋升老年代？——四条路：年龄、动态年龄、大对象、Survivor 放不下。</li>
+      <li>为什么堆 dump 看不到直接内存？——因为 dump 的粒度就是堆，堆外区域和线程栈根本不在它的采集范围里。</li>
+    </ul>
+
+    <h3>这一节的六个误区</h3>
+
+    <ul>
+      <li><strong>误区一：JVM 内存就是堆。</strong> 还有栈、元空间、直接内存、Code Cache。</li>
+      <li><strong>误区二：方法区就是永久代。</strong> JDK 8 已经把永久代移除，改由元空间实现。</li>
+      <li><strong>误区三：对象一定在堆上。</strong> 逃逸分析可能让它根本不落堆。</li>
+      <li><strong>误区四：大对象一定直接进老年代。</strong> 取决于收集器，不同收集器的处理方式不一样。</li>
+      <li><strong>误区五：对象一定要到 15 岁才晋升。</strong> 动态年龄会提前，Survivor 装不下也会提前。</li>
+      <li><strong>误区六：-Xmx 就是进程内存上限。</strong> 堆外还有元空间、直接内存、Code Cache 和线程栈。</li>
+    </ul>
+
+    <h2>二、GC、收集器、选型、停顿三角</h2>
+
+    <p>一句话：GC 先判断「谁还活着」（可达性），再按分代用不同算法清理；收集器的选择，本质是在「停顿、吞吐、内存」三角里选一个位置。</p>
+
+    <p>类比保洁也很贴切。先看哪些东西还有人用（可达），再按区域分头清理（分代）；想做到「随时打扫又不打扰人」（低停顿），就必然要多花人力和工具（CPU 与内存）。天下没有便宜的第三种选择。</p>
+
+    <h3>怎么判断对象已死</h3>
+
+    <p>Java 判断一个对象能不能回收，用的是可达性分析，不是引用计数。原因很朴素：引用计数解决不了循环引用——两个对象互相指着对方，计数永远不为零，但它们对整个系统已经没有任何用处。</p>
+
+    <p>可达性分析的起点叫 GC Roots，通常包括这几类：</p>
+
+    <ul>
+      <li>虚拟机栈里的局部变量</li>
+      <li>本地方法栈里的 JNI 引用</li>
+      <li>方法区的静态变量与常量</li>
+      <li>活跃线程</li>
+      <li>同步锁持有的对象</li>
+      <li>JVM 内部引用</li>
+    </ul>
+
+    <p>从这些根出发能走到的对象是活的，走不到的就是可回收的。这个模型的价值在于：它把「对象是不是垃圾」变成了一张引用图上的连通性问题——而所有的内存泄漏，本质都是「你以为没用了的对象，仍然挂在某条从 GC Root 出发的路径上」。</p>
+
+    <h3>三种算法</h3>
+
+    <p>清理动作只有三种基本形态，其他的都是它们的组合。</p>
+
+    <table>
+      <thead>
+        <tr><th>算法</th><th>优点</th><th>缺点</th><th>用在哪</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>标记-清除</td><td>简单，不移动对象</td><td>产生碎片</td><td>CMS</td></tr>
+        <tr><td>复制</td><td>无碎片，分配快</td><td>浪费空间，有复制成本</td><td>新生代</td></tr>
+        <tr><td>标记-整理</td><td>无碎片</td><td>移动成本</td><td>老年代 Full GC</td></tr>
+      </tbody>
+    </table>
+
+    <p>三者的取舍很清楚：复制没有碎片但要牺牲一块空间，标记-清除不移动对象但留下碎片，标记-整理没有碎片但每次都要搬对象。所以它们各归其位——新生代对象死得多、活得少，复制的成本最低；老年代对象活得久，只能标记-清除或标记-整理。</p>
+
+    <h3>分代</h3>
+
+    <p>分代的前提是一个经验事实：绝大多数对象朝生夕死，只有极少一部分能活得久。既然两者的存活率差出几个量级，就不该用同一套算法处理。</p>
+
+    <pre><code>新生代：存活率低 → 用复制
+老年代：存活率高 → 用标记-清除 / 标记-整理</code></pre>
+
+    <p>分代带来的副作用是跨代引用：老年代的对象可能指向新生代的对象，那 Minor GC 时是不是要把整个老年代都扫一遍？答案是<strong>跨代引用用卡表加写屏障</strong>——把老年代按固定大小分块，凡是发生过跨代引用的块标记为脏，Minor GC 时只扫这些脏块。这是分代能成立的技术前提，也是「Minor GC 为什么可以很快」的真正原因。</p>
+
+    <h3>JDK 8 的收集器</h3>
+
+    <p>JDK 8 时代的收集器谱系如下。这张表最容易记错的两格是 Parallel 的默认地位和 G1 的缺席，所以单独标了出来。</p>
+
+    <table>
+      <thead>
+        <tr><th>收集器</th><th>目标</th><th>JDK 8 状态</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Serial / Serial Old</td><td>小堆、客户端</td><td>可用</td></tr>
+        <tr><td>Parallel / Parallel Old</td><td>吞吐</td><td><strong>默认</strong></td></tr>
+        <tr><td>CMS</td><td>低停顿</td><td>可用（JDK 14 移除）</td></tr>
+        <tr><td>G1</td><td>可预测停顿、大堆</td><td>可用，但<strong>非默认</strong></td></tr>
+        <tr><td>ZGC</td><td>极低停顿</td><td><strong>JDK 8 没有</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>一个最常见的记错是：<strong>JDK 8 默认是 Parallel，不是 G1。</strong> G1 在 JDK 8 里已经可用，但需要显式开启；JDK 9 之后 G1 才成为默认。至于 ZGC，在 JDK 8 里根本没有——讨论它属于另一个版本区间的事。</p>
+
+    <h3>停顿三角</h3>
+
+    <p>收集器的选择，本质是在三个目标里选两个。三个都要，代价就是更多的 CPU 和内存。</p>
+
+    <figure>
+      <svg viewBox="0 0 720 380" role="img" aria-label="停顿、吞吐、内存的不可能三角">
+        <text x="30" y="26" font-size="12" fill="#2c3e50">停顿、吞吐、内存占用：只能选两个</text>
+
+        <path d="M360,80 L140,300 L580,300 Z" fill="#f5f6f8" stroke="#c9cfd8" stroke-width="1.2"/>
+
+        <rect x="286" y="52" width="148" height="34" rx="4" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="360" y="74" text-anchor="middle" font-size="10.5" fill="#3f9a63">低停顿</text>
+
+        <rect x="44" y="300" width="160" height="34" rx="4" fill="#f5f6f8" stroke="#8a9199"/>
+        <text x="124" y="322" text-anchor="middle" font-size="10.5" fill="#5a6068">高吞吐</text>
+
+        <rect x="516" y="300" width="176" height="34" rx="4" fill="#f5f6f8" stroke="#8a9199"/>
+        <text x="604" y="322" text-anchor="middle" font-size="10.5" fill="#5a6068">低内存占用</text>
+
+        <text x="230" y="190" font-size="9" fill="#3f9a63">ZGC / G1 往这边靠</text>
+        <text x="230" y="208" font-size="8.5" fill="#8a9199">代价：吞吐、CPU、内存</text>
+
+        <text x="150" y="270" font-size="9" fill="#5a6068">Parallel 往这边靠</text>
+        <text x="150" y="288" font-size="8.5" fill="#8a9199">代价：停顿</text>
+
+        <text x="500" y="270" font-size="9" fill="#5a6068">Serial / 小堆往这边靠</text>
+        <text x="500" y="288" font-size="8.5" fill="#8a9199">代价：停顿与吞吐</text>
+
+        <text x="360" y="196" text-anchor="middle" font-size="10" fill="#b06a6a">三个都要，是没有的</text>
+        <text x="360" y="216" text-anchor="middle" font-size="8.5" fill="#8a9199">选型就是明确放弃哪一个</text>
+
+        <text x="30" y="362" font-size="9.5" fill="#5a6068">先写下可接受的 P99 停顿上限，再决定收集器——反过来做，永远选不出来。</text>
+
+        <defs>
+          <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#8a9199"/>
+          </marker>
+        </defs>
+      </svg>
+      <figcaption>选收集器不是选最好，是选「放弃哪一个」</figcaption>
+    </figure>
+
+    <ul>
+      <li><strong>低停顿</strong>：ZGC、G1，代价是吞吐、CPU 与内存。</li>
+      <li><strong>高吞吐</strong>：Parallel，代价是停顿。</li>
+      <li><strong>低占用</strong>：Serial、小堆，代价是停顿与吞吐。</li>
+    </ul>
+
+    <p>这三个方向不是技术水平的高低，而是业务需求的翻译。一个批处理任务可以接受长停顿，那就选吞吐；一个在线接口不能超过 50 毫秒，那就只能牺牲吞吐换低停顿。先写下可接受的停顿上限，再谈选型，顺序反了就永远选不出来。</p>
+
+    <h3>Full GC 的触发</h3>
+
+    <p>Full GC 的触发原因，可以直接从日志关键词反推。这张表就是一张对照表。</p>
+
+    <table>
+      <thead>
+        <tr><th>原因</th><th>日志关键词</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>老年代分配失败</td><td>Allocation Failure</td></tr>
+        <tr><td>晋升失败</td><td>promotion failed</td></tr>
+        <tr><td>CMS 并发失败</td><td>concurrent mode failure</td></tr>
+        <tr><td>元空间满</td><td>Metadata GC Threshold</td></tr>
+        <tr><td>显式调用</td><td>System.gc()</td></tr>
+        <tr><td>G1 的 Humongous 分配</td><td>to-space exhausted</td></tr>
+        <tr><td>RMI 定时触发</td><td>固定周期出现</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>还有一条：JDK 8 的 G1 Full GC 是单线程的。</strong> 这一点值得单独记。G1 平时靠 Young 与 Mixed 把停顿切碎，看起来很美；可一旦退化到 Full GC，就退化成单线程串行整理，停顿可能非常长。所以「用了 G1 就没有长停顿」是错的，G1 的长停顿只是被推迟了，一旦出现往往更难收拾。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Full GC 频繁</td><td>分配率高、存活集大、晋升太快</td></tr>
+        <tr><td>停顿长</td><td>收集器选错、堆太大、大对象多</td></tr>
+        <tr><td>吞吐低</td><td>收集器与负载不匹配，或 GC 线程太少</td></tr>
+        <tr><td>OOM</td><td>存活集接近堆上限，或真泄漏</td></tr>
+        <tr><td>元空间 OOM</td><td>类加载器泄漏</td></tr>
+      </tbody>
+    </table>
+
+    <p>这五个现象里，只有最后一个和堆大小无关。前四个都会诱使人们去调堆，但调堆只能改变发生的时间点，改不了发生的趋势——这一点在第五节还会再回到。</p>
+
+    <h3>深挖问题</h3>
+
+    <ul>
+      <li>为什么新生代用复制？——因为存活率低，复制成本与存活对象数成正比，而不是与总容量成正比。</li>
+      <li>G1 为什么可预测停顿？——它把堆切成 Region，按「回收价值」排序，每次只在停顿预算内回收若干个 Region。</li>
+      <li>CMS 的并发失败与碎片是什么？——回收速度赶不上分配速度时退化成串行 Full GC；标记-清除留下的碎片会导致大对象分配失败。</li>
+      <li>Full GC 后老年代不降说明什么？——说明这些对象仍然可达，要么是泄漏，要么是存活集本来就大。</li>
+    </ul>
+
+    <h3>这一节的六个误区</h3>
+
+    <ul>
+      <li><strong>误区一：G1 没有 STW。</strong> Young、Mixed、Full 三个阶段都有停顿。</li>
+      <li><strong>误区二：CMS 不暂停。</strong> 初始标记与重新标记都是 STW。</li>
+      <li><strong>误区三：Full GC 等于老年代满。</strong> 元空间满、显式调用、晋升失败都会触发。</li>
+      <li><strong>误区四：Minor GC 不影响应用。</strong> 它同样是 STW，只是通常短。</li>
+      <li><strong>误区五：把堆调大就能减少 Full GC。</strong> 存活集不变的话，只是把发生时间往后推。</li>
+      <li><strong>误区六：JDK 8 默认是 G1。</strong> 默认是 Parallel。</li>
+    </ul>
+
+    <h2>三、类加载、双亲委派、类冲突</h2>
+
+    <p>一句话：类加载是「把 class 读进来、验证、准备、解析、初始化」这一整套动作；双亲委派是「先让父加载器找，找不到再自己找」。</p>
+
+    <p>类比新人入职很贴切。先核对材料（验证），再准备工位（准备），然后培训上岗（初始化）；遇到不会的，先找师傅（双亲委派），师傅也答不上来才自己想办法。</p>
+
+    <h3>五个阶段</h3>
+
+    <pre><code>加载 → 验证 → 准备 → 解析 → 初始化</code></pre>
+
+    <table>
+      <thead>
+        <tr><th>阶段</th><th>做什么</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>加载</td><td>读字节流，生成 Class 结构</td></tr>
+        <tr><td>验证</td><td>文件格式、元数据、字节码、符号引用</td></tr>
+        <tr><td>准备</td><td>静态变量赋零值</td></tr>
+        <tr><td>解析</td><td>符号引用转成直接引用</td></tr>
+        <tr><td>初始化</td><td>执行 &lt;clinit&gt;，静态变量赋真值</td></tr>
+      </tbody>
+    </table>
+
+    <p>最容易出错的是准备与初始化这两个阶段的区别：<strong>准备阶段里 static int a = 1 的值是 0，赋 1 发生在初始化。</strong> 这解释了一类经典现象——静态字段在类初始化之前被读到，会读到 0 或者 null，而不是代码里写的那个值。</p>
+
+    <h3>什么时候初始化</h3>
+
+    <p>五个阶段不是每次都会完整走一遍，很多类在用到之前根本不会初始化。JVM 规范把触发时机分成两类。</p>
+
+    <p>主动引用，会触发初始化：</p>
+
+    <ul>
+      <li>new 一个实例</li>
+      <li>访问静态字段或调用静态方法</li>
+      <li>反射调用 Class.forName</li>
+      <li>子类初始化会先初始化父类</li>
+      <li>启动类（带 main 的类）</li>
+      <li>通过方法句柄访问</li>
+    </ul>
+
+    <p>被动引用，不会触发初始化：</p>
+
+    <ul>
+      <li>通过子类访问父类的静态字段，只初始化父类</li>
+      <li>创建数组，不初始化元素类</li>
+      <li>访问编译期常量，因为已经被内联进调用方，不会初始化定义它的类</li>
+    </ul>
+
+    <p>被动引用这三条经常成为「升级后突然出问题」的原因：编译期常量被内联之后，源头改了常量值，调用方不重新编译就永远拿旧值；看似加了一行日志、改了一个常量，实际行为却没有变化。</p>
+
+    <h3>双亲委派</h3>
+
+    <pre><code>Bootstrap → Extension → Application → 自定义</code></pre>
+
+    <p>规则本身只有两句：先委派给父加载器；父加载器找不到，才自己加载。它解决三件事——安全（外部无法顶替核心类，比如自己写一个 java.lang.String 不会生效）、唯一（同一个类只会被加载一次）、一致（不同加载器看到的同一个类，类型判断能对上）。</p>
+
+    <p>「唯一」和「一致」听起来像同一件事，其实不是。唯一说的是加载次数，一致说的是类型等价性——JVM 判断两个类是否相同，看的是「类名 + 加载器」这个二元组。所以同一个 class 文件被两个加载器加载，会得到两个互不兼容的类型，赋值时抛 ClassCastException，而且报错信息看起来毫无道理。</p>
+
+    <h3>打破双亲委派</h3>
+
+    <p>双亲委派是默认实现，不是强制规范。真实系统里到处都在打破它，原因几乎都是「父加载器看不到子加载器的东西」。</p>
+
+    <table>
+      <thead>
+        <tr><th>场景</th><th>做法</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>SPI（如 JDBC）</td><td>线程上下文类加载器</td></tr>
+        <tr><td>Tomcat</td><td>Webapp 之间 child-first</td></tr>
+        <tr><td>OSGi</td><td>网状委派</td></tr>
+        <tr><td>热部署</td><td>自定义加载器，丢弃旧加载器</td></tr>
+      </tbody>
+    </table>
+
+    <p>JDBC 是最典型的例子：接口在核心库里，实现由第三方 jar 提供，而核心库的加载器看不到应用 classpath。于是只能用线程上下文类加载器「反向」去找实现。理解了这一点，就理解了为什么很多框架在异步线程池里会莫名其妙地找不到驱动——上下文类加载器没有传过去。</p>
+
+    <h3>类冲突</h3>
+
+    <p>类加载阶段的报错文案很像，但含义完全不同。分不清它们，排查就只能靠试。</p>
+
+    <table>
+      <thead>
+        <tr><th>错误</th><th>含义</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>ClassNotFoundException</td><td>主动加载时找不到这个类</td></tr>
+        <tr><td>NoClassDefFoundError</td><td>编译时存在，运行时没了，或初始化失败</td></tr>
+        <tr><td>ExceptionInInitializerError</td><td>静态初始化块抛了异常</td></tr>
+        <tr><td>NoSuchMethodError</td><td>版本不匹配，方法签名对不上</td></tr>
+        <tr><td>UnsupportedClassVersionError</td><td>class 版本高于当前 JDK</td></tr>
+      </tbody>
+    </table>
+
+    <p>前两条的区别最实用：ClassNotFoundException 是「压根没找到」，通常意味着依赖缺失、classpath 不对；NoClassDefFoundError 是「曾经找得到」，通常意味着那个类的静态初始化在之前失败过一次，或者运行时的版本把它弄丢了。所以看到第二条，第一件事是往上翻日志找第一次的 ExceptionInInitializerError，而不是去查依赖。</p>
+
+    <p><strong>元空间泄漏的机制也在这里：</strong>类要能被卸载，前提是它的类加载器不可达。所以热部署、动态代理、ThreadLocal 这三件事最容易造成泄漏——旧加载器只要被任何一个对象间接引用着，整个加载器连同它加载的所有类都下不来。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>类找不到</td><td>classpath 不对，或依赖缺失</td></tr>
+        <tr><td>类冲突</td><td>重复 jar，或版本不一致</td></tr>
+        <tr><td>元空间 OOM</td><td>类加载器泄漏</td></tr>
+        <tr><td>静态块失败</td><td>随后表现为 NoClassDefFoundError</td></tr>
+        <tr><td>热部署泄漏</td><td>旧加载器没有被释放</td></tr>
+      </tbody>
+    </table>
+
+    <p>这五种现象里，只有「类找不到」是纯粹的配置问题，其余四种都和「同一份代码被装进了不同的加载器」有关。所以排查类问题的正确顺序是：先看是谁在加载，再看加载了几次，最后才看版本。</p>
+
+    <h3>深挖问题</h3>
+
+    <ul>
+      <li>双亲委派解决什么？——核心类的安全性、类的唯一性、类型的等价性。</li>
+      <li>怎么打破，SPI 与 Tomcat 为什么需要？——父加载器看不到子加载器的实现，或者多个应用需要各自独立的类空间。</li>
+      <li>ClassNotFoundException 与 NoClassDefFoundError 的区别？——一个是从未找到，一个是找到过但后来没了或初始化失败。</li>
+      <li>元空间泄漏怎么查？——看元空间增长趋势，用类统计命令数加载器与类的数量，再顺着持有链找是谁拽着旧加载器。</li>
+    </ul>
+
+    <h3>这一节的五个误区</h3>
+
+    <ul>
+      <li><strong>误区一：类加载就是读 class 文件。</strong> 后面还有验证、准备、解析、初始化。</li>
+      <li><strong>误区二：双亲委派是强制规范。</strong> 它只是默认实现，可以打破，而且经常被打破。</li>
+      <li><strong>误区三：Class.forName 和 loadClass 一样。</strong> 前者默认会初始化，后者不会。</li>
+      <li><strong>误区四：类加载之后不会卸载。</strong> 类加载器不可达时，类是可以被卸载的。</li>
+      <li><strong>误区五：元空间不会 OOM。</strong> 会，而且比堆 OOM 更难查。</li>
+    </ul>
+
+    <h2>四、JIT、预热、去优化</h2>
+
+    <p>一句话：JVM 先解释执行，跑热了再 JIT 编译；编译出来的代码可能因为某个假设失效而「去优化」，退回解释执行。</p>
+
+    <p>类比新员工上手：一开始照手册做（解释执行），做多了形成肌肉记忆（编译优化）；流程一变，肌肉记忆不管用，又得回去看手册（去优化）。</p>
+
+    <h3>解释与编译</h3>
+
+    <pre><code>字节码
+  ├─ 解释器：启动快，长期慢
+  └─ JIT：C1 编译快，C2 编译慢但优化激进</code></pre>
+
+    <p>JDK 8 的 Server 模式默认开启分层编译，两种编译器的分工是：</p>
+
+    <pre><code>0 层 解释执行 → 1-3 层 C1 → 4 层 C2</code></pre>
+
+    <p>分层编译的意义在于把「启动快」和「跑得快」这两个互相矛盾的目标拆成了两条曲线：服务刚起来时走解释器和 C1，先把请求接住；跑热之后由 C2 接管，把长期性能拉满。</p>
+
+    <h3>热点探测</h3>
+
+    <p>哪些代码值得编译，由一个计数器决定：</p>
+
+    <ul>
+      <li>方法调用计数器：方法被调用了多少次</li>
+      <li>回边计数器：循环体被走了多少遍</li>
+      <li>达到阈值就提交编译</li>
+    </ul>
+
+    <p>两张计数器对应两种热点：短方法靠被频繁调用来变热，长循环靠一轮里的反复执行来变热。这也解释了为什么一个只被调用几次、但内部有个百万次循环的方法，同样会被编译。</p>
+
+    <h3>关键优化</h3>
+
+    <table>
+      <thead>
+        <tr><th>优化</th><th>作用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>方法内联</td><td>消除调用开销，是后续所有优化的基础</td></tr>
+        <tr><td>逃逸分析</td><td>判断对象是否逃出方法</td></tr>
+        <tr><td>标量替换</td><td>把对象拆成局部变量</td></tr>
+        <tr><td>锁消除</td><td>证明锁的对象不会被共享</td></tr>
+        <tr><td>常量折叠、死代码消除</td><td>编译期就把结果算出来</td></tr>
+        <tr><td>循环展开、向量化</td><td>指令级并行</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>内联是其中最重要的一条</strong>，因为它不是终点，而是入口。只有方法被内联进来，常量传播、死代码消除、逃逸分析才有机会在同一个方法体里连续生效。反过来说，一个方法如果要不太大、要么被 C2 判定成「内联热点」，它的调用方就永远停在半优化状态。</p>
+
+    <h3>去优化</h3>
+
+    <p>JIT 的优化是建立在运行时假设之上的，假设一旦失效，代码就得回退。</p>
+
+    <ul>
+      <li>类层次发生变化（加载了一个新的子类，原本的「只有一个实现」被推翻）</li>
+      <li>类型 profile 变化（原本只见过 A 类型，突然来了 B）</li>
+      <li>罕见陷阱（一个被标记为「几乎不会发生」的分支真的发生了）</li>
+      <li>代码失效（方法被重新定义，或优化前提不再成立）</li>
+    </ul>
+
+    <p>现象很好认：<strong>同一段代码前十秒很快，第十一秒突然变慢。</strong> 加上 -XX:+PrintCompilation 看编译日志，里面出现 made not entrant 就是信号——这段编译产物已经不再被进入，退回解释或重新编译的路径上。</p>
+
+    <p>去优化不是 bug，是正确性的代价。JIT 必须在「优化得足够激进」和「假设被推翻时能安全退回来」之间留一条退路，那条退路就是去优化。</p>
+
+    <h3>预热</h3>
+
+    <pre><code>刚启动：解释 + C1 → 慢
+跑一段：C2 接管 → 快</code></pre>
+
+    <p>这条曲线解释了三件事：服务刚启动时 RT 高是正常的，不是代码写坏了；压测必须先预热，否则测的是 JIT 之前的性能；短命进程（一次性任务、定时脚本）根本等不到 C2，所以它们更适合关注启动耗时而不是稳态吞吐。</p>
+
+    <h3>安全点</h3>
+
+    <p>GC、去优化、线程 dump 都有一个共同前提：线程得停在一个已知的位置上。这个位置叫安全点。</p>
+
+    <p><strong>从发出请求到所有线程都停下来，这段时间叫 Time To Safepoint。</strong> 它长，会让 GC 停顿看起来比日志里记录的更长——日志记的是「停下来之后干了多久」，而不是「等了多久才停下来」。所以排查长停顿时，先分清到底是 GC 本身慢，还是线程迟迟到不了安全点。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>启动慢</td><td>类加载与 JIT 预热</td></tr>
+        <tr><td>运行中突然变慢</td><td>去优化、GC、锁竞争</td></tr>
+        <tr><td>微基准结果不可信</td><td>没预热，或代码被死代码消除</td></tr>
+        <tr><td>Code Cache 满</td><td>JIT 停止编译，退回解释</td></tr>
+        <tr><td>安全点停顿长</td><td>存在不可数循环，或线程迟迟不到安全点</td></tr>
+      </tbody>
+    </table>
+
+    <p>第五条值得多说一句：可数循环会在循环末尾插入安全点轮询，而不可数循环（比如依赖一个运行期才知道的边界）不会。一个上千次迭代的大循环，可能让整个 JVM 等它跑完才停下——这时候看到的停顿和 GC 一点关系都没有。</p>
+
+    <h3>深挖问题</h3>
+
+    <ul>
+      <li>为什么需要预热？——因为优化要靠运行时的 profile，profile 只能靠真实执行积累。</li>
+      <li>内联为什么重要？——它是其他优化的前置条件，不内联就没有跨方法的常量传播与逃逸分析。</li>
+      <li>什么是去优化？——优化前提失效时退回未优化版本，保证语义正确。</li>
+      <li>为什么微基准要用专门的框架？——它靠多轮预热、状态控制与结果校验，专门抵消死代码消除和常量折叠带来的假结果。</li>
+    </ul>
+
+    <h3>这一节的五个误区</h3>
+
+    <ul>
+      <li><strong>误区一：JVM 是纯解释执行。</strong> 有 JIT，而且长期性能主要靠它。</li>
+      <li><strong>误区二：JIT 编译一次就一劳永逸。</strong> 会去优化，会重编译。</li>
+      <li><strong>误区三：启动慢就是代码慢。</strong> 可能只是类加载与预热还没完成。</li>
+      <li><strong>误区四：压测不用预热。</strong> 不预热测的是 JIT 之前的状态，数字没有参考价值。</li>
+      <li><strong>误区五：安全点不影响业务。</strong> 它直接决定停顿的上限。</li>
+    </ul>
+
+    <h2>五、OOM、泄漏、诊断、GC 日志</h2>
+
+    <p>一句话：OOM 先看错误文案定位区域，再用 dump、堆外内存追踪、类统计去找证据；泄漏看 Full GC 之后老年代降不降；GC 日志看四件事——哪种 GC、什么原因、停了多久、前后各是多少。</p>
+
+    <p>类比仓库爆了：先看爆的是主仓（堆）、工具间（元空间），还是外面的临时仓（直接内存）；定位到之后，再拍现场照片（dump）。顺序反了，照片拍得再清楚也没用。</p>
+
+    <h3>OOM 类型</h3>
+
+    <table>
+      <thead>
+        <tr><th>文案</th><th>区域</th><th>工具</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Java heap space</td><td>堆</td><td>heap dump + MAT</td></tr>
+        <tr><td>GC overhead limit exceeded</td><td>堆</td><td>dump</td></tr>
+        <tr><td>Metaspace</td><td>元空间</td><td>jmap -clstats</td></tr>
+        <tr><td>Direct buffer memory</td><td>直接内存</td><td>NMT</td></tr>
+        <tr><td>unable to create new native thread</td><td>线程栈或系统限制</td><td>数线程、看 ulimit</td></tr>
+        <tr><td>Requested array size exceeds VM limit</td><td>超大数组</td><td>查代码</td></tr>
+        <tr><td>StackOverflowError</td><td>栈</td><td>查递归、看 -Xss</td></tr>
+      </tbody>
+    </table>
+
+    <p>一个必须记住的边界：<strong>heap dump 只包含堆。</strong> 元空间、直接内存、线程栈都看不到。所以「dump 下来发现堆很空」不是结论，只是说明问题不在这七类里的前三类。</p>
+
+    <h3>泄漏、容量不足、分配率高</h3>
+
+    <p>这三种情况在监控图上的形状很像，但处置方式完全相反。分不清就会做出「把堆调到 32G」这种把问题藏起来的动作。</p>
+
+    <table>
+      <thead>
+        <tr><th>情况</th><th>特征</th><th>处置</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>泄漏</td><td>没有业务增长也在涨，Full GC 后不降</td><td>找持有链，修代码</td></tr>
+        <tr><td>容量不足</td><td>存活集接近 -Xmx</td><td>扩容或调大堆</td></tr>
+        <tr><td>分配率高</td><td>Full GC 后能降下来，但很快又满</td><td>减少临时对象、分页、流式处理</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>关键一问只有一句：Full GC 之后老年代降不降？</strong> 不降，说明这些对象全都可达，要么是泄漏要么是真实存活；降了但很快又涨回去，说明问题不在「留得住」，而在「造得太快」。</p>
+
+    <h3>工具</h3>
+
+    <p>常用的几件工具，按排查顺序记比按字母记有用：</p>
+
+    <pre><code>jstat -gcutil &lt;pid&gt; 1000 10
+jmap -histo:live &lt;pid&gt; | head
+jmap -dump:live,format=b,file=/data/heap.hprof &lt;pid&gt;
+jmap -clstats &lt;pid&gt;
+jcmd &lt;pid&gt; GC.class_histogram
+jcmd &lt;pid&gt; VM.native_memory summary</code></pre>
+
+    <p>拿到堆之后，MAT 的查看顺序是固定的：</p>
+
+    <pre><code>Leak Suspects → Dominator Tree → Histogram → Path to GC Roots</code></pre>
+
+    <p>顺序之所以固定，是因为每一步都在缩小范围：先让工具猜最可能的泄漏点，再看谁占的支配内存最多，再确认是哪个类的哪个实例，最后顺着持有链找到那条从 GC Root 出发的路径。跳过最后一步就只能说「某个类的对象很多」，说不出「谁在拽着它」。</p>
+
+    <h3>GC 日志</h3>
+
+    <p>JDK 8 开启 GC 日志的几个参数：</p>
+
+    <pre><code>-XX:+PrintGCDetails
+-XX:+PrintGCDateStamps
+-Xloggc:/data/gc.log
+-XX:+UseGCLogFileRotation</code></pre>
+
+    <p>一行典型的 Minor GC 长这样：</p>
+
+    <pre><code>[GC (Allocation Failure) [PSYoungGen: 65536K-&gt;1072K(76288K)]
+ 65536K-&gt;1088K(251392K), 0.0123456 secs]</code></pre>
+
+    <p>它其实全文只有四个信息点，看日志就是把它们逐个读出来：</p>
+
+    <ul>
+      <li>GC 的类型与原因</li>
+      <li>回收前到回收后的变化（分代与整堆各一组）</li>
+      <li>停顿时间</li>
+      <li>Full GC 之后老年代还剩多少</li>
+    </ul>
+
+    <p>第四点最重要，也最容易被跳过。前三点告诉你「这次花了多少」，第四点告诉你「趋势在往哪走」。判断有没有泄漏，看的从来不是单次停顿，而是连续若干次 Full GC 之后老年代的水位线。</p>
+
+    <h3>失败模式</h3>
+
+    <table>
+      <thead>
+        <tr><th>现象</th><th>原因</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>OOM 没有 dump</td><td>没开 HeapDumpOnOutOfMemoryError</td></tr>
+        <tr><td>看不到堆外</td><td>heap dump 本来就不含堆外</td></tr>
+        <tr><td>调大堆没用</td><td>泄漏，或存活集本来就大</td></tr>
+        <tr><td>GC 日志没开</td><td>事后无法定位</td></tr>
+        <tr><td>误判泄漏</td><td>没看 Full GC 之后的占用</td></tr>
+      </tbody>
+    </table>
+
+    <p>这五条几乎都是「来不及」造成的：来不及开 dump，来不及开日志，来不及在出事前加监控。所以它们的真正含义是——这些开关必须在服务上线前就打开，而不是出事之后补。</p>
+
+    <h3>深挖问题</h3>
+
+    <ul>
+      <li>OOM 有哪几种？——堆、元空间、直接内存、线程栈、超大数组，文案各不相同。</li>
+      <li>怎么区分泄漏和容量不足？——看 Full GC 之后老年代能不能降下来，以及有没有业务增长作为对照。</li>
+      <li>heap dump 看不到什么？——元空间、直接内存、线程栈、Code Cache。</li>
+      <li>GC 日志重点看什么？——类型与原因、前后水位、停顿、Full GC 之后的长期占用趋势。</li>
+    </ul>
+
+    <h3>这一节的五个误区</h3>
+
+    <ul>
+      <li><strong>误区一：OOM 就是堆不够。</strong> 可能是元空间、直接内存或线程栈。</li>
+      <li><strong>误区二：heap dump 能看到所有内存。</strong> 只能看到堆。</li>
+      <li><strong>误区三：调大堆能修泄漏。</strong> 只能延后，泄漏速度不变。</li>
+      <li><strong>误区四：Full GC 频繁就是泄漏。</strong> 也可能是分配率高或晋升太快。</li>
+      <li><strong>误区五：没有 GC 日志也能调。</strong> 那不叫调优，那叫猜。</li>
+    </ul>
+
+    <h2>六、十个最贵的误解</h2>
+
+    <p>前面每一节都附了自己的误区清单，这里把最贵的十条集中排一遍。它们的共同点是：单独看都不难，但一旦被当成常识，就会让整个排查方向偏掉。</p>
+
+    <table>
+      <thead>
+        <tr><th>#</th><th>误解</th><th>事实</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>JVM 内存就是堆</td><td>还有栈、元空间、直接内存、Code Cache</td></tr>
+        <tr><td>2</td><td>方法区就是永久代</td><td>JDK 8 已移除永久代，改用元空间</td></tr>
+        <tr><td>3</td><td>对象一定在堆上</td><td>逃逸分析可能让它不落堆</td></tr>
+        <tr><td>4</td><td>G1 没有 STW</td><td>Young、Mixed、Full 都有</td></tr>
+        <tr><td>5</td><td>Full GC 就是老年代满</td><td>元空间满、显式调用、晋升失败都会触发</td></tr>
+        <tr><td>6</td><td>JDK 8 默认是 G1</td><td>默认是 Parallel</td></tr>
+        <tr><td>7</td><td>类加载就是读 class 文件</td><td>还有验证、准备、解析、初始化</td></tr>
+        <tr><td>8</td><td>JIT 编译一次就一劳永逸</td><td>会去优化，会重编译</td></tr>
+        <tr><td>9</td><td>OOM 就是堆不够</td><td>可能是元空间、直接内存、线程栈</td></tr>
+        <tr><td>10</td><td>heap dump 能看到所有内存</td><td>只能看到堆</td></tr>
+      </tbody>
+    </table>
+
+    <p>这十条，基本就是「背过 JVM」和「懂 JVM」的分水岭。背过的人能说出「G1 是低延迟收集器」，懂的人会补一句「但它的 Full GC 在 JDK 8 里是单线程的」。</p>
+
+    <h2>七、自测清单</h2>
+
+    <p>能用自己的话把下面十句讲清楚，这一篇就算过关：</p>
+
+    <ul>
+      <li>运行时区域怎么划分，哪些在堆内、哪些在堆外</li>
+      <li>对象怎么分配、怎么晋升，逃逸分析能做什么、不能保证什么</li>
+      <li>GC 三种算法、分代的前提、收集器谱系、停顿三角怎么权衡</li>
+      <li>Full GC 的触发原因与日志关键词</li>
+      <li>类加载五个阶段、双亲委派解决什么、哪些场景会打破它</li>
+      <li>类冲突的几种报错分别意味着什么，元空间泄漏怎么形成</li>
+      <li>JIT 与解释器怎么分工，预热曲线为什么是这个形状，去优化是什么</li>
+      <li>OOM 的几种文案，泄漏、容量不足、分配率高怎么区分</li>
+      <li>heap dump、MAT、堆外内存追踪、GC 日志各自能回答什么问题</li>
+      <li>JDK 8、17、21 之间 JVM 层面的主要差异</li>
+    </ul>
+
+    <h2>八、下一篇</h2>
+
+    <p>这一篇讲的是「JVM 内部怎么运转」——内存怎么分、对象怎么死、代码怎么变快。它的价值在于：当线上出现一个说不清的超时或一次诡异的 OOM，你知道该往哪个区域、哪个时机去找。</p>
+
+    <p>而下一篇换一个话题：<strong>序列化</strong>——对象离开当前进程之后，怎么变成字节、怎么跨语言、怎么保证新旧版本能互相读懂。以及一个常被忽略的判断：在这件事上，<strong>兼容性比性能重要</strong>——性能可以压测，兼容性一旦断掉，就是一次全链路升级事故。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 邹同琨 · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
