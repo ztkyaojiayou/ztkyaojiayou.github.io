@@ -61,7 +61,7 @@
     <p>所以顺序上有一个很实用的判断：<strong>在单机上没跑顺的系统，多开几个实例只会把问题放大，不会把问题摊薄。</strong>而反过来，单机跑得很顺、多机才开始出问题的系统，几乎一定能从下面这张图上找到答案。</p>
 
     <figure>
-      <svg viewBox="0 0 960 440" role="img" aria-label="单机的四个天花板与多机之后失效的四个进程内假设">
+      <svg viewBox="0 0 960 440" role="img" aria-label="单机七类问题中的四类，与多机十类新问题中的四类">
         <marker id="so-arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
           <path d="M0,0 L6,3 L0,6 z" fill="#c9cfd8"/>
         </marker>
@@ -69,7 +69,7 @@
         <text x="40" y="26" font-size="12" fill="#2c3e50">同一套程序，两种病：一台是「扛不住」，多台是「不共享」</text>
 
         <rect x="40" y="46" width="400" height="24" rx="3" fill="#fdf3f3" stroke="#d98b8b"/>
-        <text x="56" y="63" font-size="9.5" fill="#b06a6a">单机：四个天花板　榨干这一个进程</text>
+        <text x="56" y="63" font-size="9.5" fill="#b06a6a">单机：七类问题　图示其中四类</text>
 
         <rect x="56" y="82" width="368" height="50" rx="3" fill="#f5f6f8" stroke="#c9cfd8"/>
         <text x="70" y="102" font-size="9.5" fill="#5a6068">① 线程与队列</text>
@@ -92,7 +92,7 @@
         <text x="446" y="228" font-size="8" fill="#8a9199">≠ 扩展</text>
 
         <rect x="520" y="46" width="400" height="24" rx="3" fill="#eef7f1" stroke="#3f9a63"/>
-        <text x="536" y="63" font-size="9.5" fill="#3f9a63">多机：四个不再共享的东西　把共享点外置</text>
+        <text x="536" y="63" font-size="9.5" fill="#3f9a63">多机：十类新问题　图示其中四类</text>
 
         <rect x="536" y="82" width="368" height="50" rx="3" fill="#f5f6f8" stroke="#c9cfd8"/>
         <text x="550" y="102" font-size="9.5" fill="#5a6068">① 会话</text>
@@ -111,7 +111,7 @@
         <text x="550" y="306" font-size="8.5" fill="#8a9199">写在这台、读在那台；事件只有本机收到</text>
 
         <line x1="40" y1="344" x2="920" y2="344" stroke="#e5e8ec" stroke-width="1"/>
-        <text x="40" y="368" font-size="9" fill="#8a9199">左边四个天花板，靠压测和优化去顶；右边四个假设，加了第二个实例的那一刻就失效了。</text>
+        <text x="40" y="368" font-size="9" fill="#8a9199">左边是单机七类问题里的四类，靠压测和优化去顶；右边是十类新问题里的四类，本质都是进程内假设，加了第二个实例的那一刻就失效了。</text>
         <text x="40" y="388" font-size="9" fill="#8a9199">而右边这些假设在单实例下都是正确且高效的——它们不是坏设计，只是适用范围是单实例。</text>
         <text x="40" y="412" font-size="9" fill="#8a9199">所以扩容前要先过一遍：这个进程里，还有多少东西是靠「只有一个自己」才成立的。</text>
       </svg>

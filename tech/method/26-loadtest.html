@@ -361,7 +361,7 @@
       <tbody>
         <tr><td><strong>① 吞吐</strong></td><td>单位时间处理多少</td><td><strong>被测对象的输出侧</strong>、<strong>对端计数</strong></td><td>被测对象自己身上、埋在处理之前的计数器；发生器自报</td></tr>
         <tr><td><strong>② 延迟</strong></td><td>分位与拐点</td><td>端到端计时、客户端分位</td><td>平均值；只测单段耗时（丢掉排队）</td></tr>
-        <tr><td><strong>③ 资源</strong></td><td>CPU、内存、<strong>盘 IO</strong>、网络</td><td>系统级差分</td><td>进程视图里的瞬时 CPU，常是生命周期均值，严重低估</td></tr>
+        <tr><td><strong>③ 资源</strong></td><td>CPU、内存、<strong>盘 IO</strong>、网络</td><td>系统级差分</td><td>进程视图里那个 CPU 百分比，是<strong>进程生命周期</strong>的平均值，不代表当前负载，会严重低估</td></tr>
         <tr><td><strong>④ 积压与丢弃</strong></td><td>队列深度、lag、<strong>丢弃计数</strong></td><td>中间件 lag 加业务侧丢弃计数</td><td>只看队列深度（丢弃可能已发生）</td></tr>
         <tr><td><strong>⑤ 正确性</strong></td><td>丢没丢、重没重</td><td><strong>对账</strong>，不是指标</td><td>任何「看起来没报错」</td></tr>
       </tbody>

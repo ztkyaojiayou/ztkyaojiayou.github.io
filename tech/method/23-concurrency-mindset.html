@@ -70,12 +70,12 @@
         <rect x="700" y="52" width="200" height="78" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
         <text x="718" y="76" font-size="10" fill="#5a6068">④ 手段无代价</text>
         <text x="718" y="96" font-size="8.5" fill="#8a9199">缓存、Redis、异步</text>
-        <text x="718" y="116" font-size="8.5" fill="#8a9199">旧分类：手段无副作用</text>
+        <text x="718" y="116" font-size="8.5" fill="#8a9199">旧分类：手段无副作用、设计简单化</text>
 
         <rect x="40" y="172" width="200" height="78" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
         <text x="58" y="196" font-size="10" fill="#5a6068">⑤ 只见接口</text>
         <text x="58" y="216" font-size="8.5" fill="#8a9199">慢就加索引、数据小无所谓</text>
-        <text x="58" y="236" font-size="8.5" fill="#8a9199">旧分类：手段无副作用</text>
+        <text x="58" y="236" font-size="8.5" fill="#8a9199">旧分类：手段无副作用、设计简单化</text>
 
         <rect x="260" y="172" width="200" height="78" rx="4" fill="#f5f6f8" stroke="#c9cfd8"/>
         <text x="278" y="196" font-size="10" fill="#5a6068">⑥ 测试靠后</text>
@@ -270,7 +270,7 @@
       <tbody>
         <tr><td>1</td><td><strong>容量思维</strong></td><td>扩容等于峰值流量除以单机安全容量</td><td>你能说出单机压测上限吗</td></tr>
         <tr><td>2</td><td><strong>漏斗思维</strong></td><td>不是「扛住一百万」，是让每一层都远低于下游容量</td><td>你知道每层被拦掉多少吗</td></tr>
-        <tr><td>3</td><td><strong>成功量不等于流量量</strong></td><td>秒杀一百万请求只有一万成功，99.99% 被拦是设计目标</td><td>你把「拦截率」当指标看吗</td></tr>
+        <tr><td>3</td><td><strong>成功量不等于流量量</strong></td><td>秒杀一百万请求只有一万成功，99% 被拦（按算术修正，原表述有误）是设计目标</td><td>你把「拦截率」当指标看吗</td></tr>
         <tr><td>4</td><td><strong>线程被占住最贵</strong></td><td>致命的不是请求进来，是资源被长期占用</td><td>你会看线程池占用与队列吗</td></tr>
         <tr><td>5</td><td><strong>先测量，再优化</strong></td><td>压测摸容量加可观测，优化才有依据</td><td>优化前后有对照数据吗</td></tr>
         <tr><td>6</td><td><strong>三条铁律</strong></td><td>能预计算的不实时算，能缓存的不重算，能异步的不同步</td><td>每个接口的每请求成本是多少</td></tr>
