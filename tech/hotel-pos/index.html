@@ -47,217 +47,181 @@
 
         <div class="article-item">
           <h3><a href="01-one-meal.html">第 1 篇：一家酒店的一顿饭——这个系统到底在管什么</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">客人坐下、点菜、加菜、结账、离店，收银员在屏幕上点了几下。而这几下背后是怎样的业务形态，先把场景立住。</p>
           <p class="highlight">👉 核心观点：不懂业务的系统，最后只能做成一本电子账</p>
         </div>
         <div class="article-item">
           <h3><a href="02-glossary.html">第 2 篇：一张术语表——开台、落单、沽清、挂账到底在说什么</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">按一次用餐的时间顺序串起二十多个词：开台、点菜、做法、落单、沽清、抹零、挂账、换台、清台、冲正。后面每一篇引用它即可。</p>
           <p class="highlight">👉 核心观点：术语表不是附录，是全书的地基</p>
         </div>
         <div class="article-item">
           <h3><a href="03-scale.html">第 3 篇：规模——这些数字决定了后面所有的设计</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">从一家店的一天算起：桌位数、翻台率、高峰集中度、日均单量，一路推到每秒几单、一年多少行。全部是推演，假设摆在最前面。</p>
           <p class="highlight">👉 核心观点：先把量级算清楚，再谈架构</p>
         </div>
         <div class="article-item">
           <h3><a href="04-bill-lifecycle.html">第 4 篇：一张账单的一生——状态、分界与三个不可逆动作</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">账单从开到结，明细从「未落单」到「已落单」，中间那条线是所有并发约束的原点。以及三个做完就回不去的动作。</p>
           <p class="highlight">👉 核心观点：状态机画对了，一半的并发问题就不存在</p>
         </div>
         <div class="article-item">
           <h3><a href="05-business-date.html">第 5 篇：营业日不是自然日——一个时间口径引发的所有麻烦</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">凌晨两点的单子算哪一天、日结从哪一刻切、月度对账为什么总差一点。一个字段的口径没定好，后面每一层都要返工。</p>
           <p class="highlight">👉 核心观点：时间口径是业务契约，不是实现细节</p>
         </div>
         <div class="article-item">
           <h3><a href="06-boundary.html">第 6 篇：边界——这个系统刻意不做什么</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">没有 C 端、没有权限体系、没有消息队列、没有分库分表。每一条「不做」背后都是一个判断，而不是没来得及。</p>
           <p class="highlight">👉 核心观点：不做的清单，比做的清单更能说明一个系统</p>
         </div>
         <div class="article-item">
           <h3><a href="07-architecture.html">第 7 篇：整体架构——一次请求穿过六个模块，和 PMS 系统</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">从请求头进来，经过租户解析、连接切换、领域服务、数据访问，到落库。六个模块、单向依赖、两个可部署单元。</p>
           <p class="highlight">👉 核心观点：模块化的目的不是分家，是让越界编译不过</p>
         </div>
         <div class="article-item">
           <h3><a href="08-decisions.html">第 8 篇：架构决策——七个「为什么不选另一个」</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">为什么不用分库分表中间件、不用注解选库、不用动态路由数据源、不上微服务、不引消息队列、不加本地缓存。每个配一条翻案条件。</p>
           <p class="highlight">👉 核心观点：没有替代方案的选型，不叫决策，叫习惯</p>
         </div>
         <div class="article-item">
           <h3><a href="09-schema-per-tenant.html">第 9 篇：一店一 schema——选完之后，五件事变了</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">共享表、共享实例分 schema、独立实例，三条路各自的代价。选了物理隔离之后，连「缓存 key 要不要带租户」都变成必答题。</p>
           <p class="highlight">👉 核心观点：隔离做在哪一层，决定了后面所有代码的形状</p>
         </div>
         <div class="article-item">
           <h3><a href="10-request-journey.html">第 10 篇：一次请求的旅程——三个不报错的坑</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">十步里有三处坑：上下文忘清、跨线程读不到、切库切错——而它们错了都不会报错，只会安静地把数据写到别家店。</p>
           <p class="highlight">👉 核心观点：最难查的 bug，是「一切正常，但对象错了」</p>
         </div>
         <div class="article-item">
           <h3><a href="11-connection-pool.html">第 11 篇：每实例一池——连接数撑爆之后的选择</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">三位数门店乘以单店池大小，等于几千个连接。改成「每个数据库实例一个池」之后，连锁反应是什么。</p>
           <p class="highlight">👉 核心观点：池的粒度应该跟着数据库实例走，不是跟着业务主体走</p>
         </div>
         <div class="article-item">
           <h3><a href="12-registry-refresh.html">第 12 篇：注册表热刷新——单飞、差量、失败保旧</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">每 60 秒刷一次实例注册表：并发刷新只跑一个、按指纹做差量、新池验证通过才替换、失败时保留旧快照、旧池延迟关闭。</p>
           <p class="highlight">👉 核心观点：刷新的难点不是「怎么更新」，是「更新失败时怎么办」</p>
         </div>
         <div class="article-item">
           <h3><a href="13-concurrency.html">第 13 篇：并发三层——能用约束表达，就不用锁</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">唯一约束、条件更新、分布式锁，三层的分工与边界。能用前两层表达的，绝不上第三层。</p>
           <p class="highlight">👉 核心观点：锁是最贵的并发手段，也是最容易写错的</p>
         </div>
         <div class="article-item">
           <h3><a href="14-generated-column.html">第 14 篇：生成列——「一桌一未结单」在 MySQL 里怎么落地</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">数据库没有部分索引，怎么用一个生成列加唯一键表达「同一张桌只能有一个未结账单」，以及结账后这个约束怎么自动释放。</p>
           <p class="highlight">👉 核心观点：把业务规则写进 DDL，是最便宜的一致性</p>
         </div>
         <div class="article-item">
           <h3><a href="15-conditional-update.html">第 15 篇：条件更新——「0 行」意味着什么</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">每条更新都带着状态谓词，影响行数本身就是结果。0 行不是失败，是一个必须被解释的语义。</p>
           <p class="highlight">👉 核心观点：把判断放进 WHERE，就不需要「先查再改」</p>
         </div>
         <div class="article-item">
           <h3><a href="16-lock-boundary.html">第 16 篇：锁的边界——只剩 6+2 处</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">全系统只有少数几个地方用分布式锁：key 只用业务主键、租期必须大于事务超时、拿不到一律拒绝。对比之下，老系统有三十一处锁注解。</p>
           <p class="highlight">👉 核心观点：锁的数量，是并发设计好坏的一个直接指标</p>
         </div>
         <div class="article-item">
           <h3><a href="17-idempotency.html">第 17 篇：幂等——「三秒内不许重复提交」不叫幂等</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">同一个请求重放会发生什么。同键同参返回成功、同键异参直接拒绝；以及为什么「三秒内不许重复提交」不叫幂等。</p>
           <p class="highlight">👉 核心观点：幂等和防抖是两件事，混了就会重复扣款</p>
         </div>
         <div class="article-item">
           <h3><a href="18-amount.html">第 18 篇：金额——调整行是事实，账单字段是缓存</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">折扣、服务费、抹零都是独立的行，账单上的总额是算出来的。每次整体重算而不是增量累加，以及为什么只能这么选。</p>
           <p class="highlight">👉 核心观点：派生字段和事实字段混在一起，账就永远对不上</p>
         </div>
         <div class="article-item">
           <h3><a href="19-reverse-ops.html">第 19 篇：逆向操作——退菜、改价、反结账、作废</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">正向流程人人会写，逆向流程才是资金安全的战场。每一个逆向动作背后，都有一条「什么情况下不许做」的约束。</p>
           <p class="highlight">👉 核心观点：能不能撤销，比能不能提交更需要设计</p>
         </div>
         <div class="article-item">
           <h3><a href="20-channel-integration.html">第 20 篇：渠道的接入——端口、适配器与商户配置</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">旧端口把失败建模成异常，只剩成功和失败两态。换成显式返回 UNKNOWN 之后，适配器的边界才清楚：协议翻译归它，业务判断不归它。</p>
           <p class="highlight">👉 核心观点：适配器只翻译协议，不做业务判断</p>
         </div>
         <div class="article-item">
           <h3><a href="21-channel-order.html">第 21 篇：订单先行——状态机与落账收口</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">渠道调用在事务外、落账在事务内，中间靠一张订单表把状态收敛到一起。先建单再调渠道，是这个顺序唯一的理由。</p>
           <p class="highlight">👉 核心观点：外部调用不能等事务，事务也不能等外部调用</p>
         </div>
         <div class="article-item">
           <h3><a href="22-unknown.html">第 22 篇：结果未知——UNKNOWN 之后谁收敛</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">同步返回、异步回调、定时查单，三条路都要能收敛到同一个结果。而关单之前必须先查——否则可能把正在输密码的那笔关掉。</p>
           <p class="highlight">👉 核心观点：不确定的时候，不能替它选一个确定答案</p>
         </div>
         <div class="article-item">
           <h3><a href="23-callback.html">第 23 篇：回调——一个没有租户头的入口</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">回调是渠道调我们，不是我们调渠道。渠道不知道你有什么门店，所以这个端点不能挂在常规路径下；而更微妙的是顺序：先验签、后设租户，反了就等于让任何人都能指定租户。</p>
           <p class="highlight">👉 核心观点：回调应答的语义不是「成功失败」，是「要不要再来一次」</p>
         </div>
         <div class="article-item">
           <h3><a href="24-payment-failures.html">第 24 篇：支付的失败面——五类失败，五种下一步</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">确定失败、结果未知、金额不符、终态冲突、本地落账失败。同样是「没成功」，对应的动作从什么都别做到立刻冲正外部，判若云泥。</p>
           <p class="highlight">👉 核心观点：把失败分类，比把失败上报重要得多</p>
         </div>
         <div class="article-item">
           <h3><a href="25-refund.html">第 25 篇：退款——钱怎么出去</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">支付是「先记后动」，退款是「先动后记」。撤销、退款、补偿各用一个单号前缀，部分退款把累计金额写进 WHERE，而渠道被停用之后，已经收的钱仍然必须退得掉。</p>
           <p class="highlight">👉 核心观点：收钱的路只走一遍，退钱的路要走很多遍</p>
         </div>
         <div class="article-item">
           <h3><a href="26-room-charge.html">第 26 篇：挂账——POS 里唯一不走资金通道的支付</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">查房、校验在住、过账到 folio，每一步都可能超时。而它没有订单表可以兜底，所以只能同步、只能 fail-close。以及 noop 模式下的本地记账怎么补推回去。</p>
           <p class="highlight">👉 核心观点：没有订单表，就没有「等一等」这个选项</p>
         </div>
         <div class="article-item">
           <h3><a href="27-cross-system.html">第 27 篇：跨系统一致性——POS 与 PMS 之间没有事务</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">一笔挂账要同时改两个系统，而它们之间没有事务。靠幂等键、调用顺序和补偿维持一致，以及一次真实的、拖垮全局连接池的事故。</p>
           <p class="highlight">👉 核心观点：没有事务的地方，一致性只能靠「先做什么」和「怎么补」</p>
         </div>
         <div class="article-item">
           <h3><a href="28-reconcile.html">第 28 篇：对账与补偿——把「对不上」变成一条记录</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">每天夜里跑一遍，把差异落成台账。重复扫描只累加次数、不覆盖人工处理结果；补偿台账防止同一笔被重放。以及手续费为什么必须和实收分成两个数。</p>
           <p class="highlight">👉 核心观点：对账不是发现问题，是把问题变成可处理的</p>
         </div>
         <div class="article-item">
           <h3><a href="29-kitchen-print.html">第 29 篇：厨打任务——没有 MQ 时，数据库就是队列</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">落单要和打入队在同一事务里，打印代理按游标拉取、用一条条件更新确认。而更关键的是：用 MQ 也绕不开一张表，只会多一个组件。</p>
           <p class="highlight">👉 核心观点：数据库不是模拟了队列，它只实现了队列的一半语义</p>
         </div>
         <div class="article-item">
           <h3><a href="30-loadtest.html">第 30 篇：压测先把自己证明清楚——客户端自证三件套</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">压不上去的时候，第一个要怀疑的是压测机本身。客户端自证、观测三视角、五个采样陷阱。</p>
           <p class="highlight">👉 核心观点：测出来的数不对，多半是测的方法不对</p>
         </div>
         <div class="article-item">
           <h3><a href="31-bottleneck.html">第 31 篇：瓶颈在哪——四步归因与六个失效情形</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">从上到下四步定位，顺序不能换。以及六种「归因会失效」的情形，包括一次走了四十五分钟错路的复盘。</p>
           <p class="highlight">👉 核心观点：找不到瓶颈，通常是因为同时改了太多东西</p>
         </div>
         <div class="article-item">
           <h3><a href="32-missing-index.html">第 32 篇：一条缺索引的 SQL——为什么它看起来像连接池耗尽</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">压测里整条链路表现为「拿不到连接」，真正的根因在一条没有索引的查询上。现象和根因隔了三层。</p>
           <p class="highlight">👉 核心观点：越像连接池问题的，越可能不是连接池问题</p>
         </div>
         <div class="article-item">
           <h3><a href="33-optimization.html">第 33 篇：优化清单——动了一处，和三处判断为不该动</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">缓存值从 2.85KB 瘦到几十个字节，Redis 带宽降一个数量级；而连接池扩到三倍收益为零，JVM 判据说明不该调，分库的理由压根不是吞吐。</p>
           <p class="highlight">👉 核心观点：优化的产出不是「更快」，是「知道该动哪里、哪里不该动」</p>
         </div>
         <div class="article-item">
           <h3><a href="34-pagination.html">第 34 篇：深分页与存储演进——offset 463ms、游标 5ms，以及一年后</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">翻到第几页开始变慢、游标分页怎么保证不漏、时间戳精度为什么要有毫秒。以及账单表按天增长之后，分区与归档该怎么选。</p>
           <p class="highlight">👉 核心观点：分页的性能问题，本质是「跳过」的代价</p>
         </div>
         <div class="article-item">
           <h3><a href="35-troubleshoot.html">第 35 篇：改了一个参数，一小时没人知道没生效——排障的顺序</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">配置改了、服务重启了、指标却没变。排障的固定顺序：先确认改动真的生效，再看现象，最后才怀疑代码。</p>
           <p class="highlight">👉 核心观点：排障最常见的浪费，是在验证一个根本没生效的改动</p>
         </div>
         <div class="article-item">
           <h3><a href="36-accidents.html">第 36 篇：两代事故——旧系统的六个，和新系统自己发现的</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">重复支付、锁没生效、事务包外部、连接数爆棚、桌台图与实际不符、对账差一点——六个事故其实只有三种失效方式。以及新系统自己在压测里发现的那一类，为什么不会出现在旧清单上。</p>
           <p class="highlight">👉 核心观点：清单的价值是把你付过的学费变成资产，局限是它只覆盖你付过的那部分</p>
         </div>

@@ -47,203 +47,174 @@
 
         <div class="article-item">
           <h3><a href="01-ops-day.html">第 1 篇：场站运维的一天——这个系统到底在帮谁</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">告警怎么产生、谁在值班、缺陷单怎么从告警走到消缺、场站—设备—测点是什么层级。先把业务基线立住，后面所有「为什么这么设计」才有参照。</p>
           <p class="highlight">👉 核心观点：不懂业务的架构，最后只能做成一个通用聊天框</p>
         </div>
 
         <div class="article-item">
           <h3><a href="02-why-agent.html">第 2 篇：为什么需要企业级 Agent——把「会聊天」变成「能交差」</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">场站里的一个告警要走七个系统：查实时值、查曲线、查阈值、比同型设备、查屏蔽清单、查历史工单、最后写报告。他要的不是聊天机器人，是有人替他把这七步走完，而且过程可核对。</p>
           <p class="highlight">👉 核心观点：企业里稀缺的不是能回答，是能交差</p>
         </div>
 
         <div class="article-item">
           <h3><a href="03-what-agents-do.html">第 3 篇：企业级 Agent 到底在做什么——一份场景清单背后的三条约束</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">行业里不缺场景清单和收益数字，缺的是「你现在真能做哪个」的判据：数据基础、业务闭环、权限边界。按这三条一筛，电力场站的场景会分成三层——现在就能做的、有条件的、碰都不能碰的，以及哪些本来该留给第二阶段。</p>
           <p class="highlight">👉 核心观点：决定你能做什么的，不是场景列表，是约束条件</p>
         </div>
 
         <div class="article-item">
           <h3><a href="04-boundary.html">第 4 篇：边界——AI 能判什么，和能写到哪一步</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">判定权不能让，因为不能有两处权威；写权限是五级不是两级——只读、草稿、落草稿库、确认后执行、自动执行，每一级的准入门槛不同。以及真允许写业务系统时，必须过的五关：可逆、幂等、操作者明确、权限不放大、可追溯。</p>
           <p class="highlight">👉 核心观点：写错了能回滚，才值得往下一级走</p>
         </div>
 
         <div class="article-item">
           <h3><a href="05-permission.html">第 5 篇：权限与越权——能问什么，和不能说什么</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">场站授权闸、知识库权限闸，以及最容易被忽略的一条：越权时必须说「你没有权限」，不能说「没有数据」——后者会让运维以为设备真没问题。话术进了评测的硬断言。</p>
           <p class="highlight">👉 核心观点：话术也是正确性的一部分</p>
         </div>
 
         <div class="article-item">
           <h3><a href="06-two-subsystems.html">第 6 篇：两个子系统——问知识和查数据，为什么要拆开</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">判据只有一条：答案写死在文档里，还是活在某套系统里。拆开之后，RAG 不是一个前置步骤，而是一个工具，由 ReAct 自己决定要不要用——这让「要不要查知识」变成一个可评测的决策。</p>
           <p class="highlight">👉 核心观点：分开之后，「对」才能被分别定义</p>
         </div>
 
         <div class="article-item">
           <h3><a href="07-benchmark.html">第 7 篇：行业对标——别人怎么做，我们为什么不那么做</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">横向对比几类参考方案：哪些核心链路值得借鉴，哪些拿到电力场景里直接不成立。以及为什么现成的 Agent 平台不能直接拿来用——不是它们不好，是它们解决的是另一个问题。</p>
           <p class="highlight">👉 核心观点：看清别人做了什么，才知道自己该不做什么</p>
         </div>
 
         <div class="article-item">
           <h3><a href="08-ai-native.html">第 8 篇：AI 原生还是 AI 外挂——这套系统到底新在哪</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">两个系统演示时分不出差别，关掉 AI 才看得出——一个少个按钮，一个产品不成立。三条判据：控制流在谁手里、业务能力怎么组织、拿掉模型还剩什么。以及为什么我们这种「外挂一层」也算原生。</p>
           <p class="highlight">👉 核心观点：模型负责编排，不负责计算</p>
         </div>
 
         <div class="article-item">
           <h3><a href="09-architecture.html">第 9 篇：整体架构——存量业务系统如何无痛接上 Agent</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">接 Agent 最贵的是存量系统。一次请求穿过四个角色、十个步骤的完整链路；存量接入的五条路各自代价；为什么直连数据库是唯一不能商量的一条；以及什么时候该拆领域 Server、什么时候才轮得到网关。</p>
           <p class="highlight">👉 核心观点：把「接口」翻译成「说明书」，存量一行不改</p>
         </div>
 
         <div class="article-item">
           <h3><a href="10-architecture-decisions.html">第 10 篇：架构决策——七个「为什么不选另一个」</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">框架、向量库、部署形态、通信方式、存储拆分——每一个选择都配一个被否掉的替代方案，以及它什么条件下应该被重新考虑。</p>
           <p class="highlight">👉 核心观点：没有替代方案的选型，不叫决策，叫习惯</p>
         </div>
 
         <div class="article-item">
           <h3><a href="11-react-loop.html">第 11 篇：ReAct 循环——框架给了循环，没给你收敛</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">步数上限、退出行为、降级三态。以及一个诚实的反例：多 Agent 编排打开之后，指标通过率翻倍，人工一看，工具取证是 0/8。</p>
           <p class="highlight">👉 核心观点：没有收敛判据的循环，等于没有超时</p>
         </div>
 
         <div class="article-item">
           <h3><a href="12-tool-result.html">第 12 篇：工具三态——「查了没有」不等于「没查成功」</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">ok / empty / fail。如果压成两态，模型要么把没查到编成「没有」，要么把确实没有虚报成故障。这是整个系统的地基。</p>
           <p class="highlight">👉 核心观点：一个契约的粒度，决定了模型会不会撒谎</p>
         </div>
 
         <div class="article-item">
           <h3><a href="13-tool-design.html">第 13 篇：工具怎么长出来——12 个只读工具背后的业务建模</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">工具不是按 API 拆的，是按运维人员的问法拆的。站名和设备 id 的翻译、屏蔽清单、只查缺陷工单——每一个工具背后都是一个业务判断，而不是一个接口。</p>
           <p class="highlight">👉 核心观点：工具是业务的投影，不是接口的镜像</p>
         </div>
 
         <div class="article-item">
           <h3><a href="14-scenario-entries.html">第 14 篇：一个场景一个入口——企业级 Agent 到底如何结合实际业务</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">告警分析的五段取证、告警统计为什么必须走聚合口、群组异常怎么判单台还是场站级。同一套 Agent，五种问法，而每种问法的形态都不一样。</p>
           <p class="highlight">👉 核心观点：入口怎么切，决定了 Agent 能不能用</p>
         </div>
 
         <div class="article-item">
           <h3><a href="15-rag-ingest.html">第 15 篇：RAG 入库——一条文档从上传到变成向量</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">解析、质量闸门、结构化切块、向量与稀疏双写。以及为什么规程类文档不能按固定窗口切：条款是有语义边界的。</p>
           <p class="highlight">👉 核心观点：切块错一次，后面每一步都在为它买单</p>
         </div>
 
         <div class="article-item">
           <h3><a href="16-rag-retrieval.html">第 16 篇：RAG 检索——查询从进来到拿到证据</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">向量库其实能回答三种问题：属性匹配、语义相近、字面重合。而一条问句从全库一万两千条收敛到最后两条，中间被删了七次——其中只有两次删错是事故。</p>
           <p class="highlight">👉 核心观点：同一个 continue，一边是效果问题，一边是合规问题</p>
         </div>
 
         <div class="article-item">
           <h3><a href="17-rag-generate.html">第 17 篇：RAG 生成——零证据时不要生成</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">检索不到证据就不调模型；检索进来的内容当作数据、不当指令；每个结论都绑定到可点开的原件。以及提示词为什么是一份有校验的资产，而不是一段文案。</p>
           <p class="highlight">👉 核心观点：提示词管「说什么」，代码管「能不能做」</p>
         </div>
 
         <div class="article-item">
           <h3><a href="18-kb-governance.html">第 18 篇：知识库治理——文档换了，旧答案怎么办</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">docKey 与版本链、发布审核闸、切版本的时序、删不掉的旧向量、停住的文档、体检与段落级 diff。知识库不是越堆越大的文件夹，而是一份需要持续维护的资产。</p>
           <p class="highlight">👉 核心观点：知识的过期，比知识的缺失更危险</p>
         </div>
 
         <div class="article-item">
           <h3><a href="19-context-memory.html">第 19 篇：上下文与记忆——摘要能理解指代，不能当事实</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">条数闸、token 预算、滚动摘要三层压缩，以及水位线为什么是必需的。摘要用来理解「它」指的是谁，但绝不能把摘要里的数字当成本次查询的结果。</p>
           <p class="highlight">👉 核心观点：压缩不是丢信息，是选择丢哪一种</p>
         </div>
 
         <div class="article-item">
           <h3><a href="20-streaming.html">第 20 篇：流式——事件契约比内容更重要</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">七种帧、三条硬纪律、首 token 之前那十几秒靠什么撑住，以及一次真实的多流段乱序：日期被拼成了 202-10-629。</p>
           <p class="highlight">👉 核心观点：流式不是「分块发送」，是一份有终态的协议</p>
         </div>
 
         <div class="article-item">
           <h3><a href="21-degradation.html">第 21 篇：降级与失败路径——永不 5xx 的代价</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">五种失败归宿、每一次降级要回答的三个问题、最危险的那次转换（把「查不了」说成「没有」），以及熔断与重试的边界。以及永不 5xx 的四条代价。</p>
           <p class="highlight">👉 核心观点：降级的方向永远是「说得更少」，不是「说得更快」</p>
         </div>
 
         <div class="article-item">
           <h3><a href="22-rag-eval.html">第 22 篇：RAG 评测——证据找没找到，怎么机器判</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">一次尺子修错的复盘：Recall 被实现成了 HitRate，修完之后分数反而下降。以及禁模型自评的三层判据、题集怎么加难、环境指纹、每个指标到底在回答什么。</p>
           <p class="highlight">👉 核心观点：评测的第一步不是测，是确认尺子是准的</p>
         </div>
 
         <div class="article-item">
           <h3><a href="23-agent-eval.html">第 23 篇：Agent 评测——从埋点还原它想了什么</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">一次「全绿」的假绿复盘，以及为什么 Agent 需要单独一层轨迹判据：工具选择、参数、步数、循环、失败恢复。还有安全红线的一票否决与否定豁免。</p>
           <p class="highlight">👉 核心观点：关键词判的是「说对了吗」，判不了「查过吗」</p>
         </div>
 
         <div class="article-item">
           <h3><a href="24-comparability.html">第 24 篇：可比性——两个数字能不能比，先过指纹这一关</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">一份「八个指标全为正、判定全是分不出差别、延迟翻倍」的真实 A/B 报告，以及两道关：环境指纹管「是不是在测同一件事」，置信区间管「这个差是不是真的」。</p>
           <p class="highlight">👉 核心观点：跳过这两关，不需要任何成本</p>
         </div>
 
         <div class="article-item">
           <h3><a href="25-rag-optimization.html">第 25 篇：RAG 优化——加了混合检索和重排，凭什么说它变好了</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">两个「业界标配」的优化，一个被数据否了，一个被成本否了。同一套尺子，两种结论——而理由完全不同。</p>
           <p class="highlight">👉 核心观点：看一个优化有没有效果，先看它该影响哪个指标</p>
         </div>
 
         <div class="article-item">
           <h3><a href="26-latency-capacity.html">第 26 篇：延迟与容量——Agent 的时间花在哪</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">检索 66 毫秒，首字 7 秒。你最容易优化的那个环节，往往不是你最该优化的那个。以及并发、配额、语料扩容与每层的时间闸。</p>
           <p class="highlight">👉 核心观点：能改的地方，和该改的地方，是两件不同的事</p>
         </div>
 
         <div class="article-item">
           <h3><a href="27-observability.html">第 27 篇：可观测——降级必须可计数</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">一个总计数答不出「该找谁」。步骤 × 结果两个维度、一个计数器加标签、标签值必须锁死，以及为什么每个可选层都要有三条计数。</p>
           <p class="highlight">👉 核心观点：采集之前，你就已经把问题定义了</p>
         </div>
 
         <div class="article-item">
           <h3><a href="28-from-lab-to-pilot.html">第 28 篇：从实验室到试点——上线、灰度与运营</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">单实例时正确的代码，多实例下可能变成业务错误。健康检查该进什么、故障矩阵、按人灰度、回滚与演练清单。</p>
           <p class="highlight">👉 核心观点：备份没演练，等于没有备份</p>
         </div>
 
         <div class="article-item">
           <h3><a href="29-hard-parts.html">第 29 篇：难点盘点——Agent 系统真正难的是什么</a></h3>
-          <div class="meta">2026-12 · 已发布</div>
           <p class="desc">四个难点——边界、契约、度量、退化——指向同一个词：可验证性。七条反直觉的结论、一张重来的顺序表，以及一份「还有十一条没验」的账。</p>
           <p class="highlight">👉 核心观点：难点不在让它变聪明，在让它不可验证的部分变小</p>
         </div>
