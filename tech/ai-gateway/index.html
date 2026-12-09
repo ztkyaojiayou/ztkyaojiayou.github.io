@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
-  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261209">
 </head>
 <body>
 
@@ -54,114 +54,133 @@
 
         <div class="article-item">
           <h3><a href="01-why-gateway.html">第 1 篇：为什么需要企业级 AI 网关——发个 Key 不就完了吗</a></h3>
+          <p class="keywords">关键词：AI网关、统一接入、成本归因、凭证回收、网关边界</p>
           <p class="desc">模型访问分散在各团队之后的五个问题：接入不统一、额度失控、成本无法归属、可追溯缺失、凭证收不回——以及为什么这四件事都需要全局视角，应用侧各做一遍解决不了。附带讲清网关的定位与边界：请求整体透传，只做治理动作。</p>
           <p class="highlight">👉 核心观点：转发不是价值，治理才是</p>
         </div>
 
         <div class="article-item">
           <h3><a href="02-capability-map.html">第 2 篇：功能全景——这层网关到底在管什么</a></h3>
+          <p class="keywords">关键词：能力全景、功能分层、统一接入、流量治理、准入控制、企业级能力</p>
           <p class="desc">五块十八项：统一接入（多厂商收敛、模型能力边界、协议适配）、准入（认证、授权、限流、预算）、流量治理（路由、容灾、超时、流式）、成本与安全（缓存、内容安全、上下文预检）、数据与运营（调用明细、成本归因、看板、明细治理）。每一项回答什么问题、为什么必须有它。</p>
           <p class="highlight">👉 核心观点：十八项里只有三项是被规模逼出来的，其余十五项是「企业级」三个字本身的要求</p>
         </div>
 
         <div class="article-item">
           <h3><a href="03-architecture.html">第 3 篇：整体架构——分层的依据不是功能，是失败模式</a></h3>
+          <p class="keywords">关键词：请求链路、分层依据、失败模式、全响应式、Resilience4j、技术选型</p>
           <p class="desc">一个请求从进来到落库要穿过哪九个环节、每层各自防的是什么故障、顺序为什么不能换；三个技术决定（全响应式、Resilience4j、Redis 统一状态）分别换来了什么、又付出了什么代价。</p>
           <p class="highlight">👉 核心观点：每一层都该有独立的失败模式</p>
         </div>
 
         <div class="article-item">
           <h3><a href="04-protocol.html">第 4 篇：协议层——多厂商的差异，只能在一处收敛</a></h3>
+          <p class="keywords">关键词：协议适配、OpenAI兼容、Anthropic、最小公共语义、能力矩阵、字段映射</p>
           <p class="desc">为什么只对外暴露 OpenAI 兼容协议；DeepSeek 与 OpenAI 共用一套适配器，Anthropic 的格式差异怎么映射；以及「兼容」的边界——哪些字段能转，哪些一转就失真。</p>
           <p class="highlight">👉 核心观点：适配是唯一允许的改写，而且必须可解释</p>
         </div>
 
         <div class="article-item">
           <h3><a href="05-api-key.html">第 5 篇：API Key——生命周期管理是核心</a></h3>
+          <p class="keywords">关键词：API Key、密钥生命周期、哈希存储、认证过滤器、Key吊销、缓存失效</p>
           <p class="desc">从颁发（完整 Key 只出现一次）、存储（哈希与密文各存一份）、认证（过滤器链与统一 401）、到失效与禁用（怎么让全集群秒级生效）、再到多副本下缓存故障时绝不能放行。</p>
           <p class="highlight">👉 核心观点：泄露后的禁用如果不生效，那就是一次失效的安全设计</p>
         </div>
 
         <div class="article-item">
           <h3><a href="06-rate-limit.html">第 6 篇：限流——一个人把并发打满时，怎么保护其他人</a></h3>
+          <p class="keywords">关键词：限流、令牌桶、QPM、TPM、分布式限流、fail-open</p>
           <p class="desc">QPM 与 TPM 是两种完全不同的桶；本地令牌桶与 Redis 分布式令牌桶各自适合什么；以及 Redis 挂掉时 fail-open 还是 fail-close 的取舍。</p>
           <p class="highlight">👉 核心观点：限流保护的是别人，不是被限的那个人</p>
         </div>
 
         <div class="article-item">
           <h3><a href="07-quota.html">第 7 篇：用量配额——自部署场景下，配额防的不是花钱</a></h3>
+          <p class="keywords">关键词：配额、预扣结算、软配额、硬配额、在途额度、账本重建</p>
           <p class="desc">模型自部署，token 不是钱而是共享资源，所以配额的作用从「省钱」变成「公平」。预扣与结算之间那段在途额度、五条失败路径怎么退还、账本为什么放在 Redis 又能从明细重建。</p>
           <p class="highlight">👉 核心观点：配额管事前（能不能发），归因管事后（算给谁）——两者不能合一</p>
         </div>
 
         <div class="article-item">
           <h3><a href="08-routing.html">第 8 篇：路由——主模型挂了，请求该去哪</a></h3>
+          <p class="keywords">关键词：路由、负载均衡、熔断降级、优先级分组、故障摘除、重试风暴</p>
           <p class="desc">四种负载均衡策略各自的适用面；按优先级分组、失败冷却摘除；熔断与重试的边界；多级降级链怎么配，以及降级为什么不能制造重试风暴。</p>
           <p class="highlight">👉 核心观点：降级的目的是让用户感知不到，不是让系统看起来在忙</p>
         </div>
 
         <div class="article-item">
           <h3><a href="09-timeout.html">第 9 篇：超时——真正难的不是设数字，是定义在等什么</a></h3>
+          <p class="keywords">关键词：超时、首Token、分级超时、超时语义、空闲超时、重试边界</p>
           <p class="desc">连接、响应、首 token、空闲——四种超时间的不是同一件事，基准也不同。流式在首 token 前后，同一个超时的处置完全相反：一个可以重试，一个重试就是重放。以及超时发生的那一刻，系统该做什么。</p>
           <p class="highlight">👉 核心观点：先定义语义，再写超时</p>
         </div>
 
         <div class="article-item">
           <h3><a href="10-streaming.html">第 10 篇：流式——首 token 之后，一切重试都是错的</a></h3>
+          <p class="keywords">关键词：SSE、流式输出、首Token、半包粘包、不幂等、客户端取消</p>
           <p class="desc">流式改变的不是速度，是「从第一个字开始就要承担后果」。SSE 的半包粘包、usage 为什么默认拿不到、客户端取消之后上游还在烧算力、以及为什么流式天然不幂等——以及不幂等时可靠性靠什么。</p>
           <p class="highlight">👉 核心观点：重试的前提是幂等，而流式输出天然不幂等</p>
         </div>
 
         <div class="article-item">
           <h3><a href="11-cache.html">第 11 篇：缓存——语义缓存似乎很美，但适合在网关做吗</a></h3>
+          <p class="keywords">关键词：缓存、精确缓存、语义缓存、命中率、职责边界</p>
           <p class="desc">语义缓存要先判断「这两句话是不是同一个意思」，这已经是在理解业务语义，超出了网关「透传 + 只做治理」的边界——这个问题本来就不该由网关回答。即便退一步只谈效果，编码与 Agent 场景的语义相似度低、答错代价高，收益同样不成立。附精确缓存为什么必须把租户写进 key，以及单飞的取消陷阱。</p>
           <p class="highlight">👉 核心观点：先问归不归你管，再问有没有效果</p>
         </div>
 
         <div class="article-item">
           <h3><a href="12-content-safety.html">第 12 篇：内容安全——在网关拦，还是留给应用</a></h3>
+          <p class="keywords">关键词：内容安全、PII脱敏、Prompt注入、敏感词过滤、上下文上限、输出审核</p>
           <p class="desc">PII 脱敏、Prompt 注入检测、敏感词过滤放在哪一层；网关拦得住什么、拦不住什么；上下文上限的中英文估算为什么会低估。</p>
           <p class="highlight">👉 核心观点：能拦的只有通用风险，业务风险仍在应用侧</p>
         </div>
 
         <div class="article-item">
           <h3><a href="13-audit-log.html">第 13 篇：调用明细——出了问题，能不能查到那一次调用</a></h3>
+          <p class="keywords">关键词：审计日志、调用明细、有界队列、批量落库、丢弃计数、优雅停机</p>
           <p class="desc">每一次调用都要留痕，但日志量会大于请求峰值：有界队列、丢弃计数、批量落库；队列满了为什么丢日志而不是拖慢请求；丢掉的请求预算仍要按记录结算。</p>
           <p class="highlight">👉 核心观点：明细的价值在「查得到」，而队列满了那一刻正是它失效的时刻</p>
         </div>
 
         <div class="article-item">
           <h3><a href="14-cost-attribution.html">第 14 篇：成本归因——每一笔调用，最后记在谁头上</a></h3>
+          <p class="keywords">关键词：成本归因、用量归属、请求快照、组织树、物化路径、对账</p>
           <p class="desc">组织与人员信息怎么从 IAM 同步进来；请求链路里为什么一次都不查组织表；请求时快照如何让转岗不改历史账单；组织树物化路径怎么支撑「含下级」汇总。</p>
           <p class="highlight">👉 核心观点：成本归属靠快照，不靠回查</p>
         </div>
 
         <div class="article-item">
           <h3><a href="15-usage-dashboard.html">第 15 篇：用量看板——同一个「调用量」，为什么必须算两遍</a></h3>
+          <p class="keywords">关键词：用量看板、统计口径、聚合表、维度组合、小时趋势、明细回查</p>
           <p class="desc">gateway 口径与 upstream 口径分别回答什么问题；三张聚合表为什么开了三种不同的维度；看板为什么只查聚合表、不扫明细；小时趋势与「最近活跃」为什么必须回查明细。</p>
           <p class="highlight">👉 核心观点：口径不定义清楚，看板越准越误导</p>
         </div>
 
         <div class="article-item">
           <h3><a href="16-log-retention.html">第 16 篇：明细治理——五千万行日志，怎么删才不拖垮库</a></h3>
+          <p class="keywords">关键词：数据保留期、分区表、按月分区、DROP分区、归档、分区预建</p>
           <p class="desc">五千万行是保留期一年的算术结果；为什么按月分区而不是按天；DROP 整个分区替代逐行删除的真正原因；归档为什么是删除的前置条件，以及「没配目录就只建不删」这条默认值。</p>
           <p class="highlight">👉 核心观点：删数据的正确方式是让数据自己消失</p>
         </div>
 
         <div class="article-item">
           <h3><a href="17-performance.html">第 17 篇：性能与资源——50 QPS 的系统，为什么有一千个连接</a></h3>
+          <p class="keywords">关键词：并发容量、Little's Law、文件描述符、连接池、上游配额、延迟放大</p>
           <p class="desc">一次推理要几十秒，「50 QPS」实际意味着近千个在途请求；为什么 Redis、数据库连接池、线程数、CPU 都不是瓶颈；真正的三堵墙是 fd、上游连接池与上游配额；以及延迟如何通过 Little's Law 自己放大并发。</p>
           <p class="highlight">👉 核心观点：容量单位是并发，不是 QPS</p>
         </div>
 
         <div class="article-item">
           <h3><a href="18-multi-replica.html">第 18 篇：多副本一致性——同一份 Redis 状态，四种故障策略</a></h3>
+          <p class="keywords">关键词：多副本、共享状态、故障策略、降级放行、Redis、缓存回源</p>
           <p class="desc">生产没有本地缓存，所有 Pod 共用一份 Redis，一致性天然成立——问题变成「它坏了怎么办」。回源、熔断式跳过、降级到本地、直接放行，四种策略的差异不在实现偏好，在「错了之后谁能纠正」。</p>
           <p class="highlight">👉 核心观点：能不能放行，取决于放行后的错误会不会被别处接住</p>
         </div>
 
         <div class="article-item">
           <h3><a href="19-hard-parts.html">第 19 篇：难点盘点——企业级 AI 网关真正难的是什么</a></h3>
+          <p class="keywords">关键词：技术难点、真伪难点、首Token不可撤销、重试风暴、容量单位、取舍判据</p>
           <p class="desc">三条判据区分真难点与伪难点；六条真难点（首 token 不可撤销、重试风暴、成本归因、明细治理、容量单位、故障策略）与三条伪难点（语义缓存、内容安全全拦、多副本一致性）；以及被明确放弃的几样东西和它们的代价。</p>
           <p class="highlight">👉 核心观点：先问这是技术问题，还是没约定清楚的业务问题</p>
         </div>

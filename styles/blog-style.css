@@ -105,6 +105,8 @@
 .article-item .meta { font-size: 0.9rem; color: #7f8c8d; margin-bottom: 0.8rem; }
 .article-item .desc { color: #555; line-height: 1.7; margin-bottom: 0.5rem; }
 
+.article-item .keywords { color: #7f8c8d; font-size: 0.85rem; margin-bottom: 0.6rem; }
+
 .article-item .highlight {
   font-style: italic;
   color: #667eea;
