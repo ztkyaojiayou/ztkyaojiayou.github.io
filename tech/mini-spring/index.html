@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>手写 Spring - 系列文章</title>
+  <meta name="description" content="跟着一次 getBean 走一遍：从 BeanDefinition、生命周期、循环依赖到 ApplicationContext 与 AOP，对着一个手写实现把 IoC 的内核走通。十九篇。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261209">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <!-- ===== 页面 Hero ===== -->
+  <section class="page-hero">
+    <div class="hero-content">
+      <h1>手写 Spring</h1>
+      <p class="subtitle">跟一次 getBean 走一遍，把 IoC 与 AOP 的内核写出来</p>
+    </div>
+  </section>
+
+  <!-- ===== 文章列表 ===== -->
+  <section class="blog-post">
+    <div class="container">
+      <div class="article-list">
+
+        <div class="intro">
+          <p>Spring 的那些注解后面到底发生了什么？这个系列不复述 API，而是<strong>跟着一次 getBean 走一遍</strong>：从 BeanDefinition 这张图纸开始，到 Bean 的一生，再到 AOP 的代理怎么被织进去。对着一个约 6,000 行的手写实现，把 IoC 与 AOP 的内核走通。</p>
+          <p>十九篇分四段：<strong>第一段把图纸造出来</strong>——BeanDefinition、XML 解析、注解扫描；<strong>第二段跟着 getBean 走</strong>——缓存、实例化、属性填充、生命周期、循环依赖；<strong>第三段把容器装成 ApplicationContext</strong>；<strong>第四段是 AOP</strong>，从两种代理到拦截器链再到自动代理。</p>
+          <p>写法固定：每篇一句话结论，先看效果，再拆源码，最后标出边界。读者只需要用过 Spring、知道 @Autowired 是什么；不需要读过 Spring 源码。</p>
+          <ul>
+            <li>对象：用过 Spring、想弄懂它内部怎么转的人</li>
+            <li>口径：对着手写实现讲，不神化，也不替源码补戏</li>
+            <li>写法：先看效果 → 拆源码 → 边界；只预告下一篇</li>
+          </ul>
+          <p><strong>目录已上线，正文陆续更新。</strong>建议按顺序读——每一篇立住的模型，下一篇都会回来用它。</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 1 篇：先跑起来——50 行写出一个能 getBean 的容器 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：IoC 容器、BeanDefinition、反射、Map、最小实现</p>
+          <p class="desc">先用 50 行写一个能跑的最小容器：一个 Map 存图纸，一次反射造对象，一个 getBean 取出来。跑通之后再问：它离一个完整的 IoC 容器还差哪 18 篇。</p>
+          <p class="highlight">👉 核心观点：先能看到它跑，再谈它为什么这么设计</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 2 篇：BeanDefinition 与 BeanFactory——图纸与保管处 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：BeanDefinition、BeanDefinitionRegistry、DefaultListableBeanFactory、beanDefinitionMap</p>
+          <p class="desc">BeanDefinition 是「怎么造一个对象」的图纸，BeanDefinitionRegistry 是图纸库，DefaultListableBeanFactory 是拿着图纸造 bean 的容器。三个名字讲清 IoC 的最小数据结构。</p>
+          <p class="highlight">👉 核心观点：BeanDefinition 不是 bean，它是造 bean 的说明书</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 3 篇：XML 怎么变成 BeanDefinition——XmlBeanDefinitionReader <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：XmlBeanDefinitionReader、dom4j、property、BeanReference、scope、lazyInit</p>
+          <p class="desc">bean 的 id、class，property 里的 value 和 ref，怎么被读成 BeanDefinition 的字段；为什么 ref 要包成 BeanReference 而不是直接塞对象。</p>
+          <p class="highlight">👉 核心观点：XML 解析只做一件事——把声明翻译成图纸</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 4 篇：@Component 是怎么被扫出来的——ClassPathBeanDefinitionScanner <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：ComponentScan、ClassPathBeanDefinitionScanner、@Component、@Scope、component-scan</p>
+          <p class="desc">从 component-scan 到类路径扫描：怎么从包名找到类、怎么判断是不是 @Component、怎么给每个类生成 BeanDefinition。</p>
+          <p class="highlight">👉 核心观点：注解不是魔法，是给扫描器看的标记</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 5 篇：BeanFactoryPostProcessor 与占位符——在实例化之前改图纸 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：BeanFactoryPostProcessor、PropertyPlaceholderConfigurer、StringValueResolver、Resource、ResourceLoader</p>
+          <p class="desc">为什么要有「还没造 bean 就能改图纸」的扩展点；占位符怎么被替换；Resource 怎么从 classpath / 文件 / URL 读配置。</p>
+          <p class="highlight">👉 核心观点：有些修改必须发生在任何 bean 出生之前</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 6 篇：getBean 的入口——单例缓存与三级缓存 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：DefaultSingletonBeanRegistry、singletonObjects、earlySingletonObjects、singletonFactories、getSingleton</p>
+          <p class="desc">getBean 的第一站不是创建对象，而是查缓存。三个 map 各放什么：成品、半成品、能造半成品的工厂。</p>
+          <p class="highlight">👉 核心观点：getBean 先问「有没有」，再问「造不造」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 7 篇：createBean——从图纸到对象 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：createBean、doCreateBean、resolveBeforeInstantiation、createBeanInstance、InstantiationStrategy</p>
+          <p class="desc">从 BeanDefinition 到实例：先给 InstantiationAwareBeanPostProcessor 一次机会，再选 JDK 反射或 CGLIB 子类来实例化。</p>
+          <p class="highlight">👉 核心观点：实例化之前留了一个后门，代理才有机可乘</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 8 篇：populateBean——属性是怎么填进去的 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：populateBean、PropertyValue、PropertyValues、BeanReference、applyPropertyValues、类型转换</p>
+          <p class="desc">属性填充的顺序：先收集属性值，再把 ref 换成真对象，再按字段类型转换；类型转换的接口在这里第一次露头。</p>
+          <p class="highlight">👉 核心观点：依赖注入不是「给字段赋值」，是「解析引用 + 转换类型」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 9 篇：Bean 的一生——Aware → BeanPostProcessor → init → destroy <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Aware、BeanPostProcessor、InitializingBean、init-method、DisposableBean、destroy-method、FactoryBean</p>
+          <p class="desc">initializeBean 的四步：Aware 回调、初始化前 BPP、init、初始化后 BPP；销毁阶段怎么把 DisposableBean 串起来；FactoryBean 又是谁在替你造对象。</p>
+          <p class="highlight">👉 核心观点：生命周期不是一条直线，是几个「点」可以插进来</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 10 篇：循环依赖——三级缓存到底在解什么 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：循环依赖、三级缓存、getEarlyBeanReference、提前暴露、AOP 代理</p>
+          <p class="desc">A 依赖 B、B 依赖 A 时，容器用「提前暴露一个能拿到 A 的工厂」来打破循环；为什么需要三个 map，以及有 AOP 代理时为什么必须从三级缓存取。</p>
+          <p class="highlight">👉 核心观点：三级缓存解的不是循环本身，而是「半成品也能被拿到」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 11 篇：@Autowired、@Qualifier、@Value——注解注入的时机 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：@Autowired、@Qualifier、@Value、AutowiredAnnotationBeanPostProcessor、字段注入</p>
+          <p class="desc">注解注入不是 XML 的替代品，它挂在 BeanPostProcessor 上：在属性赋值前扫描字段，按类型找候选、按名字消歧。</p>
+          <p class="highlight">👉 核心观点：@Autowired 是 BeanPostProcessor 做的，不是容器认字</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 12 篇：类型转换——ConversionService <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：ConversionService、Converter、ConverterFactory、GenericConverter、@Value</p>
+          <p class="desc">从 "10" 到 int、从字符串到日期，ConversionService 用三层接口覆盖简单 / 工厂 / 泛型三类转换；@Value 靠它完成注入。</p>
+          <p class="highlight">👉 核心观点：类型转换是「值→值」的独立一层，不是散在各处的 if</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 13 篇：ApplicationContext 与 refresh()——启动按下的一串链 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：ApplicationContext、AbstractApplicationContext、refresh、ClassPathXmlApplicationContext、ApplicationContextAwareProcessor</p>
+          <p class="desc">refresh() 里按什么顺序：先调 BeanFactoryPostProcessor，再注册 BeanPostProcessor，再初始化非懒加载的单例，最后发事件。模板方法把流程钉死，子类只填具体。</p>
+          <p class="highlight">👉 核心观点：refresh() 是容器启动的顺序表</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 14 篇：事件机制——ApplicationEvent / Listener / Multicaster <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：ApplicationEvent、ApplicationListener、ApplicationEventMulticaster、ContextRefreshedEvent、publishEvent</p>
+          <p class="desc">容器里也有事件总线：发布一个事件、多播给监听器；refresh 完成与 close 时各发一个事件。</p>
+          <p class="highlight">👉 核心观点：事件是把「容器状态变化」通知出去的正规通道</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 15 篇：关闭与销毁——close()、shutdown hook 与 destroyBeans <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：close、shutdown hook、destroySingletons、destroyBean、DisposableBean</p>
+          <p class="desc">close() 发 ContextClosedEvent，然后销毁单例；注册 shutdown hook 让 JVM 退出时也能走这一趟。</p>
+          <p class="highlight">👉 核心观点：有 Init 就必须有 Destroy，对称才叫生命周期</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 16 篇：AOP（一）——两种代理 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：AOP、JDK 动态代理、CGLIB、AopProxy、ProxyFactory、AdvisedSupport</p>
+          <p class="desc">JDK 动态代理只能代理接口，CGLIB 生成子类；ProxyFactory 决定用哪个，AdvisedSupport 存着 advisor 列表。</p>
+          <p class="highlight">👉 核心观点：AOP 的底层不神秘，就是「生成一个代理对象」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 17 篇：AOP（二）——Pointcut、Advisor 与拦截器链 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Pointcut、Advisor、MethodMatcher、AspectJExpressionPointcut、ReflectiveMethodInvocation、拦截器链</p>
+          <p class="desc">Pointcut 判断「哪些方法要拦」，Advisor 把 Pointcut 和 Advice 绑起来；调用时把多层拦截器串成 ReflectiveMethodInvocation 的链。</p>
+          <p class="highlight">👉 核心观点：AOP 的执行模型是一条拦截器链，不是一次性的 before/after</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 18 篇：AOP（三）——自动代理 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：DefaultAdvisorAutoProxyCreator、自动代理、BeanPostProcessor、getEarlyBeanReference</p>
+          <p class="desc">自动代理创建器是一个 BeanPostProcessor：bean 初始化后检查它命中了哪些 Advisor，命中就返回代理对象；它也参与了循环依赖时的提前代理。</p>
+          <p class="highlight">👉 核心观点：AOP 之所以「自动」，是因为它挂在 BeanPostProcessor 上</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 19 篇：手写 Spring 的边界与对照 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：手写 Spring、对照、边界、@Configuration、Environment、@PostConstruct、事务</p>
+          <p class="desc">哪些没写、哪些是简化版：@Configuration/@Bean、Environment、@PostConstruct、@Aspect、事务……逐项列出来；以及这套代码学完，回头读真 Spring 的哪里最省力。</p>
+          <p class="highlight">👉 核心观点：知道「没写什么」，才算真懂「写了什么」</p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
