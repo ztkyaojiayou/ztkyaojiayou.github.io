@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>手写 RPC · Dubbo 式 - 系列文章</title>
+  <meta name="description" content="接口动态代理、注册中心、协议、负载均衡、服务端反射调用：手写一个 Dubbo 式的 RPC。十篇。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261209">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <!-- ===== 页面 Hero ===== -->
+  <section class="page-hero">
+    <div class="hero-content">
+      <h1>手写 RPC · Dubbo 式</h1>
+      <p class="subtitle">接口代理 + 注册中心 + 协议 + 负载均衡——Dubbo 式 RPC 的最小实现</p>
+    </div>
+  </section>
+
+  <!-- ===== 文章列表 ===== -->
+  <section class="blog-post">
+    <div class="container">
+      <div class="article-list">
+
+        <div class="intro">
+          <p>这不是「远程 HTTP 调用」，是 <strong>Dubbo 式的 RPC</strong>：接口动态代理、注册中心、协议、负载均衡。这个系列对着手写的 <code>tkzou-rpc</code>（约 860 行），把「一次看起来像本地的方法调用，怎么走到另一台机器上」拆开。</p>
+          <p>十篇：<strong>先立 RPC 的定义</strong>（接口 + 代理）；<strong>再看全景与协议</strong>（RpcProtocol 的 export / refer）；<strong>接着服务导出与引用</strong>（本地表 + 注册中心；RpcProxy → MethodInvocation）；<strong>然后再看负载均衡与传输</strong>（RandomRule、HttpServer、RpcServletHandler）；<strong>最后对照</strong> Dubbo 与 Feign。</p>
+          <p>它是 <code>mini-springcloud</code> 的「另一条路」：同样有注册中心与负载均衡，但走的是接口代理 + 协议，而不是声明式 HTTP。读者需要懂一点反射和动态代理（<code>mini-spring</code> 的 AOP 那几篇）。</p>
+          <ul>
+            <li>对象：想弄清「Dubbo 和 Feign 到底差在哪」的人</li>
+            <li>主线：接口代理 → 注册中心 → 协议 → 负载均衡 → 反射调用</li>
+            <li>手写实现：23 个类 / 约 860 行</li>
+          </ul>
+          <p><strong>目录已上线，正文陆续更新。</strong></p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 1 篇：为什么要有 RPC——假装调本地 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：RPC、接口、动态代理、远程调用</p>
+          <p class="desc">从本地方法调用到「接口 + 动态代理」：让调用方像调本地一样调远程。</p>
+          <p class="highlight">👉 核心观点：RPC 的第一层，是让你忘了自己在远程调用</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 2 篇：tkzou-rpc 全景：Provider / Consumer / Framework <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Provider、Consumer、rpc-framework、rpc-api</p>
+          <p class="desc">三个模块各管什么：api 放接口、provider 暴露实现、consumer 发起调用、framework 是全部骨架。</p>
+          <p class="highlight">👉 核心观点：一个 RPC 框架的三块板：暴露、引用、调用</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 3 篇：RpcProtocol 与 ProtocolFactory——export / refer 两个动词 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：RpcProtocol、ProtocolFactory、export、refer、HttpProtocol</p>
+          <p class="desc">协议抽象只有两个动词：export（暴露服务）与 refer（引用服务）；HTTP 实现和 Netty 的占位。</p>
+          <p class="highlight">👉 核心观点：协议层的全部抽象，就是 export 和 refer</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 4 篇：服务导出——ServiceInstance 与两层注册 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：ServiceInstance、LocalServiceRegister、RemoteServiceRegister、服务导出</p>
+          <p class="desc">一个服务导出要往两处写：本地实现表（接口→实现类）与注册中心（接口→实例）；两者不是一回事。</p>
+          <p class="highlight">👉 核心观点：「注册服务」和「注册服务节点」是两张表</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 5 篇：服务引用——RpcProxyFactory / RpcProxy 与 MethodInvocation <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：RpcProxyFactory、RpcProxy、InvocationHandler、MethodInvocation</p>
+          <p class="desc">动态代理怎么把一次方法调用变成 MethodInvocation；接口名、方法名、参数、参数类型都要带齐。</p>
+          <p class="highlight">👉 核心观点：代理不办公，它只是把「调用」翻译成「消息」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 6 篇：负载均衡——LoadBalanceStrategy / IRule / RandomRule <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：LoadBalanceStrategy、IRule、RandomRule、MethodInvoker</p>
+          <p class="desc">从候选实例里选一个 MethodInvoker；随机策略与可扩展的 IRule 接口。</p>
+          <p class="highlight">👉 核心观点：选谁之前，先得知道「有哪些可选」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 7 篇：传输——HttpProtocol 与内嵌 Tomcat <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：HttpProtocol、HttpServer、Tomcat、ObjectOutputStream、ObjectInputStream</p>
+          <p class="desc">HttpServer 在 provider 里拉起内嵌 Tomcat；请求体是序列化的 MethodInvocation，走 ObjectInputStream 读出。</p>
+          <p class="highlight">👉 核心观点：协议是 HTTP，但语义是「方法的调用」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 8 篇：服务端——RpcServletHandler 的反射调用 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：RpcServletHandler、ServletHandler、反射、LocalServiceRegister</p>
+          <p class="desc">服务端拿到 MethodInvocation：按接口名查实现类，反射找到方法、调它、写回结果。</p>
+          <p class="highlight">👉 核心观点：服务端的活就是把一个 MethodInvocation 变成一个方法调用</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 9 篇：它像 Dubbo 而不是 Feign <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Dubbo、Feign、对照、代理、注册中心、负载均衡</p>
+          <p class="desc">接口代理 + 注册中心 + 协议 + 负载均衡：这条路和 Spring Cloud 的 Feign（声明式 HTTP）有什么不一样。</p>
+          <p class="highlight">👉 核心观点：Feign 是「把 HTTP 声明出来」，Dubbo 是「把 RPC 藏起来」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 10 篇：与真 Dubbo 的差距 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Dubbo、序列化、Netty、集群容错、SPI、服务治理</p>
+          <p class="desc">序列化、协议（Netty）、集群/重试、超时、服务治理、SPI——手写版没有的与真 Dubbo 的对照。</p>
+          <p class="highlight">👉 核心观点：会写「能调通」，与能上生产，中间差着一整套治理</p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

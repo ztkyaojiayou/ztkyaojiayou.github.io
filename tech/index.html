@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>技术文章 - Alex Zou</title>
-  <meta name="description" content="系列专栏：IoT 高并发实时数据、企业级 AI 网关、企业级 Agent、SaaS 酒店点餐、架构方法论，以及手写 Spring 系列。">
+  <meta name="description" content="系列专栏：IoT 高并发实时数据、企业级 AI 网关、企业级 Agent、SaaS 酒店点餐、架构方法论，以及手写 Spring 系列（Spring / Tomcat / Spring MVC / Spring Boot / Spring Cloud / RPC / MyBatis）。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../styles/styles.css?v=20261201">
@@ -38,46 +38,76 @@
   <section class="blog-post">
     <div class="container">
       <div class="blog-series-grid">
-
         <div class="blog-series-card">
           <h3>IoT 高并发实时数据系统</h3>
           <p><strong>全 29 篇 · 已完结。</strong>亿级报文从边缘采集到时序存储的架构设计与工程落地：怎么少发、断了怎么补、怎么保序、没有事务怎么保证一致、怎么算容量账。</p>
           <a href="iot-data/index.html" class="btn btn-blog">阅读文章</a>
         </div>
+
         <div class="blog-series-card">
           <h3>企业级 AI 网关</h3>
           <p><strong>全 19 篇 · 已完结。</strong>从一次请求穿过准入、限流、预算、路由与流式，到它变成一条可查、可计费、可归因的记录：一个企业级 AI 网关的完整落地。</p>
           <a href="ai-gateway/index.html" class="btn btn-blog">阅读文章</a>
         </div>
+
         <div class="blog-series-card">
           <h3>企业级 Agent 系统</h3>
           <p><strong>全 29 篇 · 已完结。</strong>从一个场站运维人员的一天说起：这个系统在帮谁、该做什么不该做、别人怎么做，再到一次提问走完的完整链路，最后是评测、优化与上线运营。</p>
           <a href="agent/index.html" class="btn btn-blog">查看目录</a>
         </div>
+
         <div class="blog-series-card">
           <h3>SaaS 酒店点餐系统</h3>
           <p><strong>全 36 篇 · 已完结。</strong>从一张账单的一生，到几千家门店的并发与存储：业务基线、多租户路由、并发三层、支付渠道的接入与失败处理，以及怎么证明它扛得住。</p>
           <a href="hotel-pos/index.html" class="btn btn-blog">查看目录</a>
         </div>
+
         <div class="blog-series-card">
           <h3>架构复盘与方法论</h3>
           <p><strong>全 45 篇 · 已完结。</strong>把经验写成能反复用的判断：工程方法、分布式、架构选型、高并发、数据、框架、运行时与 AI，八段四十五篇。</p>
           <a href="method/index.html" class="btn btn-blog">查看目录</a>
         </div>
+
         <div class="blog-series-card">
           <h3>手写 Spring</h3>
           <p><strong>全 19 篇 · 连载中。</strong>跟着一次 getBean 走一遍：从 BeanDefinition、生命周期、循环依赖到 ApplicationContext 与 AOP，对着一个手写实现把 IoC 的内核走通。</p>
           <a href="mini-spring/index.html" class="btn btn-blog">查看目录</a>
         </div>
+
+        <div class="blog-series-card">
+          <h3>手写 Tomcat</h3>
+          <p><strong>全 10 篇 · 连载中。</strong>从 ServerSocket 到 Servlet：手写一个 Servlet 容器——分层、HTTP 解析、Context 路由、部署与类加载、线程模型。</p>
+          <a href="mini-tomcat/index.html" class="btn btn-blog">查看目录</a>
+        </div>
+
+        <div class="blog-series-card">
+          <h3>手写 Spring MVC</h3>
+          <p><strong>全 13 篇 · 连载中。</strong>DispatcherServlet 是一个 Servlet：HandlerMapping、HandlerAdapter、参数解析、返回值、异常解析、拦截器、视图。</p>
+          <a href="mini-springmvc/index.html" class="btn btn-blog">查看目录</a>
+        </div>
+
         <div class="blog-series-card">
           <h3>手写 Spring Boot</h3>
           <p><strong>全 14 篇 · 连载中。</strong>没有 Boot 时 Tomcat 带起 Spring 容器，Boot 反过来 run 出内嵌 Tomcat；再讲 run()、自动配置、@Conditional、starter 与 Environment。</p>
           <a href="mini-springboot/index.html" class="btn btn-blog">查看目录</a>
         </div>
+
         <div class="blog-series-card">
           <h3>手写 Spring Cloud</h3>
           <p><strong>全 19 篇 · 连载中。</strong>组件全景 → spring-cloud-commons 契约 → 主流实现：Nacos、Spring Cloud LoadBalancer、OpenFeign、Spring Cloud Gateway。</p>
           <a href="mini-springcloud/index.html" class="btn btn-blog">查看目录</a>
+        </div>
+
+        <div class="blog-series-card">
+          <h3>手写 RPC · Dubbo 式</h3>
+          <p><strong>全 10 篇 · 连载中。</strong>接口动态代理、注册中心、协议、负载均衡、服务端反射调用——Dubbo 式 RPC 的最小实现。</p>
+          <a href="mini-rpc/index.html" class="btn btn-blog">查看目录</a>
+        </div>
+
+        <div class="blog-series-card">
+          <h3>手写 MyBatis</h3>
+          <p><strong>全 15 篇 · 连载中。</strong>SqlSession、Mapper 动态代理、Executor、StatementHandler、结果映射、动态 SQL、插件、缓存与 Spring 集成。</p>
+          <a href="mini-mybatis/index.html" class="btn btn-blog">查看目录</a>
         </div>
 
       </div>

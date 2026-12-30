@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>手写 Spring MVC - 系列文章</title>
+  <meta name="description" content="从 DispatcherServlet 开始：HandlerMapping、HandlerAdapter、参数解析、返回值、异常解析、拦截器、视图——Spring MVC 一次请求的全链路。十三篇。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261209">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <!-- ===== 页面 Hero ===== -->
+  <section class="page-hero">
+    <div class="hero-content">
+      <h1>手写 Spring MVC</h1>
+      <p class="subtitle">DispatcherServlet 是一个 Servlet——一次请求的全链路</p>
+    </div>
+  </section>
+
+  <!-- ===== 文章列表 ===== -->
+  <section class="blog-post">
+    <div class="container">
+      <div class="article-list">
+
+        <div class="intro">
+          <p>Spring MVC 不只是「写 Controller 的注解」——它是<strong>一个 Servlet</strong> 手里的整套分发机制。这个系列以 <strong>spring-webmvc 真源码</strong>为主，从 <strong>DispatcherServlet</strong> 出发，把「一个请求怎么找到 Controller、参数怎么绑、返回值怎么变 JSON」走一遍。</p>
+          <p>十三篇：<strong>先站位</strong>（DispatcherServlet 是一个 Servlet；九大组件；WebApplicationContext）；<strong>再走 doDispatch</strong>（HandlerMapping → HandlerExecutionChain → HandlerAdapter → 参数解析 → 返回值/消息转换 → 异常解析 → 拦截器 → 视图）；<strong>最后</strong>用几十行手写一个 DispatcherServlet 做对照。</p>
+          <p>它是 <code>mini-spring</code> 与 <code>mini-tomcat</code> 的接缝：Tomcat 把请求交给 Servlet，Spring MVC 把请求交给 Spring 容器里的 bean。建议先看那两列，或至少知道 Servlet 是什么。</p>
+          <ul>
+            <li>对象：用过 @RestController、想知道它背后发生了什么的 Spring 使用者</li>
+            <li>主线：一个 Servlet → 九大组件 → doDispatch → 参数 / 返回值 / 异常</li>
+            <li>版本：Spring Framework 5.3.x（spring-webmvc）</li>
+          </ul>
+          <p><strong>目录已上线，正文陆续更新。</strong></p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 1 篇：DispatcherServlet 是一个 Servlet <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：DispatcherServlet、Servlet、Tomcat、前端控制器</p>
+          <p class="desc">把和 Tomcat 的关系讲清：Tomcat 只认 Servlet，Spring MVC 把整张路由表装进一个叫 DispatcherServlet 的 Servlet 里。</p>
+          <p class="highlight">👉 核心观点：Tomcat 把请求交给 Servlet，DispatcherServlet 再把请求交给 Spring</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 2 篇：DispatcherServlet 的九大组件 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：HandlerMapping、HandlerAdapter、HandlerExceptionResolver、ViewResolver、MultipartResolver</p>
+          <p class="desc">initStrategies 里初始化了哪九个组件、各自干什么；缺了一个会怎样。</p>
+          <p class="highlight">👉 核心观点：DispatcherServlet 不是自己干活，是把活分给九个组件</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 3 篇：启动——initStrategies 与 WebApplicationContext <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：initStrategies、WebApplicationContext、父子容器、ContextLoaderListener</p>
+          <p class="desc">它怎么从 Spring 容器里取到 handler；根容器和 DispatcherServlet 子容器的关系。</p>
+          <p class="highlight">👉 核心观点：Controller 是 Spring 的 bean，不是 Spring MVC 的</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 4 篇：请求入口——doService → doDispatch 全景 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：doService、doDispatch、getHandler、HandlerExecutionChain</p>
+          <p class="desc">一次请求在 DispatcherServlet 里走过的每一站：找 handler、选 adapter、执行、处理返回值、处理异常。</p>
+          <p class="highlight">👉 核心观点：doDispatch 是 Spring MVC 的「总调度」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 5 篇：HandlerMapping——@RequestMapping 怎么变成映射表 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：RequestMappingHandlerMapping、RequestMappingInfo、映射表</p>
+          <p class="desc">@RequestMapping 怎么被扫描成 RequestMappingInfo 并注册进 MappingRegistry；匹配时看哪些条件。</p>
+          <p class="highlight">👉 核心观点：路由表不是运行时算出来的，是启动时注册好的</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 6 篇：getHandler——HandlerExecutionChain 与拦截器 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：getHandler、HandlerExecutionChain、HandlerInterceptor</p>
+          <p class="desc">命中 handler 之后为什么要包成一条 ExecutionChain；拦截器在哪一步被挂上。</p>
+          <p class="highlight">👉 核心观点：一个 handler 不是一个人，它背后跟着一串拦截器</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 7 篇：HandlerAdapter——RequestMappingHandlerAdapter 与 HandlerMethod <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：HandlerAdapter、RequestMappingHandlerAdapter、HandlerMethod、supports</p>
+          <p class="desc">为什么要有适配器；HandlerMethod 把「类 + 方法 + 参数」变成一个能执行的 handler。</p>
+          <p class="highlight">👉 核心观点：适配器让 DispatcherServlet 不需要认识任何 Controller</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 8 篇：参数解析——HandlerMethodArgumentResolver <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：HandlerMethodArgumentResolver、@RequestParam、@RequestBody、@PathVariable</p>
+          <p class="desc">@RequestParam / @RequestBody / @PathVariable 各自由谁解析；参数解析器怎么匹配、按顺序尝试。</p>
+          <p class="highlight">👉 核心观点：参数绑定不是反射一把梭，是一串 resolver 轮流试</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 9 篇：返回值处理——HandlerMethodReturnValueHandler 与 MessageConverter <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：HandlerMethodReturnValueHandler、HttpMessageConverter、@ResponseBody、@RestController</p>
+          <p class="desc">为什么 @RestController 能直接返回 JSON；@ResponseBody 走的是哪条返回值处理器与消息转换器。</p>
+          <p class="highlight">👉 核心观点：「返回 JSON」不是默认的，是 @ResponseBody 选的</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 10 篇：异常解析——HandlerExceptionResolver 与 @ControllerAdvice <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：HandlerExceptionResolver、@ControllerAdvice、ExceptionHandlerExceptionResolver</p>
+          <p class="desc">Controller 抛异常之后：异常解析器链怎么把异常变成一个响应；@ControllerAdvice 挂在哪。</p>
+          <p class="highlight">👉 核心观点：异常不是抛给容器的，是被一道链接住的</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 11 篇：拦截器——HandlerInterceptor <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：HandlerInterceptor、preHandle、postHandle、afterCompletion</p>
+          <p class="desc">拦截器三个回调的调用时机与顺序；它和 Filter 不是一回事。</p>
+          <p class="highlight">👉 核心观点：Filter 在 Servlet 外边，HandlerInterceptor 在 handler 前后</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 12 篇：视图——ViewResolver 与 InternalResourceView <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：ViewResolver、InternalResourceView、ModelAndView、视图渲染</p>
+          <p class="desc">返回页面的老路：ViewResolver 怎么把 index 解析成一个 View；它和 @RestController 的 JSON 路。</p>
+          <p class="highlight">👉 核心观点：Spring MVC 的 MVC 里，那个 V 就是 ViewResolver 找出来的</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 13 篇：小对照——手写一个 DispatcherServlet <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：手写、DispatcherServlet、路由表、反射调用</p>
+          <p class="desc">用几十行写一个能把请求按路径分给 Controller 方法的最小 DispatcherServlet，和真的对照差哪。</p>
+          <p class="highlight">👉 核心观点：一个 Servlet + 一张路由表，就是 Spring MVC 的骨架</p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>

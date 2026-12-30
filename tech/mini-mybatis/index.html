@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>手写 MyBatis - 系列文章</title>
+  <meta name="description" content="SqlSession、Mapper 动态代理、Executor、StatementHandler、参数与结果映射、动态 SQL、插件、缓存与 Spring 集成——手写 MyBatis 十五篇。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261209">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../../index.html#blog">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <!-- ===== 页面 Hero ===== -->
+  <section class="page-hero">
+    <div class="hero-content">
+      <h1>手写 MyBatis</h1>
+      <p class="subtitle">SqlSession、Mapper 代理、Executor、结果映射——MyBatis 的内核</p>
+    </div>
+  </section>
+
+  <!-- ===== 文章列表 ===== -->
+  <section class="blog-post">
+    <div class="container">
+      <div class="article-list">
+
+        <div class="intro">
+          <p>MyBatis 不是 ORM，它只是<strong>把 JDBC 的重复收走了</strong>。这个系列对着手写的 <code>tkzou-mybatis</code>（约 4,900 行、一百来个类），从 <code>SqlSession</code> 一路走到 Mapper 接口背后的动态代理。</p>
+          <p>十五篇：<strong>先看三大件与配置解析</strong>（SqlSession / SqlSessionFactory / Configuration、MappedStatement）；<strong>再看「接口没有实现类为什么能调」</strong>（MapperProxy）；<strong>然后执行链</strong>（Executor → StatementHandler → ParameterHandler → ResultSetHandler）；<strong>动态 SQL 与占位符</strong>；<strong>数据源、事务、插件、缓存</strong>；<strong>最后是 Spring 集成与 starter</strong>。</p>
+          <p>读者需要会 JDBC（PreparedStatement、ResultSet）与一点动态代理（<code>mini-spring</code> 的 AOP）。它是数据访问这条线，不在「Spring 主线」上，随时可以插队。</p>
+          <ul>
+            <li>对象：用过 MyBatis、想知道「@Mapper 背后发生了什么」的人</li>
+            <li>主线：SqlSession → MapperProxy → Executor → StatementHandler → 结果映射</li>
+            <li>手写实现：102 个 Java 文件 / 约 4,900 行</li>
+          </ul>
+          <p><strong>目录已上线，正文陆续更新。</strong></p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 1 篇：从 JDBC 的痛说起——MyBatis 解决了什么 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：JDBC、MyBatis、参数绑定、结果映射</p>
+          <p class="desc">手写 JDBC 的重复：连接、参数、结果集、映射；MyBatis 把哪些收走了。</p>
+          <p class="highlight">👉 核心观点：MyBatis 不是 ORM，它只是把 JDBC 的重复收走了</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 2 篇：三大件——SqlSession、SqlSessionFactory、Configuration <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：SqlSession、SqlSessionFactory、Configuration</p>
+          <p class="desc">一次查询的入口；Configuration 里放了什么；SqlSessionFactory 创建 SqlSession。</p>
+          <p class="highlight">👉 核心观点：一次会话是一次数据库对话，不是连接</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 3 篇：解析配置——XMLConfigBuilder 与 MappedStatement <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：XMLConfigBuilder、MappedStatement、BoundSql</p>
+          <p class="desc">XML 配置怎么读进来、每条 SQL 变成 MappedStatement、BoundSql 又是什么。</p>
+          <p class="highlight">👉 核心观点：MappedStatement 是「一条 SQL 的全部信息」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 4 篇：Mapper 接口没有实现类，为什么能调 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：MapperProxy、MapperProxyFactory、JDK 动态代理</p>
+          <p class="desc">MapperProxy 用 JDK 动态代理把接口方法转成一次 SqlSession 调用。</p>
+          <p class="highlight">👉 核心观点：Mapper 接口没有实现类——它的实现类是动态代理</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 5 篇：注解——@Select / @Insert / @Update / @Delete / @Param <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：@Select、@Insert、MapperAnnotationBuilder、@Param</p>
+          <p class="desc">MapperAnnotationBuilder 怎么把注解变成 MappedStatement；@Param 怎么给参数起名。</p>
+          <p class="highlight">👉 核心观点：注解只是另一种写 SQL 的入口，最终与 XML 汇成同一张表</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 6 篇：执行——Executor → StatementHandler → PreparedStatement <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Executor、SimpleExecutor、StatementHandler、PreparedStatementHandler</p>
+          <p class="desc">Executor 是一级入口，StatementHandler 负责造 Statement、发 SQL。</p>
+          <p class="highlight">👉 核心观点：一条 SQL 的生命：从 executor 到 preparedStatement</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 7 篇：参数——ParameterHandler 与 TypeHandler <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：ParameterHandler、DefaultParameterHandler、TypeHandler</p>
+          <p class="desc">SQL 里的 ? 谁填；Java 类型到 JDBC 类型谁转。</p>
+          <p class="highlight">👉 核心观点：参数不是塞进去的，是一个个 “?” 被认领的</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 8 篇：结果——ResultSetHandler 与结果映射 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：ResultSetHandler、DefaultResultSetHandler、结果映射</p>
+          <p class="desc">ResultSet 的列怎么变成对象的字段；结果映射在干什么。</p>
+          <p class="highlight">👉 核心观点：结果映射是「列名 → 属性」的翻译</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 9 篇：动态 SQL——SqlNode 与 DynamicContext <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：SqlNode、DynamicContext、IfSqlNode、MixedSqlNode、TextSqlNode</p>
+          <p class="desc"><if> 这类标签怎么变成一串 SqlNode，以及 set/where 等整段 SQL 是怎么拼出来的。</p>
+          <p class="highlight">👉 核心观点：动态 SQL 不是在字符串上做替换，是一棵树在拼</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 10 篇：占位符——GenericTokenParser 与 TokenHandler <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：GenericTokenParser、TokenHandler、ParameterMappingTokenHandler</p>
+          <p class="desc">${} 和 #{} 怎么被解析；为什么 #{} 是预编译参数而 ${} 是字符串替换。</p>
+          <p class="highlight">👉 核心观点：#{} 走 PreparedStatement，${} 拼字符串——安全的分界线</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 11 篇：数据源与事务——PooledDataSource / JdbcTransaction <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：PooledDataSource、PooledConnection、JdbcTransaction</p>
+          <p class="desc">连接池的手写版怎么复用连接；事务怎么包在 SqlSession 里。</p>
+          <p class="highlight">👉 核心观点：连接池只是「借出去、还回来」，事务管的是「提交还是回滚」</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 12 篇：插件——Interceptor、InterceptorChain 与 Plugin <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Interceptor、InterceptorChain、Plugin、@Signature</p>
+          <p class="desc">插件用动态代理包装 Executor / StatementHandler；@Signature 决定它拦谁。</p>
+          <p class="highlight">👉 核心观点：插件不是钩子，它是在层层代理上加了一层</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 13 篇：缓存——Cache / PerpetualCache / CacheExecutor <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Cache、PerpetualCache、CacheExecutor、一级缓存、二级缓存</p>
+          <p class="desc">CacheExecutor 怎么装饰 executor；一级缓存与二级缓存的区别。</p>
+          <p class="highlight">👉 核心观点：缓存是装饰器，不是 executor 的分支</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 14 篇：Spring 集成（一）——@MapperScan 到 MapperScannerRegistrar <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：@MapperScan、MapperScannerRegistrar、ClassPathMapperScanner、MapperFactoryBean</p>
+          <p class="desc">Mapper 接口怎么被扫描、注册成 bean；MapperFactoryBean 的 getObject 返回什么。</p>
+          <p class="highlight">👉 核心观点：Mapper 变成 bean 的路径，和 Feign 的 FactoryBean 是同一条</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 15 篇：Spring 集成（二）——SpringManagedTransaction 与 MyBatisAutoConfiguration <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：SpringManagedTransaction、MyBatisAutoConfiguration、starter</p>
+          <p class="desc">MyBatis 接上 Spring 事务与 starter 自动配置的最后一公里。</p>
+          <p class="highlight">👉 核心观点：集成不是「加个依赖」，是把事务交给 Spring 管</p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
