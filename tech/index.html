@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../styles/styles.css?v=20261201">
-  <link rel="stylesheet" href="../styles/blog-style.css?v=20261209">
+  <link rel="stylesheet" href="../styles/blog-style.css?v=20261230">
 </head>
 <body>
 
@@ -30,14 +30,18 @@
   <section class="page-hero">
     <div class="hero-content">
       <h1>技术文章</h1>
-      <p class="subtitle">系列专栏：架构与工程实践，以及源码内核</p>
+      <p class="subtitle">业务系统与复盘 · 框架内核（手写与源码）</p>
     </div>
   </section>
 
   <!-- ===== 系列列表 ===== -->
   <section class="blog-post">
     <div class="container">
-      <div class="blog-series-grid">
+      <div class="series-group">
+        <h3 class="series-group-title">业务系统与复盘</h3>
+        <p class="series-group-desc">真实的系统，讲架构、取舍与数据；以及把经验写成可复用的判断。</p>
+        <div class="blog-series-grid">
+
         <div class="blog-series-card">
           <h3>IoT 高并发实时数据系统</h3>
           <p><strong>全 29 篇 · 已完结。</strong>亿级报文从边缘采集到时序存储的架构设计与工程落地：怎么少发、断了怎么补、怎么保序、没有事务怎么保证一致、怎么算容量账。</p>
@@ -67,6 +71,14 @@
           <p><strong>全 45 篇 · 已完结。</strong>把经验写成能反复用的判断：工程方法、分布式、架构选型、高并发、数据、框架、运行时与 AI，八段四十五篇。</p>
           <a href="method/index.html" class="btn btn-blog">查看目录</a>
         </div>
+
+        </div>
+      </div>
+
+      <div class="series-group">
+        <h3 class="series-group-title">框架内核 · 手写与源码</h3>
+        <p class="series-group-desc">手写最小实现，再用真源码校一遍：Spring → Tomcat → Spring MVC → Spring Boot → Spring Cloud → RPC → MyBatis。</p>
+        <div class="blog-series-grid">
 
         <div class="blog-series-card">
           <h3>手写 Spring</h3>
@@ -110,6 +122,7 @@
           <a href="mini-mybatis/index.html" class="btn btn-blog">查看目录</a>
         </div>
 
+        </div>
       </div>
     </div>
   </section>
