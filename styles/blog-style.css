@@ -36,6 +36,7 @@
 .btn-blog:hover { background-color: #5a6fd6; transform: translateY(-2px); }
 
 /* ===== 技术文章页：两组系列 ===== */
+.blog-post.series-page { padding-top: 4rem; }
 .series-group { margin-bottom: 3.5rem; }
 .series-group:last-child { margin-bottom: 0; }
 .series-group-title {
