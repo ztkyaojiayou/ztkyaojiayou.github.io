@@ -59,21 +59,21 @@
         </div>
 
         <div class="article-item">
-          <h3>第 2 篇：DispatcherServlet 的九大组件 <span class="tag">待更新</span></h3>
+          <h3>第 2 篇：九大组件——DispatcherServlet 的活，都委托给这九样东西 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：HandlerMapping、HandlerAdapter、HandlerExceptionResolver、ViewResolver、MultipartResolver</p>
           <p class="desc">initStrategies 里初始化了哪九个组件、各自干什么；缺了一个会怎样。</p>
           <p class="highlight">👉 核心观点：DispatcherServlet 不是自己干活，是把活分给九个组件</p>
         </div>
 
         <div class="article-item">
-          <h3>第 3 篇：启动——initStrategies 与 WebApplicationContext <span class="tag">待更新</span></h3>
+          <h3>第 3 篇：启动——DispatcherServlet 一出生，就去找 Spring 容器要东西 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：initStrategies、WebApplicationContext、父子容器、ContextLoaderListener</p>
           <p class="desc">它怎么从 Spring 容器里取到 handler；根容器和 DispatcherServlet 子容器的关系。</p>
           <p class="highlight">👉 核心观点：Controller 是 Spring 的 bean，不是 Spring MVC 的</p>
         </div>
 
         <div class="article-item">
-          <h3>第 4 篇：请求入口——doService → doDispatch 全景 <span class="tag">待更新</span></h3>
+          <h3>第 4 篇：一次请求的旅程——从 doService 到 doDispatch 的全部站点 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：doService、doDispatch、getHandler、HandlerExecutionChain</p>
           <p class="desc">一次请求在 DispatcherServlet 里走过的每一站：找 handler、选 adapter、执行、处理返回值、处理异常。</p>
           <p class="highlight">👉 核心观点：doDispatch 是 Spring MVC 的「总调度」</p>
@@ -87,56 +87,56 @@
         </div>
 
         <div class="article-item">
-          <h3>第 6 篇：getHandler——HandlerExecutionChain 与拦截器 <span class="tag">待更新</span></h3>
+          <h3>第 6 篇：getHandler——找到 handler 还不够，还要包成一条 ExecutionChain <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：getHandler、HandlerExecutionChain、HandlerInterceptor</p>
           <p class="desc">命中 handler 之后为什么要包成一条 ExecutionChain；拦截器在哪一步被挂上。</p>
           <p class="highlight">👉 核心观点：一个 handler 不是一个人，它背后跟着一串拦截器</p>
         </div>
 
         <div class="article-item">
-          <h3>第 7 篇：HandlerAdapter——RequestMappingHandlerAdapter 与 HandlerMethod <span class="tag">待更新</span></h3>
+          <h3>第 7 篇：HandlerAdapter——DispatcherServlet 不直接调 Controller，中间隔着一层适配器 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：HandlerAdapter、RequestMappingHandlerAdapter、HandlerMethod、supports</p>
           <p class="desc">为什么要有适配器；HandlerMethod 把「类 + 方法 + 参数」变成一个能执行的 handler。</p>
           <p class="highlight">👉 核心观点：适配器让 DispatcherServlet 不需要认识任何 Controller</p>
         </div>
 
         <div class="article-item">
-          <h3>第 8 篇：参数解析——HandlerMethodArgumentResolver <span class="tag">待更新</span></h3>
+          <h3>第 8 篇：参数解析——@RequestParam / @RequestBody / @PathVariable 是谁填的？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：HandlerMethodArgumentResolver、@RequestParam、@RequestBody、@PathVariable</p>
           <p class="desc">@RequestParam / @RequestBody / @PathVariable 各自由谁解析；参数解析器怎么匹配、按顺序尝试。</p>
           <p class="highlight">👉 核心观点：参数绑定不是反射一把梭，是一串 resolver 轮流试</p>
         </div>
 
         <div class="article-item">
-          <h3>第 9 篇：返回值处理——HandlerMethodReturnValueHandler 与 MessageConverter <span class="tag">待更新</span></h3>
+          <h3>第 9 篇：返回值处理——@RestController 返回的对象，是怎么变成 JSON 的？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：HandlerMethodReturnValueHandler、HttpMessageConverter、@ResponseBody、@RestController</p>
           <p class="desc">为什么 @RestController 能直接返回 JSON；@ResponseBody 走的是哪条返回值处理器与消息转换器。</p>
           <p class="highlight">👉 核心观点：「返回 JSON」不是默认的，是 @ResponseBody 选的</p>
         </div>
 
         <div class="article-item">
-          <h3>第 10 篇：异常解析——HandlerExceptionResolver 与 @ControllerAdvice <span class="tag">待更新</span></h3>
+          <h3>第 10 篇：异常解析——Controller 抛出的异常，最后被谁接住变成响应 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：HandlerExceptionResolver、@ControllerAdvice、ExceptionHandlerExceptionResolver</p>
           <p class="desc">Controller 抛异常之后：异常解析器链怎么把异常变成一个响应；@ControllerAdvice 挂在哪。</p>
           <p class="highlight">👉 核心观点：异常不是抛给容器的，是被一道链接住的</p>
         </div>
 
         <div class="article-item">
-          <h3>第 11 篇：拦截器——HandlerInterceptor <span class="tag">待更新</span></h3>
+          <h3>第 11 篇：拦截器——HandlerInterceptor 的三个回调，和 Filter 不是一回事 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：HandlerInterceptor、preHandle、postHandle、afterCompletion</p>
           <p class="desc">拦截器三个回调的调用时机与顺序；它和 Filter 不是一回事。</p>
           <p class="highlight">👉 核心观点：Filter 在 Servlet 外边，HandlerInterceptor 在 handler 前后</p>
         </div>
 
         <div class="article-item">
-          <h3>第 12 篇：视图——ViewResolver 与 InternalResourceView <span class="tag">待更新</span></h3>
+          <h3>第 12 篇：视图——返回页面的那条老路，从 ViewResolver 到 View <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：ViewResolver、InternalResourceView、ModelAndView、视图渲染</p>
           <p class="desc">返回页面的老路：ViewResolver 怎么把 index 解析成一个 View；它和 @RestController 的 JSON 路。</p>
           <p class="highlight">👉 核心观点：Spring MVC 的 MVC 里，那个 V 就是 ViewResolver 找出来的</p>
         </div>
 
         <div class="article-item">
-          <h3>第 13 篇：小对照——手写一个 DispatcherServlet <span class="tag">待更新</span></h3>
+          <h3>第 13 篇：小对照——几十行手写一个 DispatcherServlet，看看和真的差在哪 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：手写、DispatcherServlet、路由表、反射调用</p>
           <p class="desc">用几十行写一个能把请求按路径分给 Controller 方法的最小 DispatcherServlet，和真的对照差哪。</p>
           <p class="highlight">👉 核心观点：一个 Servlet + 一张路由表，就是 Spring MVC 的骨架</p>
