@@ -52,56 +52,56 @@
         </div>
 
         <div class="article-item">
-          <h3>第 1 篇：Tomcat 是什么——一个 Servlet 容器 <span class="tag">待更新</span></h3>
+          <h3>第 1 篇：Tomcat 是什么——一个请求要穿过哪七层？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：Tomcat、Servlet 容器、Server、Service、Connector、Engine、Host、Context</p>
           <p class="desc">先立整个分层：Server → Service → Connector → Engine → Host → Context → Wrapper；一个 Context 对应一个 Web 应用，一个请求进来怎么被逐层剥开。</p>
           <p class="highlight">👉 核心观点：Tomcat 不是 HTTP 服务器，它是一个 Servlet 容器</p>
         </div>
 
         <div class="article-item">
-          <h3>第 2 篇：启动——从 MyTomcatBootStrap 到 MyTomcat.start() <span class="tag">待更新</span></h3>
+          <h3>第 2 篇：启动——main 里只有两行：deployApps 与 start，都做了什么？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：MyTomcatBootStrap、MyTomcat、deployApps、ServerSocket、accept</p>
           <p class="desc">deployApps() 先把 webapps 部署成 Context；start() 开 ServerSocket 接收连接。一个容器的最小启动顺序。</p>
           <p class="highlight">👉 核心观点：容器的第一件事不是接请求，是先把应用部署好</p>
         </div>
 
         <div class="article-item">
-          <h3>第 3 篇：连接——SocketProcessor 读一个 socket <span class="tag">待更新</span></h3>
+          <h3>第 3 篇：连接——一个请求进来，Tomcat 是怎么接住它的？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：SocketProcessor、accept、线程、连接、Socket</p>
           <p class="desc">每个连接一个线程，accept 后丢给 SocketProcessor；它要做的是读 HTTP 请求、找到 Servlet、把响应写回去。</p>
           <p class="highlight">👉 核心观点：Tomcat 的一连接一线程，是它最简单的样子</p>
         </div>
 
         <div class="article-item">
-          <h3>第 4 篇：解析 HTTP——MyRequest / AbstractHttpServletRequest <span class="tag">待更新</span></h3>
+          <h3>第 4 篇：解析 HTTP——请求行、Header、Body 怎么从字节里读出来？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：MyRequest、HttpServletRequest、请求行、Header、Body</p>
           <p class="desc">请求行、Header、Body 怎么从字节里读出来；HTTP 请求对象要提供哪些方法给 Servlet 用。</p>
           <p class="highlight">👉 核心观点：请求对象不是数据结构，是「把字节读成 Servlet 要的 API」</p>
         </div>
 
         <div class="article-item">
-          <h3>第 5 篇：响应——MyResponse / AbstractHttpServletResponse / ResponseServletOutputStream <span class="tag">待更新</span></h3>
+          <h3>第 5 篇：响应——为什么写响应还要包一层输出流？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：MyResponse、HttpServletResponse、状态行、响应头、OutputStream</p>
           <p class="desc">状态码、响应头、写 body 的顺序；为什么输出流要包一层 ResponseServletOutputStream。</p>
           <p class="highlight">👉 核心观点：响应就是按 HTTP 的格式把字节写回 socket</p>
         </div>
 
         <div class="article-item">
-          <h3>第 6 篇：路由——Context 按路径找 Servlet <span class="tag">待更新</span></h3>
+          <h3>第 6 篇：路由——一个 URL 是怎么一步步找到对应 Servlet 的？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：Context、servlet-mapping、URL 模式、Web 应用</p>
           <p class="desc">URL 前缀 → 应用 → Servlet 映射：Context 里存着哪个路径归哪个 Servlet。</p>
           <p class="highlight">👉 核心观点：容器的路由表只有一层：路径前缀 → Servlet</p>
         </div>
 
         <div class="article-item">
-          <h3>第 7 篇：Servlet 规范与生命周期 <span class="tag">待更新</span></h3>
+          <h3>第 7 篇：Servlet 的一生——init / service / destroy 是谁在什么时候调的？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：Servlet、service、init、destroy、DefaultServlet、MyServlet</p>
           <p class="desc">Servlet 接口的几个方法：init / service / destroy；容器在什么时候调它们。</p>
           <p class="highlight">👉 核心观点：容器只认 Servlet 这个接口，剩下的都是它的事</p>
         </div>
 
         <div class="article-item">
-          <h3>第 8 篇：部署与类加载——deployApps 与 WebappClassLoader <span class="tag">待更新</span></h3>
+          <h3>第 8 篇：部署与类加载——为什么每个 webapp 都要自己的 ClassLoader？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：deployApps、webapps、WebappClassLoader、类加载器</p>
           <p class="desc">webapps 目录怎么变成一个可跑的 Context；为什么要给每个应用一个自己的类加载器。</p>
           <p class="highlight">👉 核心观点：一个应用一个加载器，类隔离才靠得住</p>
@@ -115,7 +115,7 @@
         </div>
 
         <div class="article-item">
-          <h3>第 10 篇：手写版 vs 真 Tomcat 的边界 <span class="tag">待更新</span></h3>
+          <h3>第 10 篇：边界——手写 Tomcat 没写的：NIO、Pipeline 与 Servlet 3.0 异步 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：对照、边界、Connector、Pipeline、Valve、Mapper</p>
           <p class="desc">没写的：Connector 的 NIO、Pipeline/Valve、Mapper、Servlet 3.0 异步等；回头读真 Tomcat 从哪看。</p>
           <p class="highlight">👉 核心观点：知道「没写什么」，才算真懂「写了什么」</p>
