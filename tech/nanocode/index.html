@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>手写 Coding Agent - 系列文章</title>
-  <meta name="description" content="跟着一次提问走一遍：消息总线、八态状态机、LLM+Tool 循环、工具系统与安全管线、上下文工程、MCP 与子 Agent——一个从零手写的 Coding Agent 内核，二十六篇。">
+  <meta name="description" content="跟着一次提问走一遍：消息总线、八态状态机、LLM+Tool 循环、工具系统与安全管线、上下文工程、MCP 与子 Agent——一个从零手写的 Coding Agent 内核，二十七篇。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -41,7 +41,7 @@
 
         <div class="intro">
           <p>写一个能改代码的 Agent，缺的到底是什么？这个系列对着一个从零手写的 Coding Agent 实现（<code>nanocode</code>，约 3.3 万行 Java，不依赖任何 AI 框架），<strong>跟着一次提问走一遍</strong>：从消息进总线，到状态机跑完一轮，再到模型调工具、安全管线拦一道、结果回填、上下文压缩、最后把这一轮存下来。</p>
-          <p>二十六篇分六段：<strong>骨架</strong>（消息总线、八态状态机、TurnContext）；<strong>LLM 与工具循环</strong>（Provider 抽象、AgentRunner、工具系统与编程工具集）；<strong>上下文工程</strong>（system prompt 装配、压缩、长期记忆、Skill、身份）；<strong>安全</strong>（PreToolUse 钩子、三道守卫、规则引擎、权限模式——按管线四步各一篇，外加 ECA Hook）；<strong>扩展</strong>（MCP、Subagent、命令模式与 Plan Mode）；<strong>上线</strong>（可靠性、事件流、双入口、边界）。</p>
+          <p>二十七篇分六段：<strong>骨架</strong>（消息总线、八态状态机、TurnContext）；<strong>LLM 与工具循环</strong>（Provider 抽象、AgentRunner、工具系统与编程工具集）；<strong>上下文工程</strong>（system prompt 装配、短期记忆、压缩、长期记忆、Skill、身份）；<strong>安全</strong>（PreToolUse 钩子、三道守卫、Rule、权限模式——按管线四步各一篇，外加 ECA Hook）；<strong>扩展</strong>（MCP、Subagent、命令模式与 Plan Mode）；<strong>上线</strong>（可靠性、事件流、双入口、边界）。</p>
           <p>写法固定：每篇一句话结论，先看效果，再拆源码，最后标出边界。读者只需要会 Java、知道「工具调用」大概是什么；不需要用过任何 AI 框架。</p>
           <ul>
             <li>对象：用过或想写 Coding Agent、想知道「它到底怎么转」的人</li>
@@ -122,112 +122,119 @@
         </div>
 
         <div class="article-item">
-          <h3>第 11 篇：上下文压缩——对话太长了，到底压掉哪一段？ <span class="tag">待更新</span></h3>
+          <h3>第 11 篇：短期记忆——会话是怎么存下来的？history.jsonl 与 /resume <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：SessionManager、SessionStore、history.jsonl、metadata.json、RestoreState、SaveState、/resume</p>
+          <p class="desc">每轮结束 SaveState 把消息追加进 history.jsonl，下一轮 RestoreState 读回，/resume 列出并恢复会话；短期记忆不是内存里的数组，是磁盘上的历史文件。</p>
+          <p class="highlight">👉 核心观点：短期记忆就是当前会话的消息——落盘在 history.jsonl</p>
+        </div>
+
+        <div class="article-item">
+          <h3>第 12 篇：上下文压缩——对话太长了，到底压掉哪一段？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：Consolidator、token 估算、CJK、compact、保留最近、摘要</p>
           <p class="desc">为什么 charCount/4 会把中文低估 4 倍；压缩该压最旧的、保留最近 N 条；阈值触发与摘要预留。</p>
           <p class="highlight">👉 核心观点：压缩压错方向，对话就「失忆」</p>
         </div>
 
         <div class="article-item">
-          <h3>第 12 篇：长期记忆——Dream 从对话里记下什么，又怎么加载回来 <span class="tag">待更新</span></h3>
+          <h3>第 13 篇：长期记忆——Dream 从对话里记下什么，又怎么加载回来 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：Dream、MemoryLoader、长期记忆、提取、JSON 校验、降级</p>
           <p class="desc">从对话里提炼长期记忆、JSON 校验失败转纯文本降级；下一轮对话怎么把它加载回来。</p>
           <p class="highlight">👉 核心观点：记忆不是存档，是「下次用得上才记」</p>
         </div>
 
         <div class="article-item">
-          <h3>第 13 篇：Skill——为什么不把技能全写进 prompt？ <span class="tag">待更新</span></h3>
+          <h3>第 14 篇：Skill——为什么不把技能全写进 prompt？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：Skill、SkillRegistry、渐进式加载、use_skill、SKILL.md</p>
           <p class="desc">system prompt 里只给技能目录（名称 + 描述），用到时才注入全文；为什么不能一次全灌进去。</p>
           <p class="highlight">👉 核心观点：技能是一种「按需加载的提示词」</p>
         </div>
 
         <div class="article-item">
-          <h3>第 14 篇：身份——SOUL / IDENTITY / USER 三件套各管什么 <span class="tag">待更新</span></h3>
+          <h3>第 15 篇：身份——SOUL / IDENTITY / USER 三件套各管什么 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：Identity、SOUL、IDENTITY、USER、IdentityManager、IdentityLoader</p>
           <p class="desc">身份系统三件套各管什么：人格、身份、用户画像；怎么加载、怎么拼进 system prompt。</p>
           <p class="highlight">👉 核心观点：给模型一个「是谁」，它回答的边界就清楚了一些</p>
         </div>
 
         <div class="article-item">
-          <h3>第 15 篇：Hook——工具执行前的第一道关：钩子能拦、能改 <span class="tag">待更新</span></h3>
+          <h3>第 16 篇：Hook——工具执行前的第一道关：钩子能拦、能改 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：PreToolUseHook、PreToolUseHookManager、PreToolUseResult、deny / allow / modify / passthrough、LineEndingNormalizeHook、SensitiveFileWriteHook</p>
           <p class="desc">安全管线的第一站。每次工具调用前，PreToolUse 钩子链先过一遍——可以 deny、allow、modify 参数或 passthrough；安全管线的四步全貌也在这里先给出来（Hook → Guard → Rule → Mode）。</p>
           <p class="highlight">👉 核心观点：钩子是工具还没执行前，唯一能改参数、拦下去的地方</p>
         </div>
 
         <div class="article-item">
-          <h3>第 16 篇：三道守卫——Guard 这一层：路径、命令、网络各拦什么 <span class="tag">待更新</span></h3>
+          <h3>第 17 篇：三道守卫——Guard 这一层：路径、命令、网络各拦什么 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：PathGuard、CommandGuard、NetworkGuard、toRealPath、SSRF、CIDR</p>
           <p class="desc">路径不能出工作区（符号链接也要解析）、命令白名单优先于黑名单、URL 不能进内网与云元数据地址。</p>
           <p class="highlight">👉 核心观点：Guard 是硬护栏，不随配置放宽</p>
         </div>
 
         <div class="article-item">
-          <h3>第 17 篇：Rule——deny / ask / allow：规则的优先级是死的 <span class="tag">待更新</span></h3>
+          <h3>第 18 篇：Rule——deny / ask / allow：规则的优先级是死的 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：RuleEngine、RuleType（DENY / ASK / ALLOW）、PermissionRule、RuleMatch</p>
           <p class="desc">规则引擎按 deny > ask > allow 的优先级判定一次工具调用：DENY 不能被 ALLOW 覆盖，ASK 则交给交互确认。</p>
           <p class="highlight">👉 核心观点：规则优先级是死的——deny 永远不会被 allow 覆盖</p>
         </div>
 
         <div class="article-item">
-          <h3>第 18 篇：权限模式——同一个工具，为什么有时能跑、有时要确认？ <span class="tag">待更新</span></h3>
+          <h3>第 19 篇：权限模式——同一个工具，为什么有时能跑、有时要确认？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：PermissionMode、交互确认、confirmLock、单读者、Web 确认卡</p>
           <p class="desc">四种模式各放行什么；确认框在 CLI 与 Web 两套实现；为什么终端只能有一个读者。</p>
           <p class="highlight">👉 核心观点：默认拒绝，放开是一步步给的</p>
         </div>
 
         <div class="article-item">
-          <h3>第 19 篇：ECA Hook——用 YAML 写生命周期钩子 <span class="tag">待更新</span></h3>
+          <h3>第 20 篇：ECA Hook——用 YAML 写生命周期钩子 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：HookManager、HookEvent、HookAction、HookLoader、HookAuditLog</p>
           <p class="desc">九个生命周期节点、条件 DSL、COMMAND / PROMPT / SCRIPT 三种动作；改规则不用改 Java。</p>
           <p class="highlight">👉 核心观点：把可配置的自动化从代码里挪到配置里</p>
         </div>
 
         <div class="article-item">
-          <h3>第 20 篇：MCP——一个协议，把外部工具接进来 <span class="tag">待更新</span></h3>
+          <h3>第 21 篇：MCP——一个协议，把外部工具接进来 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：MCP、MCPManager、StdioMCPClient、SseMCPClient、StreamableHttpMCPClient、MCPToolWrapper、JSON-RPC</p>
           <p class="desc">MCP 客户端怎么握手、发现工具、把远端工具包装成本地 Tool；三种传输的取舍。</p>
           <p class="highlight">👉 核心观点：MCP 是工具的「统一插座」，接上就能用</p>
         </div>
 
         <div class="article-item">
-          <h3>第 21 篇：Subagent——子 Agent 怎么创建，何时该派活，又怎么跑完 <span class="tag">待更新</span></h3>
+          <h3>第 22 篇：Subagent——子 Agent 怎么创建，何时该派活，又怎么跑完 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：Subagent、AgentCoordinator、SimpleSubagent、SubagentCommunication、spawn、spawn_many、spawn_check</p>
           <p class="desc">子 Agent 怎么被创建（AgentCoordinator + SimpleSubagent）、什么时候该派活、派出去怎么跑完整 loop、怎么回传结果；spawn_many 的并行与 spawn_check 的等待语义。</p>
           <p class="highlight">👉 核心观点：子 Agent 是「另一个上下文里的自己」，不是函数调用</p>
         </div>
 
         <div class="article-item">
-          <h3>第 22 篇：命令模式与 Plan Mode——18 个命令，和 /plan 那条只读的路 <span class="tag">待更新</span></h3>
+          <h3>第 23 篇：命令模式与 Plan Mode——18 个命令，和 /plan 那条只读的路 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：CommandRegistry、/plan、/mode、/init、/resume、/compact、propose_plan、Plan Mode</p>
           <p class="desc">18 个命令怎么注册与分发；/plan 只读探索 → propose_plan 出计划 → /plan approve 进入执行。</p>
           <p class="highlight">👉 核心观点：Plan Mode 是把「先想后做」变成权限的一部分</p>
         </div>
 
         <div class="article-item">
-          <h3>第 23 篇：可靠性——模型说「做完了」，怎么知道它真做了？ <span class="tag">待更新</span></h3>
+          <h3>第 24 篇：可靠性——模型说「做完了」，怎么知道它真做了？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：完整性检测、无进展检测、指纹、分层超时、重试、降级</p>
           <p class="desc">三信号拦截「假完成」（动作动词 × 完成声称 × 零工具调用）；指纹连续 3 轮重复就降级；每个等待都有硬超时。</p>
           <p class="highlight">👉 核心观点：不要信模型「说做完了」，要用框架去验</p>
         </div>
 
         <div class="article-item">
-          <h3>第 24 篇：事件流——把状态、工具与回答拆成类型 <span class="tag">待更新</span></h3>
+          <h3>第 25 篇：事件流——把状态、工具与回答拆成类型 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：AgentEventType、ASSISTANT_TEXT、THINKING、TOOL_CALL、TOOL_RESULT、TURN_END、CliChannel</p>
           <p class="desc">用枚举事件替代散落的 metadata 标记；CLI 按事件类型渲染思考、工具与统计行，并向后兼容旧消息。</p>
           <p class="highlight">👉 核心观点：把「事件」变成类型，消费端就不用猜</p>
         </div>
 
         <div class="article-item">
-          <h3>第 25 篇：双入口——同一个内核，接出 CLI 和 Web 两个壳 <span class="tag">待更新</span></h3>
+          <h3>第 26 篇：双入口——同一个内核，接出 CLI 和 Web 两个壳 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：CliChannel、Spring Boot、ChatController、WebSocket、SSE、双入口</p>
           <p class="desc">同一个 AgentLoop，两套入口：CLI 的交互渲染与单读者输入，Web 的 SSE / WebSocket 与确认卡。</p>
           <p class="highlight">👉 核心观点：内核只有一个，入口可以很多</p>
         </div>
 
         <div class="article-item">
-          <h3>第 26 篇：边界——手写 Coding Agent 没写的，与真产品的差距 <span class="tag">待更新</span></h3>
+          <h3>第 27 篇：边界——手写 Coding Agent 没写的，与真产品的差距 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：边界、对照、简化版、未实现、演进</p>
           <p class="desc">哪些是简化版（token 精确计数、diff 渲染、checkpoint……）、哪些没做；学完这套，回头再读真实产品该看哪里。</p>
           <p class="highlight">👉 核心观点：知道「没写什么」，才算真懂「写了什么」</p>
