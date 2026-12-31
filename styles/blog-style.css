@@ -126,6 +126,7 @@
   border-left: 3px solid #667eea;
   margin-top: 0.8rem;
 }
+.article-item .dubbo-map { color: #9a6b0a; font-size: 0.85rem; margin-top: 0.5rem; }
 
 .article-item.disabled { opacity: 0.6; }
 .article-item.disabled h3 a { cursor: not-allowed; }
