@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>手写 Tomcat - 系列文章</title>
-  <meta name="description" content="从 ServerSocket 到 Servlet：手写一个 Servlet 容器——分层、HTTP 解析、Context 路由、部署与类加载、线程模型。十篇。">
+  <meta name="description" content="从 ServerSocket 到 Servlet：手写一个 Servlet 容器——分层、HTTP 解析、Context 路由、部署与类加载、线程模型。十一篇。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -40,9 +40,9 @@
       <div class="article-list">
 
         <div class="intro">
-          <p>一个 HTTP 请求从 socket 到 Servlet，中间要经过什么？这个系列<strong>手写一个 Tomcat</strong>：从 <code>ServerSocket</code> 接收连接，到解析 HTTP、按路径找 Servlet、把响应写回去。它要回答的不是「Tomcat 怎么用」，而是「<strong>Servlet 容器到底是什么</strong>」。十篇。</p>
-          <p>十篇分三段：<strong>先立分层</strong>（Server → Service → Connector → Engine → Host → Context）；<strong>再跟一个请求走</strong>（SocketProcessor → 请求/响应对象 → Context 路由 → Servlet）；<strong>最后是部署、类加载、线程模型与真 Tomcat 对照</strong>。</p>
-          <p>读者只要会 Java Socket、知道 HTTP 大概长什么样。<strong>它和 Spring MVC 那列是上下楼</strong>：Tomcat 的最后一篇「容器把请求交给谁」，就是 Spring MVC 的第一篇「DispatcherServlet 是一个 Servlet」。</p>
+          <p>一个 HTTP 请求从 socket 到 Servlet，中间要经过什么？这个系列<strong>手写一个 Tomcat</strong>：从 <code>ServerSocket</code> 接收连接，到解析 HTTP、按路径找 Servlet、把响应写回去。它要回答的不是「Tomcat 怎么用」，而是「<strong>Servlet 容器到底是什么</strong>」。十一篇。</p>
+          <p>十一篇分三段：<strong>先立分层</strong>（Server → Service → Connector → Engine → Host → Context）；<strong>再跟一个请求走</strong>（SocketProcessor → 请求/响应对象 → Context 路由 → Servlet）；<strong>最后是部署、类加载、线程模型与真 Tomcat 对照</strong>。</p>
+          <p>读者只要会 Java Socket、知道 HTTP 大概长什么样。<strong>它和 Spring MVC 那列是上下楼</strong>：Tomcat 的最后一篇「收官——容器把请求交给 Servlet，然后就不管了」，就是 Spring MVC 的第一篇「DispatcherServlet 是一个 Servlet」。</p>
           <ul>
             <li>对象：写过 Servlet、想知道「容器到底替我做了什么」的人</li>
             <li>写法：先看效果 → 拆源码 → 与真 Tomcat 对照</li>
@@ -120,6 +120,14 @@
           <p class="desc">没写的：Connector 的 NIO、Pipeline/Valve、Mapper、Servlet 3.0 异步等；回头读真 Tomcat 从哪看。</p>
           <p class="highlight">👉 核心观点：知道「没写什么」，才算真懂「写了什么」</p>
         </div>
+
+        <div class="article-item">
+          <h3>第 11 篇：收官——容器把请求交给 Servlet，然后就不管了 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Servlet.service、DispatcherServlet、Servlet 容器、web.xml、职责边界</p>
+          <p class="desc">Tomcat 按 URL 找到 Servlet、调它的 service()——到此容器的活就干完了。剩下的参数、返回值、异常，全是 Servlet 自己的事。Spring MVC 就是把整套分发装进一个叫 DispatcherServlet 的 Servlet 里。</p>
+          <p class="highlight">👉 核心观点：容器只负责把请求交给一个 Servlet，剩下的它不管</p>
+        </div>
+
 
       </div>
     </div>

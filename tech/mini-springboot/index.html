@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>手写 Spring Boot - 系列文章</title>
-  <meta name="description" content="没有 Boot 时 Tomcat 带起 Spring 容器，Boot 反过来 run 出内嵌 Tomcat；再讲 run()、自动配置、@Conditional、starter 与 Environment。十四篇，Spring Boot 2.7。">
+  <meta name="description" content="没有 Boot 时 Tomcat 带起 Spring 容器，Boot 反过来 run 出内嵌 Tomcat；再讲 run()、自动配置、@Conditional、starter 与 Environment。十五篇，Spring Boot 2.7。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -41,7 +41,7 @@
 
         <div class="intro">
           <p>Spring Boot 没有发明新容器——它把 Spring 的扩展点全都用了一遍。这个系列<strong>先讲清「没有 Boot 时，是 Tomcat 把 Spring 容器带起来」</strong>，再讲 Boot 怎么反过来：<strong>main 里的 run() 自己把容器建起来，再把内嵌 Tomcat 拉起来</strong>。这一对「谁带着谁」的反转，是把 Boot 看通的那一下。</p>
-          <p>十四篇：<strong>先看两种启动方式</strong>（外置 Tomcat ↔ 内嵌 Tomcat）；<strong>再拆 run() 与 @SpringBootApplication</strong>；<strong>然后是自动配置全家桶</strong>——ImportSelector、@Conditional、@Configuration/@Bean、starter；最后是 Environment 与事件。<strong>版本钉在 Spring Boot 2.7</strong>（spring.factories 与 AutoConfiguration.imports 双轨）。</p>
+          <p>十五篇：<strong>先看两种启动方式</strong>（外置 Tomcat ↔ 内嵌 Tomcat）；<strong>再拆 run() 与 @SpringBootApplication</strong>；<strong>然后是自动配置全家桶</strong>——ImportSelector、@Conditional、@Configuration/@Bean、starter；最后是 Environment 与事件。<strong>版本钉在 Spring Boot 2.7</strong>（spring.factories 与 AutoConfiguration.imports 双轨）。</p>
           <p>写法固定：每篇一句话结论，先看效果，再拆源码，最后把每个点指回 Spring 的哪个扩展点。只要求过 Spring Boot、写过 main 方法。</p>
           <ul>
             <li>对象：用过 Spring Boot、想知道「它到底替我做了什么」的人</li>
@@ -73,14 +73,14 @@
         </div>
 
         <div class="article-item">
-          <h3>第 4 篇：@SpringBootApplication 拆开看 <span class="tag">待更新</span></h3>
+          <h3>第 4 篇：@SpringBootApplication 拆开——三个注解，只有一个来自 Boot <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：@SpringBootApplication、@SpringBootConfiguration、@ComponentScan、@EnableAutoConfiguration、exclude、@AutoConfiguration</p>
           <p class="desc">三块注解各自是什么：@SpringBootConfiguration 其实就是 @Configuration，@ComponentScan 是 Spring 的，@EnableAutoConfiguration 是 Boot 的——但它也只是 @Import(AutoConfigurationImportSelector)。</p>
           <p class="highlight">👉 核心观点：@SpringBootApplication 没有魔法，它是三块已知注解的组合</p>
         </div>
 
         <div class="article-item">
-          <h3>第 5 篇：SpringApplication.run() 的主线 <span class="tag">待更新</span></h3>
+          <h3>第 5 篇：run() 主线——从准备 Environment 到发 started 事件，一共几步 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：SpringApplication、run、prepareEnvironment、refreshContext、runner、started</p>
           <p class="desc">run() 的步骤表：准备 Environment → Banner → 建 ApplicationContext → refresh → 调用 runner → 发 started 事件。</p>
           <p class="highlight">👉 核心观点：run() 的主线就是「建容器、refresh、收尾」</p>
@@ -94,7 +94,7 @@
         </div>
 
         <div class="article-item">
-          <h3>第 7 篇：内嵌 Web 容器 + 可配置项 <span class="tag">待更新</span></h3>
+          <h3>第 7 篇：内嵌 Tomcat——server.port 从 application.yml 到 Tomcat 的那条路 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：ServletWebServerApplicationContext、WebServerFactory、TomcatServletWebServerFactory、ServerProperties、ServletWebServerFactoryCustomizer</p>
           <p class="desc">Tomcat 怎么被造出来、监听端口、绑定 Context；一个端口号从 application.yml 到 Tomcat 的路径：ServerProperties → FactoryCustomizer → WebServerFactory。</p>
           <p class="highlight">👉 核心观点：端口不是配置给 Tomcat 的，是配置给「造 Tomcat 的那个工厂」的</p>
@@ -108,21 +108,21 @@
         </div>
 
         <div class="article-item">
-          <h3>第 9 篇：自动配置的入口——@Import 一个 ImportSelector <span class="tag">待更新</span></h3>
+          <h3>第 9 篇：自动配置的入口——@EnableAutoConfiguration 只是 @Import 了一个 ImportSelector <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：@EnableAutoConfiguration、ImportSelector、AutoConfigurationImportSelector、SpringFactoriesLoader、spring.factories、AutoConfiguration.imports</p>
           <p class="desc">@EnableAutoConfiguration 就是 @Import(AutoConfigurationImportSelector)；它用 SpringFactoriesLoader 从 META-INF/spring.factories 读候选、去重排序；2.7 起还有 AutoConfiguration.imports 这条新路。</p>
           <p class="highlight">👉 核心观点：自动配置是「一个 ImportSelector 返回一堆配置类」</p>
         </div>
 
         <div class="article-item">
-          <h3>第 10 篇：自动配置的选择——@Conditional 家族 <span class="tag">待更新</span></h3>
+          <h3>第 10 篇：条件装配——为什么你自定义的 bean 能赢过自动配置？ <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：@Conditional、Condition、SpringBootCondition、@ConditionalOnClass、@ConditionalOnMissingBean、@ConditionalOnProperty</p>
           <p class="desc">Boot 的条件不是新发明，它就是 Spring 的 @Conditional 的众多实现；@ConditionalOnClass 怎么判定、@ConditionalOnMissingBean 为什么能让你的 bean 赢。</p>
           <p class="highlight">👉 核心观点：自动配置能「自动」，靠的是条件门禁，不是顺序表</p>
         </div>
 
         <div class="article-item">
-          <h3>第 11 篇：自动配置类是普通 @Configuration——@Bean 怎么变成 bean <span class="tag">待更新</span></h3>
+          <h3>第 11 篇：自动配置类也只是 @Configuration——@Bean 怎么变成 bean <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：ConfigurationClassPostProcessor、@Configuration、@Bean、CGLIB、配置类代理</p>
           <p class="desc">自动配置类本质是 @Configuration + @Bean，由 Spring 的 ConfigurationClassPostProcessor 解析；@Configuration 的 CGLIB 代理保证 @Bean 方法只被调用一次。</p>
           <p class="highlight">👉 核心观点：自动配置类没有一点特殊，它就是标准 Spring 配置类</p>
@@ -143,11 +143,19 @@
         </div>
 
         <div class="article-item">
-          <h3>第 14 篇：手写版 vs Spring Boot 2.7——对照与边界 <span class="tag">待更新</span></h3>
+          <h3>第 14 篇：手写版 vs Spring Boot 2.7——差在哪，为什么差 <span class="tag">待更新</span></h3>
           <p class="keywords">关键词：手写 Spring Boot、对照、边界、MySpringApplication、MySpringBootApplication</p>
           <p class="desc">441 行手写版 ↔ 2.7 源码逐项对照：缺 Environment、@ConfigurationProperties、AutoConfiguration.imports、条件家族、listeners、starter；哪些是简化、哪些是根本不会去写的。</p>
           <p class="highlight">👉 核心观点：手写的价值在「能讲清每一步」，不是替代 Spring Boot</p>
         </div>
+
+        <div class="article-item">
+          <h3>第 15 篇：收官——一个应用跑起来了，那一群应用怎么办？ <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：微服务、服务发现、配置中心、负载均衡、网关、Spring Cloud</p>
+          <p class="desc">Spring Boot 解决的是「一个应用怎么跑起来」；当应用变成一群，问题就变成找到彼此、互相调用、统一配置。下一列：Spring Cloud。</p>
+          <p class="highlight">👉 核心观点：Boot 管一个，Cloud 管一群</p>
+        </div>
+
 
       </div>
     </div>

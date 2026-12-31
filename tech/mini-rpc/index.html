@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>手写 RPC · Dubbo 式 - 系列文章</title>
-  <meta name="description" content="接口动态代理、注册中心、协议、负载均衡、服务端反射调用：手写一个 Dubbo 式的 RPC。十篇。">
+  <meta name="description" content="接口动态代理、注册中心、协议、负载均衡、服务端反射调用：手写一个 Dubbo 式的 RPC。十一篇。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -41,7 +41,7 @@
 
         <div class="intro">
           <p>这不是「远程 HTTP 调用」，是 <strong>Dubbo 式的 RPC</strong>：接口动态代理、注册中心、协议、负载均衡。这个系列对着手写的 <code>tkzou-rpc</code>（约 860 行），把「一次看起来像本地的方法调用，怎么走到另一台机器上」拆开。</p>
-          <p>十篇：<strong>先立 RPC 的定义</strong>（接口 + 代理）；<strong>再看全景与协议</strong>（RpcProtocol 的 export / refer）；<strong>接着服务导出与引用</strong>（本地表 + 注册中心；RpcProxy → MethodInvocation）；<strong>然后再看负载均衡与传输</strong>（RandomRule、HttpServer、RpcServletHandler）；<strong>最后对照</strong> Dubbo 与 Feign。</p>
+          <p>十一篇：<strong>先立 RPC 的定义</strong>（接口 + 代理）；<strong>再看全景与协议</strong>（RpcProtocol 的 export / refer）；<strong>接着服务导出与引用</strong>（本地表 + 注册中心；RpcProxy → MethodInvocation）；<strong>然后再看负载均衡与传输</strong>（RandomRule、HttpServer、RpcServletHandler）；<strong>最后对照</strong> Dubbo 与 Feign。</p>
           <p>它是 <code>mini-springcloud</code> 的「另一条路」：同样有注册中心与负载均衡，但走的是接口代理 + 协议，而不是声明式 HTTP。读者需要懂一点反射和动态代理（<code>mini-spring</code> 的 AOP 那几篇）。</p>
           <ul>
             <li>对象：想弄清「Dubbo 和 Feign 到底差在哪」的人</li>
@@ -120,6 +120,14 @@
           <p class="desc">序列化、协议（Netty）、集群/重试、超时、服务治理、SPI——手写版没有的与真 Dubbo 的对照。</p>
           <p class="highlight">👉 核心观点：会写「能调通」，与能上生产，中间差着一整套治理</p>
         </div>
+
+        <div class="article-item">
+          <h3>第 11 篇：收官——服务之间调通了，数据从哪来？ <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：数据访问、JDBC、MyBatis、持久层</p>
+          <p class="desc">RPC 解决了「服务怎么互相调」，剩下还要回答「数据怎么读写」。下一列换一条线：手写 MyBatis。</p>
+          <p class="highlight">👉 核心观点：通信之外，还有一半工作在数据访问</p>
+        </div>
+
 
       </div>
     </div>

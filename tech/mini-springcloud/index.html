@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>手写 Spring Cloud - 系列文章</title>
-  <meta name="description" content="Spring Cloud 有哪些组件、spring-cloud-commons 契约是什么；再拆 Nacos、Spring Cloud LoadBalancer、OpenFeign 与 Spring Cloud Gateway 的实现。十九篇。">
+  <meta name="description" content="Spring Cloud 有哪些组件、spring-cloud-commons 契约是什么；再拆 Nacos、Spring Cloud LoadBalancer、OpenFeign 与 Spring Cloud Gateway 的实现。二十篇。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -41,7 +41,7 @@
 
         <div class="intro">
           <p>Spring Cloud 是一套<strong>契约 + 实现</strong>：契约在 spring-cloud-commons，实现可以是 Nacos、Spring Cloud LoadBalancer、OpenFeign、Spring Cloud Gateway……这个系列先认全组件、再读契约、然后看每个组件该实现什么，最后挑主流实现逐个拆。</p>
-          <p>十九篇：<strong>先看全景与 spring-cloud-commons 的契约</strong>；<strong>再深挖注册中心</strong>（手写版 → Nacos 注册）、<strong>配置中心</strong>（Nacos Config）；<strong>负载均衡</strong>（手写 Ribbon 版 → Ribbon 模型 → Spring Cloud LoadBalancer）；<strong>声明式 RPC</strong>（Feign 核心 → @EnableFeignClients → 一次完整调用）；<strong>网关</strong>（Spring Cloud Gateway 三件套 → 一次请求 → 接注册中心 → 边界）。</p>
+          <p>二十篇：<strong>先看全景与 spring-cloud-commons 的契约</strong>；<strong>再深挖注册中心</strong>（手写版 → Nacos 注册）、<strong>配置中心</strong>（Nacos Config）；<strong>负载均衡</strong>（手写 Ribbon 版 → Ribbon 模型 → Spring Cloud LoadBalancer）；<strong>声明式 RPC</strong>（Feign 核心 → @EnableFeignClients → 一次完整调用）；<strong>网关</strong>（Spring Cloud Gateway 三件套 → 一次请求 → 接注册中心 → 边界）。</p>
           <p>写法固定：每篇一句话结论，先看效果，再拆源码，最后把手写版与真实现对一下。只要求用过 Spring Boot、认得 @FeignClient。</p>
           <ul>
             <li>对象：用过 Spring Cloud、想知道组件背后怎么转的人</li>
@@ -183,6 +183,14 @@
           <p class="desc">手写版与真 Spring Cloud 逐项对照：心跳 / 注册中心集群、重试 / 熔断、配置中心、网关、链路追踪，哪些没写，哪些只是最小模型。</p>
           <p class="highlight">👉 核心观点：知道「没写什么」，才算真懂「写了什么」</p>
         </div>
+
+        <div class="article-item">
+          <h3>第 20 篇：收官——Feign 走的是 HTTP，还有一条 Dubbo 式的路 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Dubbo、Feign、RPC、接口代理、协议、注册中心</p>
+          <p class="desc">Spring Cloud 的远程调用是「声明式 HTTP」；另一种做法是接口代理 + 协议 + 注册中心——Dubbo 那条路。下一列 mini-rpc 手写一个。</p>
+          <p class="highlight">👉 核心观点：同样有注册中心和负载均衡，Dubbo 走的是「假装调本地」</p>
+        </div>
+
 
       </div>
     </div>

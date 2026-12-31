@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>手写 Spring MVC - 系列文章</title>
-  <meta name="description" content="从 DispatcherServlet 开始：HandlerMapping、HandlerAdapter、参数解析、返回值、异常解析、拦截器、视图——Spring MVC 一次请求的全链路。十三篇。">
+  <meta name="description" content="从 DispatcherServlet 开始：HandlerMapping、HandlerAdapter、参数解析、返回值、异常解析、拦截器、视图——Spring MVC 一次请求的全链路。十四篇。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -41,7 +41,7 @@
 
         <div class="intro">
           <p>Spring MVC 不只是「写 Controller 的注解」——它是<strong>一个 Servlet</strong> 手里的整套分发机制。这个系列以 <strong>spring-webmvc 真源码</strong>为主，从 <strong>DispatcherServlet</strong> 出发，把「一个请求怎么找到 Controller、参数怎么绑、返回值怎么变 JSON」走一遍。</p>
-          <p>十三篇：<strong>先站位</strong>（DispatcherServlet 是一个 Servlet；九大组件；WebApplicationContext）；<strong>再走 doDispatch</strong>（HandlerMapping → HandlerExecutionChain → HandlerAdapter → 参数解析 → 返回值/消息转换 → 异常解析 → 拦截器 → 视图）；<strong>最后</strong>用几十行手写一个 DispatcherServlet 做对照。</p>
+          <p>十四篇：<strong>先站位</strong>（DispatcherServlet 是一个 Servlet；九大组件；WebApplicationContext）；<strong>再走 doDispatch</strong>（HandlerMapping → HandlerExecutionChain → HandlerAdapter → 参数解析 → 返回值/消息转换 → 异常解析 → 拦截器 → 视图）；<strong>最后</strong>用几十行手写一个 DispatcherServlet 做对照。</p>
           <p>它是 <code>mini-spring</code> 与 <code>mini-tomcat</code> 的接缝：Tomcat 把请求交给 Servlet，Spring MVC 把请求交给 Spring 容器里的 bean。建议先看那两列，或至少知道 Servlet 是什么。</p>
           <ul>
             <li>对象：用过 @RestController、想知道它背后发生了什么的 Spring 使用者</li>
@@ -141,6 +141,14 @@
           <p class="desc">用几十行写一个能把请求按路径分给 Controller 方法的最小 DispatcherServlet，和真的对照差哪。</p>
           <p class="highlight">👉 核心观点：一个 Servlet + 一张路由表，就是 Spring MVC 的骨架</p>
         </div>
+
+        <div class="article-item">
+          <h3>第 14 篇：收官——这一堆 web.xml 配置，Spring Boot 都替你省了 <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：web.xml、ContextLoaderListener、DispatcherServlet、自动配置、Spring Boot</p>
+          <p class="desc">一台 Spring MVC 应用要配 DispatcherServlet、ContextLoaderListener、消息转换器……Spring Boot 没发明新容器，它只是把这些「标准配置」做成了自动配置。</p>
+          <p class="highlight">👉 核心观点：Boot 没有新东西，它把 Spring MVC 的配置都收走了</p>
+        </div>
+
 
       </div>
     </div>

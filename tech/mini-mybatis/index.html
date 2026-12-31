@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>手写 MyBatis - 系列文章</title>
-  <meta name="description" content="SqlSession、Mapper 动态代理、Executor、StatementHandler、参数与结果映射、动态 SQL、插件、缓存与 Spring 集成——手写 MyBatis 十五篇。">
+  <meta name="description" content="SqlSession、Mapper 动态代理、Executor、StatementHandler、参数与结果映射、动态 SQL、插件、缓存与 Spring 集成——手写 MyBatis 十六篇。">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
@@ -41,7 +41,7 @@
 
         <div class="intro">
           <p>MyBatis 不是 ORM，它只是<strong>把 JDBC 的重复收走了</strong>。这个系列对着手写的 <code>tkzou-mybatis</code>（约 4,900 行、一百来个类），从 <code>SqlSession</code> 一路走到 Mapper 接口背后的动态代理。</p>
-          <p>十五篇：<strong>先看三大件与配置解析</strong>（SqlSession / SqlSessionFactory / Configuration、MappedStatement）；<strong>再看「接口没有实现类为什么能调」</strong>（MapperProxy）；<strong>然后执行链</strong>（Executor → StatementHandler → ParameterHandler → ResultSetHandler）；<strong>动态 SQL 与占位符</strong>；<strong>数据源、事务、插件、缓存</strong>；<strong>最后是 Spring 集成与 starter</strong>。</p>
+          <p>十六篇：<strong>先看三大件与配置解析</strong>（SqlSession / SqlSessionFactory / Configuration、MappedStatement）；<strong>再看「接口没有实现类为什么能调」</strong>（MapperProxy）；<strong>然后执行链</strong>（Executor → StatementHandler → ParameterHandler → ResultSetHandler）；<strong>动态 SQL 与占位符</strong>；<strong>数据源、事务、插件、缓存</strong>；<strong>最后是 Spring 集成与 starter</strong>。</p>
           <p>读者需要会 JDBC（PreparedStatement、ResultSet）与一点动态代理（<code>mini-spring</code> 的 AOP）。它是数据访问这条线，不在「Spring 主线」上，随时可以插队。</p>
           <ul>
             <li>对象：用过 MyBatis、想知道「@Mapper 背后发生了什么」的人</li>
@@ -155,6 +155,14 @@
           <p class="desc">MyBatis 接上 Spring 事务与 starter 自动配置的最后一公里。</p>
           <p class="highlight">👉 核心观点：集成不是「加个依赖」，是把事务交给 Spring 管</p>
         </div>
+
+        <div class="article-item">
+          <h3>第 16 篇：收官——框架内核读完了，换一个内核看：Coding Agent <span class="tag">待更新</span></h3>
+          <p class="keywords">关键词：Agent、LLM、工具调用、Agent Loop</p>
+          <p class="desc">前面七列读的是框架的内核；下一列换一个内核——从零手写的 Coding Agent，看一看一个能调工具的 Agent 是怎么转起来的。</p>
+          <p class="highlight">👉 核心观点：内核不止一种：框架是，Agent 也是</p>
+        </div>
+
 
       </div>
     </div>
