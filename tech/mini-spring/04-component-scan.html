@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>@Component 是怎么被扫出来的——ClassPathBeanDefinitionScanner - 手写 Spring</title>
+  <meta name="description" content="XML 是你手画图纸，注解是你给类贴个标签。ClassPathBeanDefinitionScanner 做的事：去包里找出贴了 @Component 的类，给它们起名字、定作用域，做成 BeanDefinition 注册进图纸库。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261231b">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../index.html">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>@Component 是怎么被扫出来的——ClassPathBeanDefinitionScanner</h1>
+    <div class="post-meta">手写 Spring · 第 4 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇：XML 是你手画一遍图纸。这一篇：注解是你给类贴个标签，让扫描器自己去找。</p>
+      <p><code>ClassPathBeanDefinitionScanner</code> 做的事，就是「去包里找出贴了 <code>@Component</code> 的类 → 给它们起名字、定作用域 → 做成一张张 <code>BeanDefinition</code>」。</p>
+    </div>
+
+    <h2>一、注解是「另一种写法」</h2>
+
+    <p>上一篇文章里，声明一个 bean 是这么写的：</p>
+
+    <pre><code>&lt;bean id="userService" class="com.example.UserService"&gt;
+    &lt;property name="userDao" ref="userDao"/&gt;
+&lt;/bean&gt;</code></pre>
+
+    <p>写注解的写法是：</p>
+
+    <pre><code>@Component
+public class UserService {
+    ...
+}</code></pre>
+
+    <p>这两种写法最后要到达的是同一个地方——图纸库里的同一张 <code>BeanDefinition</code>。区别只在于「图纸从哪来」：XML 是画在 <code>beans.xml</code> 里的；注解是贴在类头上的一个标记。</p>
+
+    <p>没有扫描器之前，每新增一个 Service，你都得回到 <code>beans.xml</code> 里补一行 <code>&lt;bean&gt;</code>。项目一大，这份 XML 就会和代码脱节：类改了名，XML 里还写着旧的；XML 里写着的类，不知道被谁删了。注解把「声明」贴在了类自己身上——这个类是不是一个 bean，看一眼这个类就知道。这也是今天的主流写法。</p>
+
+    <p>于是得有人去「找」这些东西。读 XML 的是 <code>XmlBeanDefinitionReader</code>；读注解的是一个 <strong>扫描器</strong>——<code>ClassPathBeanDefinitionScanner</code>。它的输入是一个包名，输出是一串 <code>BeanDefinition</code>。</p>
+
+    <p>先说清楚一个容易混的点：<code>@Component</code> 并不是 Spring 容器认的「魔法咒语」。它就是<strong>一个带 <code>@Retention(RUNTIME)</code> 的普通注解</strong>——运行时还能读到它。扫描器做的事很朴素：遍历包下的每一个类，问一句「你头上有没有这个注解？」——有，就给你造一张图纸。</p>
+
+    <p>顺带说一句：<code>@Component</code> 自己一个方法都没有，它不做任何事。真正干活的是扫描器——它拿着「放大镜」（类路径扫描）找到这些类。不少人初学时以为注解「自带功能」，其实注解只是一张便签：贴在门上，等人来读。谁来信？Spring 的组件扫描器。</p>
+
+    <h2>二、被扫的，不止 @Component 一个</h2>
+
+    <p>手写实现里，被扫描器认的注解有四个：</p>
+
+    <pre><code>candidateComponentTypes = { Component, Controller, Repository, Service }</code></pre>
+
+    <p>看 <code>Service</code> 的定义就懂了：</p>
+
+    <pre><code>@Target({ElementType.TYPE})
+@Retention(RetentionPolicy.RUNTIME)
+@Documented
+@Component
+public @interface Service {
+    String value() default "";
+}</code></pre>
+
+    <p><code>@Service</code> 头上标着 <code>@Component</code>——它们是一家人：<code>@Controller</code>、<code>@Repository</code>、<code>@Service</code> 都是「<code>@Component</code> 的派生注解」。所以扫描器在候选集合里，把这几个注解一起列上——免得只认 <code>@Component</code>、漏了 <code>@Service</code>。</p>
+
+    <p>顺带一个读真源码的提示：真 Spring 处理「派生注解」用的是 <code>AnnotatedElementUtils</code>，还有一个 <code>@AliasFor</code> 专门处理「value 的别名」。这些是「注解的元数据」层面的功夫——手写版没有，因为它只要求「能用」。</p>
+
+    <p>这里还有一个小坑值得说：Java 的注解继承（<code>@Inherited</code>）对「派生注解」这件事并不好用——在不同版本里，能不能顺着注解找到它的「母注解」是有区别的。所以手写版里除了 <code>scanPackageByAnnotation(basePackage, Component.class)</code>，还补了一条兜底的路：把包下所有的类拿出来，再按上面那四个候选注解过滤一遍。写到这一段代码时，作者的注释也直白地写着「兼容一下」。</p>
+
+    <p>再补一句：这四个注解在「能不能被扫到」上没有差别——<code>@Controller</code> 写在 Web 层的控制器上，<code>@Service</code> 写在业务层，<code>@Repository</code> 写在数据访问层，读代码的人一眼能看出这个类在分层里的位置。但扫描器不区分它们：四个都在候选集合里，被扫到就是 bean。</p>
+
+    <p>再说一句容易被忽略的：<code>@Component</code> 不是「用了它就自动是 bean」。真正让它变成 bean 的，是「扫描器扫到了它」这一步——如果你的包没被扫到，或者扫描器压根没跑，它就是一个普通类。很多人第一次用注解时踩的坑，都在这。</p>
+
+    <h2>三、findCandidateComponents：从包里捞出一把「图纸」</h2>
+
+    <p>扫描的一半在父类 <code>ClassPathScanningCandidateComponentProvider</code> 里：</p>
+
+    <pre><code>public Set&lt;BeanDefinition&gt; findCandidateComponents(String basePackage) {
+    Set&lt;BeanDefinition&gt; candidates = new LinkedHashSet&lt;&gt;();
+
+    Set&lt;Class&lt;?&gt;&gt; componentClasses =
+            ClassUtil.scanPackageByAnnotation(basePackage, Component.class);
+
+    // 兜底：把包下所有类按候选注解过滤一遍
+    Set&lt;Class&lt;?&gt;&gt; allClass =
+            ClassUtil.scanPackage(basePackage, candidateComponentTypes::contains);
+    componentClasses.addAll(allClass);
+
+    for (Class&lt;?&gt; clazz : componentClasses) {
+        BeanDefinition beanDefinition = new BeanDefinition(clazz);
+        candidates.add(beanDefinition);
+    }
+    return candidates;
+}</code></pre>
+
+    <p>三个动作：<strong>扫包</strong>（<code>scanPackageByAnnotation</code>）、<strong>兜底</strong>（<code>scanPackage</code> + 过滤）、<strong>包成图纸</strong>（<code>new BeanDefinition(clazz)</code>）。</p>
+
+    <p>「扫包」这两个字看起来玄，其实很土——类路径上的每一个 <code>.class</code> 文件，都能沿着包名找到一个目录（或在 jar 里的一条路径）。把目录下的类找出来、<code>Class.forName</code> 加载进来、看它头上有没有注解、有就放进集合。手写版借的是 Hutool 的 <code>ClassUtil</code>，两行代码干完这件事。</p>
+
+    <p>如果你自己写一遍扫包，大致是这几步：把包名 <code>com.example.service</code> 换成路径 <code>com/example/service</code>；在 classpath 下找到这个目录；列出目录下的 <code>.class</code> 文件；去掉 <code>.class</code> 后缀拼回类名；<code>Class.forName</code> 把类加载出来；用反射读它头上的注解。手写版把这套活交给了 Hutool 的 <code>ClassUtil</code>，但原理就是这六步。</p>
+
+    <p>注意这个方法的返回值：<code>Set&lt;BeanDefinition&gt;</code>——不是对象，是图纸。此刻还没有任何 bean 被造出来，图纸上只写了一个 <code>beanClass</code>。和上一篇读过 XML 之后的状态，一模一样。</p>
+
+    <p>举个具体例子。假设 <code>com.example.service</code> 包下有两个类：</p>
+
+    <pre><code>@Component
+public class UserService { }              // beanName = userService
+
+@Service("orderService")
+public class OrderService { }             // beanName = orderService</code></pre>
+
+    <p>扫描之后，图纸库里应该多出 <code>userService</code>、<code>orderService</code> 两张图纸——再加上那个写死名字的 <code>AutowiredAnnotationBeanPostProcessor</code>。三张图纸，都在同一张 <code>beanDefinitionMap</code> 里。</p>
+
+    <h2>四、doScan：起名、定 scope、注册</h2>
+
+    <p>另一半在子类 <code>ClassPathBeanDefinitionScanner</code> 里：</p>
+
+    <pre><code>public void doScan(String... basePackages) {
+    for (String basePackage : basePackages) {
+        Set&lt;BeanDefinition&gt; candidates = findCandidateComponents(basePackage);
+        for (BeanDefinition candidate : candidates) {
+            // 1. 作用域：看有没有 @Scope
+            String beanScope = resolveBeanScope(candidate);
+            if (StrUtil.isNotEmpty(beanScope)) {
+                candidate.setScope(beanScope);
+            }
+            // 2. 起名字
+            String beanName = determineBeanName(candidate);
+            // 3. 注册进图纸库
+            registry.registerBeanDefinition(beanName, candidate);
+        }
+    }
+
+    // 4. 顺手注册一个处理 @Autowired / @Value 的 BeanPostProcessor
+    registry.registerBeanDefinition(AUTOWIRED_ANNOTATION_PROCESSOR_BEAN_NAME,
+            new BeanDefinition(AutowiredAnnotationBeanPostProcessor.class));
+}</code></pre>
+
+    <p><strong>起名字。</strong>看类上的 <code>@Component</code> 有没有带 value：</p>
+
+    <pre><code>@Component("myService")
+public class UserService { }</code></pre>
+
+    <p>带了，就用 <code>"myService"</code> 当 bean 名字；没带，就用类名的首字母小写——<code>UserService</code> 变成 <code>userService</code>。这和上一篇 XML 里「id 优先于 name，都没有就按类名小写」是同一套规则——只是这次「名字」从标签上取。</p>
+
+    <p>还有一个由浅入深的问题：扫描器扫出来的是 <code>Class</code>，不是对象——为什么不直接 new 一个对象放进容器？因为「扫描」发生在容器启动的早期：这时候我们只需要知道「有哪些 bean」，还轮不到它们真的存在。图纸先收齐，下一步才是按图纸造对象。</p>
+
+    <p><strong>定作用域。</strong>看类上有没有 <code>@Scope</code>：</p>
+
+    <pre><code>@Scope("prototype")
+@Component
+public class OrderCart { }</code></pre>
+
+    <p>有，就把 <code>scope</code> 设成它给的值；没有就用默认——单例。</p>
+
+    <p><strong>注册。</strong>和 XML 那一条路一样，最后还是 <code>registry.registerBeanDefinition(beanName, candidate)</code>，把图纸放进同一张表。</p>
+
+    <p>重名怎么办？如果两个类「不小心」得到同一个 beanName（比如两个不同的包下都有 <code>UserService</code>，都只裸写 <code>@Component</code>），后注册的会覆盖先注册的——<code>beanDefinitionMap.put</code> 就那么一行。所以真实项目里，要么用 <code>@Component("...")</code> 明确起名，要么就保证类名不重。</p>
+
+    <p><strong>最后那一句。</strong>扫完所有包，还要注册一个 <code>AutowiredAnnotationBeanPostProcessor</code>——名字是写死的（<code>org.springframework...internalAutowiredAnnotationProcessor</code>）。它是干什么的？等第 11 篇讲 <code>@Autowired</code> 的时候你就知道了。现在只记住一件事：<strong>扫注解的时候，顺手把「注解注入」那个处理器一并塞进了图纸库</strong>。</p>
+
+    <p>为什么不在这里直接把注入也做了？因为「怎么注入」不是扫描器的活——它是那个 Processor 要干的事，而且得等到「造对象」的阶段才会被调起来（第 11 篇）。此刻我们只是给它一张图纸，让它能像别的 bean 一样被造出来。</p>
+
+    <p>还有一个小顺序：在 <code>doScan</code> 的循环里，先处理 <code>scope</code>，再算 <code>beanName</code>，最后注册。顺序有讲究吗？严格说没有——<code>scope</code> 和 <code>beanName</code> 互不依赖。之所以先做，是因为读起来顺：先把这个 bean「是什么样」，再把它「叫什么」，最后「放进图纸库」。</p>
+
+    <h2>五、为什么拆成两个类：Provider 找，Scanner 扫</h2>
+
+    <p>回头看这两个类名：<code>ClassPathScanningCandidateComponentProvider</code>（父类）和 <code>ClassPathBeanDefinitionScanner</code>（子类）。为什么要把「找候选」和「扫描」拆开？</p>
+
+    <p>因为「找候选」和「怎么用候选」是两件事：父类只负责「按包名找出一批 <code>BeanDefinition</code>」，它不知道也不关心你打算怎么用它们；子类补上「怎么用」——起名、设 scope、注册进图纸库，外加注册那个 Autowired 处理器。这个「父类做一半、子类做另一半」的安排，在 Spring 里到处都是——它叫「模板方法」：骨架在父类，填空交给子类。</p>
+
+    <p>而且「按包名找一批候选」这件事，将来在别的地方也可能用到（比如别的扫描器）。把它单独抽成一个类，谁想用谁用——这正是「拆开」的动机。</p>
+
+    <h2>六、谁触发了扫描？</h2>
+
+    <p>扫描器不会自己启动。它在 <code>XmlBeanDefinitionReader</code> 里被叫起来——看上一篇里的那一段：</p>
+
+    <pre><code>&lt;component-scan base-package="com.example.service"/&gt;</code></pre>
+
+    <p>读到这个标签，<code>doLoadBeanDefinitions</code> 就把 <code>base-package</code> 取出来，交给 <code>doScan</code>：</p>
+
+    <pre><code>private void scanPackage(String scanPath) {
+    String[] basePackages = StrUtil.splitToArray(scanPath, ',');
+    ClassPathBeanDefinitionScanner scanner = new ClassPathBeanDefinitionScanner(getRegistry());
+    scanner.doScan(basePackages);
+}</code></pre>
+
+    <p>看它是怎么拿到图纸库的：<strong>把 <code>XmlBeanDefinitionReader</code> 手里的 <code>registry</code> 直接传给 scanner</strong>。所以 scanner 扫出来的图纸，和 XML 读出来的图纸，写进的是同一个 <code>BeanDefinitionRegistry</code>、同一张 <code>beanDefinitionMap</code>。</p>
+
+    <p>所以「XML 声明」和「注解扫描」两条线，在这里汇合了——`<component-scan>` 这个标签，就是两根水管的接口。</p>
+
+    <p>留一个「坑」的提醒：手写版只支持 XML 里写 <code>&lt;component-scan&gt;</code>，不支持在类上写 <code>@ComponentScan</code> 注解来触发扫描。功能不是在同一个地方补的——这也是我们敢于「简化」的地方：这一篇要先讲清「扫描」这一件事，<code>@ComponentScan</code> 是后面对照 <code>AnnotationConfigApplicationContext</code> 时再提的事。</p>
+
+    <h2>七、两条路的产物是同一个东西</h2>
+
+    <p>把上一篇和这一篇并排放：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>XML 路线</th><th>注解路线</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>入口</td><td><code>&lt;bean id="..." class="..."/&gt;</code></td><td><code>@Component</code> 等等</td></tr>
+        <tr><td>谁在干活</td><td><code>XmlBeanDefinitionReader</code></td><td><code>ClassPathBeanDefinitionScanner</code></td></tr>
+        <tr><td>名字从哪来</td><td>id / name / 类名小写</td><td>@Component 的 value / 类名小写</td></tr>
+        <tr><td>作品</td><td colspan="2"><code>BeanDefinition</code> → <code>BeanDefinitionRegistry</code>（同一张表）</td></tr>
+      </tbody>
+    </table>
+
+    <p>表格最后一行的「同一个东西」很关键：<strong>从图纸库往后——getBean、属性填充、生命周期——完全不需要知道这张图纸是 XML 画出来的，还是扫描扫出来的</strong>。这就是抽象成 <code>BeanDefinition</code> 的好处：两条路径，一个终点。</p>
+
+    <figure>
+      <svg viewBox="0 0 880 240" role="img" aria-label="扫描的路径：basePackage 到 BeanDefinition 到图纸库">
+        <defs>
+          <marker id="cs4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+        <text x="20" y="26" font-size="13" fill="#2c3e50">扫描：从包名到图纸</text>
+
+        <rect x="20" y="60" width="140" height="56" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="90" y="84" text-anchor="middle" font-size="12" fill="#2c3e50">basePackage</text>
+        <text x="90" y="102" text-anchor="middle" font-size="11" fill="#7f8c8d">com.example.service</text>
+
+        <path d="M160,88 L216,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#cs4)"/>
+
+        <rect x="222" y="60" width="200" height="56" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="322" y="82" text-anchor="middle" font-size="12" fill="#2c3e50">findCandidateComponents</text>
+        <text x="322" y="100" text-anchor="middle" font-size="11" fill="#7f8c8d">扫包 + 看注解 → Set&lt;BeanDefinition&gt;</text>
+
+        <path d="M422,88 L478,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#cs4)"/>
+
+        <rect x="484" y="60" width="176" height="56" rx="8" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="572" y="82" text-anchor="middle" font-size="12" fill="#8a5a5a">doScan</text>
+        <text x="572" y="100" text-anchor="middle" font-size="11" fill="#b06a6a">起名 + scope → register</text>
+
+        <path d="M660,88 L716,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#cs4)"/>
+
+        <rect x="722" y="60" width="140" height="56" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="792" y="84" text-anchor="middle" font-size="12" fill="#2c3e50">BeanDefinitionRegistry</text>
+        <text x="792" y="102" text-anchor="middle" font-size="11" fill="#7f8c8d">同一张 beanDefinitionMap</text>
+
+        <text x="20" y="170" font-size="11" fill="#7f8c8d">触发：XML 里的 &lt;component-scan base-package="..."/&gt;</text>
+        <text x="20" y="192" font-size="11" fill="#7f8c8d">或代码里直接 new ClassPathBeanDefinitionScanner(registry).doScan(pkg)</text>
+      </svg>
+      <figcaption>扫描的路径：包名 → 候选图纸 → 起名字、定 scope → 图纸库</figcaption>
+    </figure>
+
+    <h2>八、对照真 Spring</h2>
+
+    <p>这一篇的名字也都是真 Spring 的：<code>ClassPathBeanDefinitionScanner</code>、<code>ClassPathScanningCandidateComponentProvider</code>、<code>findCandidateComponents</code>、<code>doScan</code>。手写版把它们缩到了 156 行——真正的 Spring 会长得多，因为它还要处理各种注解组合、BeanDefinition 的合并、扫描过滤器<code>TypeFilter</code>等。</p>
+
+    <p>一个真 Spring 会做、而我们没做的差别：真 Spring 用 ASM 直接读 <code>.class</code> 字节码里的注解信息，<strong>不必先把类加载进 JVM</strong>——这是为了启动快、也为了不去执行不该加载的类。手写版图省事，直接 <code>ClassUtil.scanPackage</code> 把类加载进来，再用反射读注解——效果一样，只是粗一些。</p>
+
+    <p>还有 <code>@ComponentScan</code> 这个注解本身——它是注解世界里的 <code>&lt;component-scan&gt;</code> 标签。这个系列的手写版还没做到它（只支持 XML 的 <code>component-scan</code>），等后面对照 <code>AnnotationConfigApplicationContext</code> 时会提到。</p>
+
+    <h2>九、几个常被问的问题</h2>
+
+    <p><strong><code>@Component</code> 和 <code>@Bean</code> 有什么区别？</strong><code>@Component</code> 贴在类头上，靠「扫包」找到它；<code>@Bean</code> 贴在方法上，靠「读配置类」得到它。前者是「我发现我自己」，后者是「我声明一个」。它们的产物一样，都是一张 <code>BeanDefinition</code>。这一篇只讲前者，后者要等 <code>@Configuration</code> 那一块。</p>
+
+    <p><strong>为什么只扫指定的包，不扫整个 classpath？</strong>因为扫包是有代价的：要把类加载进来、读注解。把无关的类全扫一遍，既慢，也可能把不该当 bean 的类扫进来。给一个「包名」范围，就是给扫描划边界。</p>
+
+    <p><strong>为什么我加了 <code>@Component</code> 却没扫到？</strong>最常见的原因是「包没覆盖到」：<code>base-package</code> 写的是 <code>com.example.service</code>，你的类在 <code>com.example.dao</code> 下，自然扫不到。另外类要是内部类、或者没加注解，也扫不到。</p>
+
+    <p><strong>为什么 <code>@Component</code> 要标 <code>@Retention(RUNTIME)</code>？</strong>因为扫描器是在<strong>运行时</strong>读它的。<code>Retention</code> 有三种：只保留在源码里（SOURCE）、只在编译后的字节码里（CLASS）、运行时也能读到（RUNTIME）。<code>@Component</code> 是 RUNTIME，所以 <code>clazz.getAnnotation(Component.class)</code> 才拿得到。</p>
+
+    <p><strong>一个类加了 <code>@Component</code>，就一定会被实例化吗？</strong>不一定。扫描只是给它造了一张图纸；什么时候真的造出对象，要看 <code>scope</code> 和 <code>lazyInit</code>——这一块是后面单例缓存和启动流程的事。</p>
+
+    <p><strong>同一个类可以既被 XML 声明又被注解扫到吗？</strong>可以——两条路各产一张图纸；beanName 相同的话，后注册的会覆盖先注册的。所以不要故意制造这种「两头都写」的情况。</p>
+
+    <p><strong>扫描器会不会把注解类自己扫进去？</strong>不会——扫描看的是「类头上有没有 <code>@Component</code>」，而 <code>@Component</code> 这个注解本身不在你的业务包里，也不是一个带 <code>@Component</code> 的类。</p>
+
+    <h2>十、这一篇的边界</h2>
+
+    <p>这一篇只讲了「扫描 <code>@Component</code> 及其派生注解 → 造图纸」。没有讲：类里的字段要不要看（<code>@Autowired</code> 是下一篇之后的第 11 篇的事，扫描器这里只是顺手把一个 Processor 的图纸放进库里）；没有讲 <code>@ComponentScan</code> 的 <code>includeFilters</code> / <code>excludeFilters</code>；也没有处理扫描出来的图纸之间可能有重名（后注册的会覆盖先注册的——在 <code>DefaultListableBeanFactory</code> 里那一行 <code>put</code> 就是全部）。</p>
+
+    <h2>十一、读完这一篇，你应该能回答</h2>
+
+    <ul>
+      <li><code>@Component</code>、<code>@Service</code>、<code>@Controller</code>、<code>@Repository</code> 之间是什么关系？</li>
+      <li><code>findCandidateComponents</code> 的输入是什么？输出是什么？</li>
+      <li>扫描器拿到的 <code>registry</code>，是从哪里来的？</li>
+      <li>扫描出来的 bean 名字怎么来的？</li>
+    </ul>
+
+    <p>如果这四个问题都能答上，这一篇就过关了。</p>
+
+    <h2>十二、再回头看一遍：图纸库里有哪几种图纸</h2>
+
+    <p>把前四篇串起来，此刻图纸库里的图纸可能有三种来源：</p>
+
+    <ul>
+      <li>XML 的 <code>&lt;bean&gt;</code> 读出来的——<code>XmlBeanDefinitionReader</code> 干的活；</li>
+      <li>注解 <code>@Component</code> 等扫出来的——<code>ClassPathBeanDefinitionScanner</code> 干的活；</li>
+      <li>扫描器顺手塞进去的那一个 <code>AutowiredAnnotationBeanPostProcessor</code>——名字写死，也是个 <code>BeanDefinition</code>。</li>
+    </ul>
+
+    <p>第三种特别值得看一眼：它说明「Spring 自己的组件」也是图纸、也是 bean。后面看到 <code>BeanPostProcessor</code>、<code>BeanFactoryPostProcessor</code> 这些「框架的零件」，都是这么被塞进图纸库的——<strong>框架自己，也是用它自己的那套机制长出来的</strong>。</p>
+
+    <h2>十三、为什么叫 Candidate（候选）</h2>
+
+    <p>方法名是 <code>findCandidateComponents</code>，返回的是「候选」。为什么不是「就是」？因为扫出来的这些类，还不是最终的 bean——它们只是候选：可能因为重名被后面覆盖，也可能在更完整的 Spring 里被过滤规则筛掉。叫 candidate，是提醒读代码的人：这一步只做「找」，「定」是别处的事。</p>
+
+    <p>再说一下那段代码里的 <code>candidateComponentTypes::contains</code>——这是 JDK 8 的方法引用写法。它等价于一个「判断器」：把包下的每个 Class 传进去，问一句「你在不在候选注解集合里」。用方法引用，比写一圈匿名类干净。</p>
+
+    <p>最后说一句 <code>@Scope</code> 的默认值。它的 <code>value()</code> 默认就是 <code>"singleton"</code>——所以就算你不写 <code>@Scope</code>，<code>resolveBeanScope</code> 也能拿到默认值。这层的含义是：<strong>不写作用域，就是单例</strong>。和 Spring 的默认行为一致。</p>
+
+    <h2>十四、动手试一下</h2>
+
+    <p>可以自己写个小实验：建一个包，放两个类——一个 <code>@Component</code> 什么都不带，一个 <code>@Service("foo")</code>。手写 <code>new ClassPathBeanDefinitionScanner(registry).doScan("你的包名")</code>，然后打印 <code>getBeanDefinitionNames()</code>。你会看到 <code>userService</code> 式的名字、<code>foo</code>，以及那条长串的 <code>internalAutowiredAnnotationProcessor</code>。</p>
+
+    <p>这个小实验能让你亲手确认三件事：注解怎么被找到、名字怎么来的、扫描器顺手还塞了什么。</p>
+
+    <h2>十五、这一篇在系列里的位置</h2>
+
+    <p>到第四篇为止，我们已经有了图纸的两个来源（XML 与注解）、图纸库、和保管处的门。「造对象」还没开始——<code>getBean</code> 的细节要到第 6 篇才讲。这也是为什么这几篇一直在强调「图纸」和「对象」是两回事：读 XML、扫注解、注册图纸——这些全都发生在「造对象」之前。</p>
+
+    <h2>十六、三句话记住这一篇</h2>
+
+    <ul>
+      <li><code>@Component</code> 是便签，扫描器才是读便签的人；</li>
+      <li>扫描 = 找候选（<code>findCandidateComponents</code>）+ 起名定 scope 注册（<code>doScan</code>）；</li>
+      <li>扫出来的图纸和 XML 读出来的图纸，落在同一张 <code>beanDefinitionMap</code>。</li>
+    </ul>
+
+    <h2>十七、读这一篇时，源码在哪</h2>
+
+    <p>手写版里这一篇的代码一共 156 行：<code>ClassPathScanningCandidateComponentProvider</code> 58 行，<code>ClassPathBeanDefinitionScanner</code> 98 行，加上 <code>Scope</code>、<code>Component</code> 这些极小的小文件。你若想把「扫描」读透，建议就着这三份文件从头到尾捋一遍——篇幅真的很小。</p>
+
+    <p>如果要去看真 Spring 的 <code>ClassPathBeanDefinitionScanner</code>，不要被它的长度吓到——它和我们这一版的主干是同一个：<code>doScan</code> 循环里 <code>findCandidateComponents</code>，然后决定 beanName，然后 <code>registerBeanDefinition</code>。差别在那些「过滤器」「作用域解析」「作用域代理」的细节上——以后你遇到它们，再回到这一篇的骨架上加。</p>
+
+    <p>一句话总结这一篇：<code>@Component</code> 让类自己声明「我是 bean」，<code>ClassPathBeanDefinitionScanner</code> 负责把它找出来、起个名字、定个 scope、变成图纸。</p>
+
+    <p>把这一篇缩成四个词：便签（<code>@Component</code>）、扫描（scanner）、图纸（<code>BeanDefinition</code>）——再加一个动作，注册。这四个词能连成一句话讲清，这一篇就过关了。合上这一篇之前，在脑子里再念一遍：便签、扫描、图纸、注册。下一篇进入「改图纸」的环节——也就是 <code>BeanFactoryPostProcessor</code> 那一篇。</p>
+
+    <h2>下一篇</h2>
+
+    <p>图纸有了两种来源：XML 和注解。接下来做的，是在任何 bean 出生之前，先给它一次「改图纸」的机会——下一篇：<code>BeanFactoryPostProcessor</code> 与占位符——在实例化之前改图纸。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
