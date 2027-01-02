@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>XML 怎么变成 BeanDefinition——XmlBeanDefinitionReader - 手写 Spring</title>
+  <meta name="description" content="XML 里的每一个 bean 标签，最后都被翻译成了一张 BeanDefinition：class 变成图纸上的类名，property 变成属性清单，ref 包成 BeanReference。XmlBeanDefinitionReader 做的，就是这个翻译。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261231b">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../index.html">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>XML 怎么变成 BeanDefinition——XmlBeanDefinitionReader</h1>
+    <div class="post-meta">手写 Spring · 第 3 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇有了一张图纸、一个图纸库、一个保管处——可图纸要人手写。</p>
+      <p>这一篇讲图纸从哪来：XML 里的每一个 <code>&lt;bean&gt;</code> 标签，最后都被翻译成一张 <code>BeanDefinition</code>，再被塞进 <code>BeanDefinitionRegistry</code>。做这个翻译的，叫 <code>XmlBeanDefinitionReader</code>。</p>
+    </div>
+
+    <h2>一、上一站：图纸还是手抄的</h2>
+
+    <p>上一篇结束的时候，我们有了三样东西：</p>
+
+    <ul>
+      <li>一张图纸 —— <code>BeanDefinition</code>；</li>
+      <li>一个图纸库 —— <code>BeanDefinitionRegistry</code>；</li>
+      <li>一个保管处 —— <code>BeanFactory</code>。</li>
+    </ul>
+
+    <p>但你要把一张图纸放进图纸库，还得自己写：</p>
+
+    <pre><code>factory.registerBeanDefinition("userService",
+        new BeanDefinition(UserService.class));</code></pre>
+
+    <p>真实项目里没有人这么写。真实项目里的 bean 是这么声明的：</p>
+
+    <pre><code>&lt;bean id="userService" class="com.example.UserService"&gt;
+    &lt;property name="userDao" ref="userDao"/&gt;
+    &lt;property name="name" value="hello"/&gt;
+&lt;/bean&gt;</code></pre>
+
+    <p>一行 XML，等于「一张图纸」。于是问题就来了：<strong>这段 XML 是怎么被读成 <code>BeanDefinition</code> 的？</strong>这一篇就是回答这个问题——对着 <code>XmlBeanDefinitionReader</code> 把这段翻译走一遍。</p>
+
+    <p>在 Spring 里，这段 XML 通常是被 <code>ClassPathXmlApplicationContext</code> 读进来的——不过那是后面 <code>refresh()</code> 那一篇的事。现在先把 <code>XmlBeanDefinitionReader</code> 当作入口，单独看它怎么把 XML 读成图纸。</p>
+
+    <p>先说一句这一篇最该带走的直觉：<strong>读 XML 的这一刻，没有任何一个 bean 被造出来</strong>。读图纸和造对象，是两件事——读的时候只是在登记「有这么一张图纸」，图纸上写着什么、依赖谁，都还只是纸上的字。</p>
+
+    <p>你可能会问：为什么要把「有哪些 bean、它们怎么配」写成 XML，而不是写在代码里？答案不复杂——这是一种<strong>声明式</strong>的写法：XML 只说「我要什么」，不说「怎么造」。同一份 XML 换一个环境可以原样使用；改一个属性，不用重新编译。这一层「声明」与「执行」的分离，正是下一篇「扫描注解」也要做的事——只是写法从 XML 换成了注解。</p>
+
+    <p>这一篇其实只用到五个以后会反复见到的名词：<code>Resource</code>（一份资源）、<code>Reader</code>（读取器）、<code>Document</code>（XML 树）、<code>BeanDefinition</code>（图纸）、<code>Registry</code>（图纸库）。再复杂的框架，拆到底也就是这样几个角色在互相传东西。</p>
+
+    <h2>二、Reader：负责「读」的那一层</h2>
+
+    <p>要读的是一个 XML 文件，但读之前得先能找到这个文件——它可能在 classpath 里，可能在磁盘上，也可能是一个 URL。所以先有两层帮手：</p>
+
+    <ul>
+      <li><strong><code>Resource</code> / <code>ResourceLoader</code></strong>：给一个 <code>location</code>（比如 <code>classpath:beans.xml</code>），返回一个能吐出 <code>InputStream</code> 的 <code>Resource</code>。手写实现里有 <code>ClassPathResource</code>、<code>FileSystemResource</code>、<code>UrlResource</code> 三种；</li>
+      <li><strong><code>BeanDefinitionReader</code></strong>：读图纸的接口。它管两件事——我要把图纸读进哪个 <code>BeanDefinitionRegistry</code>，以及从哪读。</li>
+    </ul>
+
+    <pre><code>public interface BeanDefinitionReader {
+
+    BeanDefinitionRegistry getRegistry();
+
+    ResourceLoader getResourceLoader();
+
+    void loadBeanDefinitions(Resource resource) throws BeansException;
+
+    void loadBeanDefinitions(String location) throws BeansException;
+}</code></pre>
+
+    <p><code>AbstractBeanDefinitionReader</code> 把这两个字段（<code>registry</code> 和 <code>resourceLoader</code>）存了下来，并实现了「按 location 找到资源」的那半边；剩下「把资源读成图纸」的那半边，交给子类。<code>XmlBeanDefinitionReader</code> 就是那个子类。</p>
+
+    <p>先看 <code>ResourceLoader</code> 的默认实现 <code>DefaultResourceLoader</code>：给它一个 <code>location</code>，它按前缀分三种情况——以 <code>classpath:</code> 开头，走 <code>ClassPathResource</code>（从 classpath 里找）；否则试着当成 URL（<code>UrlResource</code>）；还不行，就当系统文件（<code>FileSystemResource</code>）。不管哪种，最后都只做一件事：<code>getInputStream()</code> 吐出一个 <code>InputStream</code>。</p>
+
+    <p>这一层为什么值得单独抽出来？因为「读的东西」不只是 XML 文件——它还可以是类路径里的资源、一个 URL、一个文件。把「找资源」和「读图纸」分开，读图纸的逻辑就不必关心资源从哪儿来。</p>
+
+    <p>顺便说一句，为什么 <code>loadBeanDefinitions</code> 有两个重载：一个收 <code>String location</code>，一个收 <code>Resource</code>？因为「按路径找资源」只是找资源的一种方式。如果你手上已经有一个 <code>Resource</code>（比如从别处传进来），可以直接调 <code>loadBeanDefinitions(Resource)</code>，不必再「按路径找一遍」。两个重载，一条链——一层层把「找资源」这件事收口。</p>
+
+    <p>这一篇会出现一堆新名字：<code>Resource</code>、<code>ResourceLoader</code>、<code>BeanDefinitionReader</code>、<code>AbstractBeanDefinitionReader</code>、<code>XmlBeanDefinitionReader</code>、<code>PropertyValue</code>、<code>BeanReference</code>……别慌。它们每个只做一件小事：找资源、开流、读标签、装属性、记引用。没有哪个是「既要又要」的大家伙。</p>
+
+    <h2>三、从 location 到 InputStream：一条链</h2>
+
+    <p>先把入口串起来看，三个方法一条链：</p>
+
+    <pre><code>public void loadBeanDefinitions(String location) throws BeansException {
+    Resource resource = getResourceLoader().getResource(location);
+    loadBeanDefinitions(resource);
+}
+
+public void loadBeanDefinitions(Resource resource) throws BeansException {
+    try {
+        InputStream inputStream = resource.getInputStream();
+        try {
+            doLoadBeanDefinitions(inputStream);
+        } finally {
+            inputStream.close();
+        }
+    } catch (IOException e) {
+        throw new BeansException("xml文件解析出错，路径为：" + resource, e);
+    }
+}</code></pre>
+
+    <p>整条链只回答一句话：「给一个 location，我就能拿到一份 InputStream」。后面的一切，都是在这个 InputStream 上做文章。</p>
+
+    <p>注意这一层只做「找文件、开流、关流」——真正解析 XML 的是 <code>doLoadBeanDefinitions</code>。它拿到流之后，做三件事：</p>
+
+    <p>留意一下那句 <code>finally { inputStream.close(); }</code>：不管解析成功还是失败，这个流都要关。这类「打开一个资源就必须记得关」的活儿，写成 <code>try-finally</code> 是那个年代的标准写法。</p>
+
+    <pre><code>protected void doLoadBeanDefinitions(InputStream inputStream) throws DocumentException {
+    SAXReader reader = new SAXReader();
+    Document document = reader.read(inputStream);
+    Element root = document.getRootElement();
+
+    loadFromXml(root);      // 1. 解析 &lt;bean&gt; 标签
+    // 2. 若有 &lt;component-scan&gt;，按包扫描（下一篇讲）
+}</code></pre>
+
+    <p>这里用 <code>dom4j</code> 的 <code>SAXReader</code> 把 XML 读成一棵 <code>Document</code> 树，拿到根节点 <code>root</code>。往下的代码就都是在树上「摘」东西——这不是什么高深的技术，重点是看它把摘下来的东西放到哪儿去了。</p>
+
+    <p>还有一个可以留意的点：<code>doLoadBeanDefinitions</code> 里其实处理了两条路——先 <code>loadFromXml(root)</code> 读显式写的 <code>&lt;bean&gt;</code> 标签；再看有没有 <code>&lt;component-scan&gt;</code>。两条路最后都往同一个 <code>BeanDefinitionRegistry</code> 里注册。</p>
+
+    <h2>四、一个 &lt;bean&gt; 标签变成一张图纸的六步</h2>
+
+    <p>以开头那段 XML 为例（<code>userService</code> 那张）。<code>loadFromXml(root)</code> 对每个 <code>&lt;bean&gt;</code> 子元素，按这个顺序办事：</p>
+
+    <p><strong>第 1 步：把属性全摘下来。</strong> <code>id</code>、<code>name</code>、<code>class</code>、<code>init-method</code>、<code>destroy-method</code>、<code>scope</code>、<code>lazy-init</code>……每个 XML 属性，对应图纸上的一个字段。</p>
+
+    <p><strong>第 2 步：<code>Class.forName</code>。</strong> XML 里写的是字符串 <code>com.example.UserService</code>，反射一下，拿到 <code>Class&lt;?&gt;</code> 对象。<code>BeanDefinition</code> 的 <code>beanClass</code> 只认 <code>Class</code>，不认字符串。</p>
+
+    <p><strong>第 3 步：确定 beanName。</strong> 策略是：<code>id</code> 优先于 <code>name</code>；两个都没有，就拿类名首字母小写（<code>UserService</code> → <code>userService</code>）当名字。</p>
+
+    <p>这三条命名规则也是 Spring 沿用的：<code>id</code> 是给人写配置的正式名字，<code>name</code> 是备用的别名，都没有时就按类名来——没必要逼着人非得起一个名字。</p>
+
+    <p><strong>第 4 步：造图纸、填字段。</strong> <code>new BeanDefinition(clazz)</code>，然后把第 1 步摘下来的 init / destroy / scope / lazyInit 逐个 <code>set</code> 进去。</p>
+
+    <p>一句细节：<code>scope</code> 在 XML 里写的是字符串 <code>"singleton"</code> 或 <code>"prototype"</code>，直接 <code>setScope(beanScope)</code> 交给 <code>BeanDefinition</code>——它内部会顺手把 <code>singleton</code> / <code>prototype</code> 两个布尔标记也设上。这是上一篇看过的小设计，在这里派上了用场。</p>
+
+    <p>把这些 XML 属性对应到图纸字段上，就是一张表——值得截图保存：</p>
+
+    <table>
+      <thead>
+        <tr><th>XML 里的写法</th><th>落到 BeanDefinition 的哪里</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>id</code> / <code>name</code></td><td>注册时的 beanName（不进 BeanDefinition）</td></tr>
+        <tr><td><code>class</code></td><td><code>beanClass</code></td></tr>
+        <tr><td><code>scope</code></td><td><code>scope</code>（同时设 <code>singleton</code> / <code>prototype</code> 标记）</td></tr>
+        <tr><td><code>lazy-init</code></td><td><code>lazyInit</code></td></tr>
+        <tr><td><code>init-method</code></td><td><code>initMethodName</code></td></tr>
+        <tr><td><code>destroy-method</code></td><td><code>destroyMethodName</code></td></tr>
+        <tr><td><code>property name / value</code></td><td><code>propertyValues</code>（字符串值）</td></tr>
+        <tr><td><code>property name / ref</code></td><td><code>propertyValues</code>（<code>BeanReference</code>）</td></tr>
+      </tbody>
+    </table>
+
+    <p>这张表其实就是「XML 语法」和「图纸字段」之间的字典。以后读任何一份 beans.xml，你都能在脑子里把它翻译成 <code>BeanDefinition</code> 长什么样。</p>
+
+    <p>留意表格第一行：<code>id</code> / <code>name</code> 并没有落到 <code>BeanDefinition</code> 上——名字是图纸库这张表的 key，不是图纸的一部分。图纸本身可以没有名字，但一旦存进图纸库，就得给它一个名字。</p>
+
+    <p><strong>第 5 步：解析 <code>&lt;property&gt;</code>。</strong> 每个子元素 <code>&lt;property name="userDao" ref="userDao"/&gt;</code>，被读成一个 <code>PropertyValue</code>，塞进 <code>beanDefinition.getPropertyValues()</code>。具体见下一节。</p>
+
+    <p><strong>第 6 步：注册。</strong> <code>getRegistry().registerBeanDefinition(beanName, beanDefinition)</code> —— 把图纸放进图纸库。在这之前还会检查一遍：<code>containsBeanDefinition(beanName)</code>，重名就抛异常，因为「图纸上同名，谁也说不清要用哪一张」。</p>
+
+    <p>这个判重很小，但很关键：同一张图纸表里，一个名字只能有一张图纸——否则 <code>getBean</code> 时该用哪张？这个「不允许重名」的检查，在几十行的读取器里就已经在了。</p>
+
+    <p>把这几步连起来，就是 <code>loadFromXml</code> 里那段循环：</p>
+
+    <pre><code>for (Element bean : root.elements("bean")) {
+    String beanId = bean.attributeValue("id");
+    String beanName = bean.attributeValue("name");
+    String className = bean.attributeValue("class");
+
+    Class&lt;?&gt; clazz = Class.forName(className);
+
+    beanName = StrUtil.isNotEmpty(beanId) ? beanId : beanName;
+    if (StrUtil.isEmpty(beanName)) {
+        beanName = StrUtil.lowerFirst(clazz.getSimpleName());
+    }
+
+    BeanDefinition bd = new BeanDefinition(clazz);
+    bd.setScope(bean.attributeValue("scope"));
+    bd.setLazyInit(BooleanUtil.toBoolean(bean.attributeValue("lazyInit")));
+    // ... 再 set init / destroy，再处理 property
+    getRegistry().registerBeanDefinition(beanName, bd);
+}</code></pre>
+
+    <p>这段代码没有任何「设计技巧」：读属性、反射、拼对象、注册。它的全部价值，是把「人写的 XML」变成「机器能用的数据结构」。</p>
+
+    <p>把开头的 XML 补全成两份图纸，看一遍完整效果：</p>
+
+    <pre><code>&lt;bean id="userDao" class="com.example.UserDao"/&gt;
+
+&lt;bean id="userService" class="com.example.UserService"&gt;
+    &lt;property name="userDao" ref="userDao"/&gt;
+&lt;/bean&gt;</code></pre>
+
+    <p>读完之后，图纸库里应该有两张图纸：</p>
+
+    <ul>
+      <li><code>userDao</code> → <code>BeanDefinition(beanClass=UserDao.class)</code>，没有属性；</li>
+      <li><code>userService</code> → <code>BeanDefinition(beanClass=UserService.class)</code>，<code>propertyValues</code> 里有一条 <code>PropertyValue(name="userDao", value=BeanReference("userDao"))</code>。</li>
+    </ul>
+
+    <p>到此为止，「知道有哪些 bean」已经完成，「知道依赖谁」也已经记下。就差最后一步——真正把它造出来（那是后面的事）。</p>
+
+    <h2>五、ref 为什么要包成 BeanReference</h2>
+
+    <p>第 5 步里有个细节是关键：<code>&lt;property&gt;</code> 有两种写法——</p>
+
+    <pre><code>&lt;property name="name" value="hello"/&gt;      &lt;!-- 一个普通的值 --&gt;
+&lt;property name="userDao" ref="userDao"/&gt;    &lt;!-- 引用另一个 bean --&gt;</code></pre>
+
+    <p>value 好办：字符串就是字符串。ref 就不行了——此刻 <code>userDao</code> 这个 bean <strong>还没被造出来</strong>（甚至 XML 里它可能写在后面），不能把一个对象塞进去。</p>
+
+    <p>所以 <code>ref</code> 被包成了一个 <code>BeanReference</code>——它只记着「我被引用的那个 bean 叫什么名字」。等将来真正填充属性时，再拿这个名字去图纸库/容器里把对象要出来。</p>
+
+    <pre><code>Object value = propertyValueAttribute;              // value：原样字符串
+if (StrUtil.isNotEmpty(propertyRefAttribute)) {
+    value = new BeanReference(propertyRefAttribute); // ref：包成「一个引用」
+}
+PropertyValue propertyValue = new PropertyValue(propertyNameAttribute, value);
+beanDefinition.getPropertyValues().addPropertyValue(propertyValue);</code></pre>
+
+    <p>这一步的判断，正说明了读图纸和用图纸是分开的两件事：读的时候只记下「这里要引用谁」，真正去拿对象，是后面「属性填充」那一篇的事。</p>
+
+    <p>再看 <code>PropertyValue</code> 本身——它的字段很朴素：<code>name</code> 加 <code>value</code>。<code>name</code> 是属性名（比如 <code>userDao</code>），<code>value</code> 是值（字符串，或者一个 <code>BeanReference</code>）。多个 <code>PropertyValue</code> 放进一个列表，叫 <code>PropertyValues</code>，挂在 <code>BeanDefinition</code> 上——就是上一篇看到的那个 <code>propertyValues</code> 字段。</p>
+
+    <p>换个角度想：如果 <code>ref</code> 当时就去容器里把对象要出来，会怎样？第一，那个 bean 可能还没解析到（XML 是按顺序读的）；第二，就算解析到了，对象也还没造出来（此刻只读图纸，没造对象）；第三，将来那个 bean 换了实现、换了作用域，这里拿到的就过期了。把「引用」留成一句话（<code>BeanReference</code>），等造对象的时候再兑现——这才是稳妥的做法。</p>
+
+    <p>读到这里，可以先停下来，把「读图纸」和「造对象」这两件事在心里分清楚：这一篇从头到尾，没有造过一个 bean。</p>
+
+    <h2>六、顺手：component-scan 也在这里</h2>
+
+    <p>顺带说一句：到这里为止，图纸库里会有一张张「说明书」，但还没有任何一个对象被 new 出来——它们要等到 getBean 的那一刻，才会真的诞生。</p>
+
+    <p><code>doLoadBeanDefinitions</code> 里除了 <code>loadFromXml</code>，还看了一眼根节点上有没有 <code>&lt;component-scan base-package="..."/&gt;</code> 标签。有，就交给 <code>ClassPathBeanDefinitionScanner</code> 去按包扫描——把带 <code>@Component</code>（及其衍生注解）的类，也做成一张张 <code>BeanDefinition</code>，注册进同一个图纸库。</p>
+
+    <p>也就是说，<strong>XML 声明的 bean 和注解扫描出来的 bean，最后汇进的是同一张图纸表</strong>。两条路，一个终点。扫描器的细节是下一篇的事。顺带一句：<code>base-package</code> 可以写多个包（逗号分隔），<code>doScan</code> 会一次全部扫完。</p>
+
+    <p>细想一下这个安排：XML 里既可以是 <code>&lt;bean&gt;</code>（显式声明），也可以是 <code>&lt;component-scan&gt;</code>（让框架自己去扫）。两条路的产物是同一样东西——<code>BeanDefinition</code>；两条路最后也写进同一个 <code>BeanDefinitionRegistry</code>。这意味着后面 getBean、依赖注入、生命周期这些环节，完全不需要知道这张图纸是「手写的」还是「扫出来的」。把「图纸」抽象出来，好处就体现在这里。</p>
+
+    <h2>七、把它用起来：给图纸库灌一份 XML</h2>
+
+    <pre><code>DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+
+XmlBeanDefinitionReader reader =
+        new XmlBeanDefinitionReader(factory, new DefaultResourceLoader());
+reader.loadBeanDefinitions("classpath:beans.xml");
+
+UserService service = (UserService) factory.getBean("userService");</code></pre>
+
+    <p>就是这四行：先有图纸库，再造一个 reader（它需要一个 registry 和一个 resourceLoader），然后读一份 XML，最后 getBean。读完之后翻一下 <code>getBeanDefinitionNames()</code>——<code>userService</code>、<code>userDao</code> 应该都在里面了。</p>
+
+    <p>再强调一次：读完这份 XML 之后，图纸库里多了两张图纸，但<strong>还没有任何一个 bean 被创建</strong>。<code>getBean</code> 的那一刻，才有可能开始造对象。</p>
+
+    <p>一个很自然的问题是：为什么解析 XML 的代码不直接写在 <code>DefaultListableBeanFactory</code> 里？因为那样它就得「既会造对象，又会读 XML」。现在的分法是：<code>DefaultListableBeanFactory</code> 只关心「拿着图纸造对象」，<code>XmlBeanDefinitionReader</code> 只关心「把 XML 变成图纸」。下一篇要讲的注解扫描，是又一个「把注解变成图纸」的 reader——它和 XML 的 reader 互不认识，但都能把图纸注册进同一张表。</p>
+
+    <h2>八、一个小图：读图纸这条路</h2>
+
+    <figure>
+      <svg viewBox="0 0 880 260" role="img" aria-label="XmlBeanDefinitionReader 的读取路径">
+        <defs>
+          <marker id="x3a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+        <text x="20" y="26" font-size="13" fill="#2c3e50">XML → BeanDefinition → 图纸库</text>
+
+        <rect x="20" y="60" width="150" height="56" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="95" y="84" text-anchor="middle" font-size="12" fill="#2c3e50">location</text>
+        <text x="95" y="102" text-anchor="middle" font-size="11" fill="#7f8c8d">classpath:beans.xml</text>
+
+        <path d="M170,88 L226,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#x3a)"/>
+
+        <rect x="230" y="60" width="170" height="56" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="315" y="84" text-anchor="middle" font-size="12" fill="#2c3e50">Resource / InputStream</text>
+        <text x="315" y="102" text-anchor="middle" font-size="11" fill="#7f8c8d">ResourceLoader 给</text>
+
+        <path d="M400,88 L456,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#x3a)"/>
+
+        <rect x="460" y="60" width="170" height="56" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="545" y="84" text-anchor="middle" font-size="12" fill="#2c3e50">doLoadBeanDefinitions</text>
+        <text x="545" y="102" text-anchor="middle" font-size="11" fill="#7f8c8d">dom4j 读成 Document</text>
+
+        <path d="M630,88 L686,88" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#x3a)"/>
+
+        <rect x="690" y="60" width="170" height="56" rx="8" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="775" y="84" text-anchor="middle" font-size="12" fill="#8a5a5a">BeanDefinition</text>
+        <text x="775" y="102" text-anchor="middle" font-size="11" fill="#b06a6a">beanClass + 属性</text>
+
+        <path d="M775,116 L775,170 L545,170 L545,206" stroke="#9aa4b2" stroke-width="1.5" fill="none" marker-end="url(#x3a)"/>
+
+        <rect x="460" y="210" width="170" height="36" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="545" y="233" text-anchor="middle" font-size="12" fill="#2c3e50">BeanDefinitionRegistry</text>
+
+        <text x="230" y="230" font-size="11" fill="#7f8c8d">注册：registerBeanDefinition(beanName, definition)</text>
+      </svg>
+      <figcaption>一个 location 一路走到一张 BeanDefinition，最后落进图纸库</figcaption>
+    </figure>
+
+    <h2>九、为什么「读」要单独做成一个 reader</h2>
+
+    <p>站在这里退后一步看：Spring 为什么要把「读 XML」做成一个独立的 reader，而不是把解析代码写进 <code>BeanFactory</code> 里？</p>
+
+    <p>答案是：<strong>「怎么描述一个 bean」和「怎么把 bean 造出来」，是两个变化方向完全不同的东西</strong>。</p>
+
+    <p>描述的方式会变：昨天是 XML，今天是注解，明天可能是别的配置中心。把「读描述」做成 reader，换一种描述只写一个新 reader，<code>BeanFactory</code> 一行都不用动；反过来，<code>BeanFactory</code> 内部怎么造对象、怎么处理依赖，也和描述用的是 XML 还是注解毫无关系。</p>
+
+    <p>这也是「面向接口」三个字在 Spring 里第一次真正落地的地方：<code>BeanDefinitionReader</code> 是接口，<code>XmlBeanDefinitionReader</code> 是它的一个实现。下一篇的 <code>ClassPathBeanDefinitionScanner</code> 虽然叫 scanner，做的还是同一件事——把「另一种写法」翻译成 <code>BeanDefinition</code>。</p>
+
+    <h2>十、真 Spring 里也是这些名字</h2>
+
+    <p><code>XmlBeanDefinitionReader</code>、<code>BeanDefinitionReader</code>、<code>AbstractBeanDefinitionReader</code>、<code>BeanDefinitionRegistry</code>、<code>BeanReference</code>、<code>PropertyValue</code>——这些名字在真 Spring 里都能找到。差别只在细致程度：真 Spring 的 XML 解析会被拆成 <code>BeanDefinitionDocumentReader</code> 和 <code>BeanDefinitionParserDelegate</code>，还要处理命名空间、自定义标签；我们这里用 dom4j 直接摘标签，够用就行。</p>
+
+    <p>所以读真 Spring 的 <code>XmlBeanDefinitionReader</code> 时，不要被那一大片 <code>registerBeanDefinition</code> 的调用链吓到——骨架就是上面那六步：读属性 → 反射拿 Class → 定 beanName → 造 BeanDefinition → 填 property → 注册。</p>
+
+    <p>再提一句 <code>dom4j</code>：读源码时不必纠结「为什么选它」——XML 解析只是个工具，<code>SAXReader</code> 把文件读成一棵树，后面全是 <code>root.elements("bean")</code> 这样的摘标签操作。换成任何能拿到同样树的库，这段逻辑都不变。</p>
+
+    <h2>十一、几个常被问的问题</h2>
+
+    <p><strong>为什么 XML 解析要用 dom4j？</strong>因为它好用来「摘标签」：<code>root.elements("bean")</code>、<code>bean.attributeValue("id")</code>、<code>bean.elements("property")</code>。换成别的 XML 库，这段逻辑也一样——选的不是技术的关键，能读出同样的树就行。</p>
+
+    <p><strong>为什么必须先 Class.forName？</strong>因为 <code>BeanDefinition</code> 的 <code>beanClass</code> 是 <code>Class&lt;?&gt;</code>，不是字符串。XML 给的世界里是文本，容器要的世界里是类型，这一步是这两种世界之间的桥。</p>
+
+    <p><strong>XML 里类名写错了会怎样？</strong><code>Class.forName</code> 会抛 <code>ClassNotFoundException</code>，读取器把它包成 <code>BeansException</code>（「Cannot find class」）向上抛——启动时就报错，不会等到 getBean 时才发现。</p>
+
+    <p><strong>id 和 name 都写了，用哪个？</strong>用 id。id 是正式名字，name 是备用的别名——就像一个人有身份证号也有小名，登记以身份证为准。</p>
+
+    <h2>十二、这一篇的边界</h2>
+
+    <p>这一篇只讲了「XML 里的 bean 标签怎么变成图纸」。没讲 <code>&lt;component-scan&gt;</code> 的扫描细节（下一篇）、没讲 <code>&lt;property&gt;</code> 里的 <code>BeanReference</code> 何时被换成真对象（第 8 篇属性填充）、也没讲构造器注入（<code>&lt;constructor-arg&gt;</code>）。另外 XML 的校验、命名空间，都被简化掉了；<code>&lt;constructor-arg&gt;</code> 这类标签手写版也没做——所以构造器带参数的 bean，在这里只能靠无参构造。这些是「简化版」和真 Spring 的差距，知道就好。</p>
+
+    <h2>十三、读完这一篇，你应该能回答</h2>
+
+    <ul>
+      <li>XML 里一个 <code>&lt;bean&gt;</code> 标签，变成 <code>BeanDefinition</code> 大概分哪几步？</li>
+      <li><code>ref</code> 为什么不直接塞对象，而要包成 <code>BeanReference</code>？</li>
+      <li>beanName 的取名规则是什么？为什么同一个名字不能注册两次？</li>
+    </ul>
+
+    <p>如果这三个问题都能脱口而出，这一篇就过关了。</p>
+
+    <p>一句话收尾：<code>location</code> → <code>Resource</code> → <code>Document</code> → 逐个 <code>&lt;bean&gt;</code> → <code>BeanDefinition</code> → <code>BeanDefinitionRegistry</code>。五步，一张图纸。</p>
+
+    <p>再补一个「动手」：在你的 classpath 里放一个小 <code>beans.xml</code>，写两个 <code>&lt;bean&gt;</code>，用这一篇的四行代码去读，然后打印 <code>getBeanDefinitionNames()</code> 和 <code>getBeanDefinition("userService").getPropertyValues()</code>。亲手看到那一张图纸，比记十遍名词有用。</p>
+
+    <h2>十四、给第一次读这一切的人</h2>
+
+    <p>如果你是第一次看 Spring 源码，这一篇的代码量可能已经比想象中多。建议的读法是：不要从 <code>XmlBeanDefinitionReader</code> 的第一行开始逐行读——里面满满的 <code>try</code>/<code>catch</code> 和资源处理，会很快把人劝退。先找 <code>doLoadBeanDefinitions</code>，先找 <code>loadFromXml</code>，先看它怎么把 <code>&lt;bean&gt;</code> 变成 <code>BeanDefinition</code>；骨架看清了，再回头补细枝末节。</p>
+
+    <p>这也是这个系列写每一篇的顺序：先给骨架，再补细节，最后标边界。按这个顺序读，就不会被细节淹掉。</p>
+
+    <p>所以别被 <code>XmlBeanDefinitionReader</code> 这一串名字吓住——它的内核，就是一篇「把标签读成字段」的翻译练习。你把上面那张 XML ↔ BeanDefinition 的对照表看熟，这一篇就再没有新的东西了。</p>
+
+    <h2>十五、三个最容易卡住的地方</h2>
+
+    <p><strong>「为什么要 AbstractBeanDefinitionReader？直接写 XmlBeanDefinitionReader 不行吗？」</strong>因为这个「读图纸」的套路将来不只给 XML 用。把公共部分（持有 registry、按 location 找资源）抽到抽象类里，XML 的 reader 只需要写「怎么把流里的内容变成图纸」。下一篇的注解扫描虽然不继承它，但思路是同一个：把「来源」和「产物」分开。</p>
+
+    <p><strong>「为什么读完 XML 之后 getBean 拿不到对象？」</strong>因为到这一篇结束，我们还没有写「怎么造对象」——<code>getBean</code> 真正去创建 bean 的细节，是第 6 篇之后才展开的。这一篇只是把图纸准备好了。</p>
+
+    <p><strong>「为什么 <code>ref</code> 不直接写对象、偏要包一层？」</strong>因为此刻那个对象根本还不存在。读图纸，只是在登记「将来要这样一个东西」。</p>
+
+    <h2>下一篇</h2>
+
+    <p>XML 这条路走通了。可是真实项目里越来越多的是注解：一个 <code>@Component</code>，一个 <code>@Service</code>，凭什么也能变成 bean？下一篇：<code>@Component</code> 是怎么被扫出来的——ClassPathBeanDefinitionScanner。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
