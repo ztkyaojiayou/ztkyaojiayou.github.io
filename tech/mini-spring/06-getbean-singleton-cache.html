@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>getBean 的入口——为什么第一步不是创建，而是先查缓存？ - 手写 Spring</title>
+  <meta name="description" content="getBean 的第一站不是创建对象，而是查缓存。三个 map：一级放成品，二级放半成品，三级放能造半成品的工厂。这一篇从 getBean 的第一行开始，把「先问有没有，再问造不造」走一遍。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261231b">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../index.html">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>getBean 的入口——为什么第一步不是创建，而是先查缓存？</h1>
+    <div class="post-meta">手写 Spring · 第 6 篇</div>
+
+    <div class="takeaway">
+      <p><code>getBean</code> 的第一站不是「造对象」，而是「查缓存」。</p>
+      <p>三个 map：<strong>一级放成品，二级放半成品，三级放能造半成品的工厂</strong>。这一篇从 <code>getBean</code> 的第一行开始，把「先问有没有，再问造不造」走一遍。</p>
+    </div>
+
+    <h2>一、到哪了：图纸齐了，改完了，终于轮到 getBean</h2>
+
+    <p>把前五篇连起来：图纸从 XML 和注解两个方向来（第 3、4 篇），中间被 <code>BeanFactoryPostProcessor</code> 改了一遍（第 5 篇）。图纸就位，改也改好了——现在终于可以 <code>getBean</code> 了。</p>
+
+    <p>上一篇的 <code>refresh()</code> 里，第 7 步 <code>finishBeanFactoryInitialization</code> 会「提前实例化所有单例」——它挨个调 <code>getBean</code>，把该造的 bean 都造出来。而平时业务代码里写 <code>ctx.getBean("userService")</code>，也是走同一条路。</p>
+
+    <p>所以这一篇就从 <code>getBean</code> 的第一行看起。你可能会以为：拿到名字，就该去找图纸、去反射造对象了吧？——不是。</p>
+
+    <h2>二、getBean 的第一行：先查缓存</h2>
+
+    <p>看 <code>AbstractBeanFactory.getBean(String)</code> 的实现：</p>
+
+    <pre><code>@Override
+public Object getBean(String beanName) throws BeansException {
+    // 1. 先直接去 bean 工厂/容器中获取该 bean 对象，
+    //    这里就会试图从三级缓存中依次获取！
+    Object sharedInstance = getSingleton(beanName);
+    if (ObjectUtils.isNotEmpty(sharedInstance)) {
+        return getObjectForBeanInstance(sharedInstance, beanName);
+    }
+
+    // 2. 若没有，则通过反射生成对象，同时注册进容器
+    BeanDefinition beanDefinition = this.getBeanDefinition(beanName);
+    Object bean = createBean(beanName, beanDefinition);
+    return getObjectForBeanInstance(bean, beanName);
+}</code></pre>
+
+    <p>第一行是 <code>getSingleton(beanName)</code>——<strong>去缓存里看有没有造好的</strong>。有，就直接返回；没有，才轮到那两行：拿图纸（<code>getBeanDefinition</code>）→ 造对象（<code>createBean</code>）。</p>
+
+    <p>为什么第一件事是查缓存，而不是直接造？回到第 1 篇那个 <code>a == b</code> 为 <code>false</code> 的例子：如果每次 <code>getBean</code> 都调 <code>createBean</code>，那么同一个 bean 名取两次就是两个不同对象——所谓「单例」就不成立了。要保证「同一个名字、拿到的始终是同一个对象」，就必须在造过一次之后把它存起来，下次先看这里有没有。</p>
+
+    <p>一句话：<strong>先问「有没有」，再问「造不造」</strong>。这也是「单例」这两个字的实现方式——不是靠 <code>static</code>，而是靠一张缓存表的约定。</p>
+
+    <p>顺带说清 <code>getBean</code> 的几个重载。第 2 篇的 <code>BeanFactory</code> 接口里有三个：<code>getBean(String)</code>、<code>getBean(String, Class)</code>、<code>getBean(Class)</code>。前两个最终都落到 <code>getBean(String)</code> 这一条主线上（手写版里 <code>getBean(name, type)</code> 直接把 type 参数丢了，代码注释里也写了「<code>todo 待完善</code>」）；按类型取的那一个（<code>getBean(Class)</code>）则是先在图纸里按类型找到唯一的 beanName，再调 <code>getBean(name)</code>。所以看懂了 <code>getBean(String)</code>，三个重载就都懂了。</p>
+
+    <h2>三、三个 map：一级、二级、三级缓存</h2>
+
+    <p><code>getSingleton</code> 在 <code>DefaultSingletonBeanRegistry</code> 这个父类里。它手里有三张 map：</p>
+
+    <pre><code>// 一级缓存：成品——造好的单例对象，就是常说的「ioc 容器」
+private Map&lt;String, Object&gt; singletonObjects = new HashMap&lt;&gt;();
+
+// 二级缓存：半成品——提前暴露的对象（可能是代理对象，也可能是原对象）
+protected Map&lt;String, Object&gt; earlySingletonObjects = new HashMap&lt;&gt;();
+
+// 三级缓存：能造半成品的工厂
+private Map&lt;String, ObjectFactory&lt;?&gt;&gt; singletonFactories = new HashMap&lt;&gt;();</code></pre>
+
+    <p>三张表，各放什么：</p>
+
+    <table>
+      <thead>
+        <tr><th>级别</th><th>变量名</th><th>放的是什么</th><th>什么时候用</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>一级</td>
+          <td><code>singletonObjects</code></td>
+          <td>造好的单例成品</td>
+          <td>每次 getBean 最先查它</td>
+        </tr>
+        <tr>
+          <td>二级</td>
+          <td><code>earlySingletonObjects</code></td>
+          <td>「提前暴露」的、还没完全造好的对象</td>
+          <td>一级没有、且该 bean 正在创建中</td>
+        </tr>
+        <tr>
+          <td>三级</td>
+          <td><code>singletonFactories</code></td>
+          <td>一个 <code>ObjectFactory</code>——能造出「半成品」的工厂</td>
+          <td>二级也没有、且允许提前引用</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>这一篇先把一级缓存讲透——它是最常用的那一张。二、三级缓存是给「循环依赖」准备的，第 10 篇会专门讲。</p>
+
+    <p>除此之外，<code>DefaultSingletonBeanRegistry</code> 里还有两样东西值得知道：</p>
+
+    <ul>
+      <li><code>singletonsCurrentlyInCreation</code>：一个 <code>Set</code>，记「此刻正在创建中的 bean」；</li>
+      <li><code>disposableBeans</code>：<code>Map&lt;String, DisposableBean&gt;</code>，记「有销毁方法的 bean」，第 15 篇讲关闭时会用到。</li>
+    </ul>
+
+    <p>看这两个字段的名字就知道，这个类管的是「单例的登记与注销」——不是「怎么造」。</p>
+
+    <p>有一个继承关系值得画一下：<code>AbstractBeanFactory</code> 是「<code>extends DefaultSingletonBeanRegistry</code>」的。也就是说，这三张 map 不在 <code>AbstractBeanFactory</code> 自己身上，而在它的父类 <code>DefaultSingletonBeanRegistry</code> 里。为什么这么分？因为「单例怎么存」和「bean 怎么造」是两件独立的事：前者就是一个 Map 的事，后者才是 <code>createBean</code> 那一整套。拆成父类，谁都可以单独来用这份「单例登记表」。</p>
+
+    <p>还有一条入口也值得知道：<code>refresh()</code> 的最后一步 <code>finishBeanFactoryInitialization</code> 会调 <code>preInstantiateSingletons()</code>——它遍历图纸库，把所有「<code>singleton</code> 且非 <code>lazyInit</code>」的 bean 挨个 <code>getBean(beanName)</code> 一遍。这就是「容器启动时把所有单例都造好」的那件事。它用的，也是同一个 <code>getBean</code> 入口——没有什么旁门。</p>
+
+    <h2>四、getSingleton 的完整流程</h2>
+
+    <p>把 <code>getSingleton(beanName, allowEarlyReference)</code> 摊开看，就是三层查找：</p>
+
+    <pre><code>public Object getSingleton(String beanName, boolean allowEarlyReference) {
+    // 1. 标记一下：这个 bean 正在创建
+    beforeSingletonCreation(beanName);
+
+    // 2. 先查一级缓存
+    Object singletonObject = singletonObjects.get(beanName);
+
+    // 3. 一级为空，且这个 bean 正在创建中 —— 说明可能正处在循环依赖里
+    if (ObjectUtil.isEmpty(singletonObject) && isSingletonCurrentlyInCreation(beanName)) {
+        singletonObject = earlySingletonObjects.get(beanName);        // 查二级
+        if (ObjectUtil.isEmpty(singletonObject) && allowEarlyReference) {
+            ObjectFactory&lt;?&gt; singletonFactory = singletonFactories.get(beanName);  // 查三级
+            if (ObjectUtil.isNotEmpty(singletonFactory)) {
+                singletonObject = singletonFactory.getObject();
+                earlySingletonObjects.put(beanName, singletonObject);
+                singletonFactories.remove(beanName);
+            }
+        }
+    }
+
+    // 4. 标记它创建结束
+    afterSingletonCreation(beanName);
+
+    // 注意：可能为空！为空就说明要 createBean 了
+    return singletonObject;
+}</code></pre>
+
+    <p>读这段代码要抓四个字：「<strong>可能为空</strong>」。拿到了，就返回；拿不到（返回 null），<code>getBean</code> 才会往下去 <code>createBean</code>。缓存这一趟，本质上是在回答「之前有没有人把这个 bean 造好了」。</p>
+
+    <p>还有两个签名上的细节。其一，<code>getSingleton(beanName)</code> 只是个一层壳：</p>
+
+    <pre><code>public Object getSingleton(String beanName) {
+    return getSingleton(beanName, true);      // 默认允许「提前引用」
+}</code></pre>
+
+    <p>其二，三级缓存里放的 <code>ObjectFactory</code> 是个只有一个方法的极简接口：</p>
+
+    <pre><code>public interface ObjectFactory&lt;T&gt; {
+    T getObject();
+}</code></pre>
+
+    <p>「把能产出对象的工厂存起来」这件事，就是为循环依赖留的后门——等第 10 篇再细讲。</p>
+
+    <p>还有一个容易看走眼的地方：<code>beforeSingletonCreation</code> 和 <code>afterSingletonCreation</code> 是一对记号。它们往一个叫 <code>singletonsCurrentlyInCreation</code> 的 <code>Set</code> 里加名字 / 删名字——「这个 bean 正在创建中」。这句记号是给「循环依赖」判断用的：只有「正在创建中」的 bean 才会去翻二级、三级缓存。对号入座一下：第一次 <code>getBean</code> 时，它刚被 <code>beforeSingletonCreation</code> 加进这个 Set，所以第 3 步的判断是成立的——只是此时二级、三级里都还什么都没有，最后照样返回 null，于是进入 <code>createBean</code>。</p>
+
+    <h2>五、addSingleton：造好之后，放回一级缓存</h2>
+
+    <p>反过来，一个 bean 造好了之后，要回到这三张表里「落座」：</p>
+
+    <pre><code>@Override
+public void addSingleton(String beanName, Object singletonObject) {
+    // 1. 放进一级缓存/单例池
+    singletonObjects.put(beanName, singletonObject);
+    // 2. 清掉二级、三级里的痕迹
+    earlySingletonObjects.remove(beanName);
+    singletonFactories.remove(beanName);
+}</code></pre>
+
+    <p>成品一旦进了 <code>singletonObjects</code>，二、三级缓存里关于它的痕迹就被清空了。所以一个已经造好的单例，之后每次 <code>getBean</code> 都在第一步命中一级缓存直接返回——既不会再翻二级三级，也不会再进去 <code>createBean</code>。</p>
+
+    <p>把第一次 <code>getBean</code> 的完整进程摆成一列，大概是这样：</p>
+
+    <ol>
+      <li><code>getSingleton("userService")</code>——一级缓存没有，返回 null；</li>
+      <li><code>getBeanDefinition("userService")</code>——从图纸库拿到图纸；</li>
+      <li><code>createBean(beanName, beanDefinition)</code>——造对象（下一篇文章的主题）；</li>
+      <li><code>addSingleton("userService", bean)</code>——放进一级缓存；</li>
+      <li><code>getObjectForBeanInstance(...)</code>——按需换一手，返回。</li>
+    </ol>
+
+    <p>第二次 <code>getBean("userService")</code>，走到第 1 步就命中了一级缓存——后面的 2、3、4 全都不会发生。这就是「先查缓存」的收益：已经做过的事，不再做第二遍。</p>
+
+    <p>这就是「单例」的完整闭环：第一次 <code>getBean</code> 造出来、<code>addSingleton</code> 放进一级缓存；之后每次 <code>getBean</code>，第一站命中、一秒返回。</p>
+
+    <h2>六、查到了就完事了吗：getObjectForBeanInstance</h2>
+
+    <p>代码里还有一句 <code>getObjectForBeanInstance(sharedInstance, beanName)</code>——无论是缓存里拿到的、还是刚 <code>createBean</code> 出来的，返回之前都过了这一手。它是干什么的？</p>
+
+    <p>简单地讲：<strong>如果这个 bean 是一个 <code>FactoryBean</code>，那「交给你」的不该是 <code>FactoryBean</code> 本身，而是它 <code>getObject()</code> 造出来的那个对象</strong>——这一层判断就发生在 <code>getObjectForBeanInstance</code> 里。如果它是个普通 bean，这个方法原样返回；如果是 <code>FactoryBean</code>，就调到它的 <code>getObject()</code>（并且结果也会被缓存）。这个细节在第 9 篇讲「bean 的一生」时还会遇见。</p>
+
+    <p>这里先记住一件事：<code>getBean</code> 的返回值，<strong>不一定</strong>是你缓存里、或者刚造出来的那个「原始对象」——它可能被 <code>FactoryBean</code> 换过一次。</p>
+
+    <h2>七、为什么是「三级」，而不是「一张表」</h2>
+
+    <p>第一次读到这里的人常会问：既然 <code>singletonObjects</code> 放的是成品，那第二张、第三张表是干什么的？如果不需要循环依赖，一张表不就够了？</p>
+
+    <p>答案是：<strong>一张表确实够</strong>——如果你只处理「先造 A，再造 B，A 不依赖 B」这种一条道走到黑的顺序。可是现实里两个 bean 会互相依赖：造 A 的时候发现它要 B，造 B 的时候又发现它要 A。这时 A 还没造完，却已经被「要」了。</p>
+
+    <p>于是有了一个妥协：<strong>一个还没造完的 bean，也能被「提前拿到」</strong>。二级缓存存放的就是这种「提前暴露」的对象；三级缓存存放的是「怎么造出这个提前暴露对象」的工厂。这一篇只需要知道它们的存在——<strong>具体的用法，等到第 10 篇讲循环依赖时再看</strong>。到时候你会发现，那一篇全部的分量，就是在这三张表上做文章。</p>
+
+    <p>还要顺口说一句 <code>allowEarlyReference</code> 这个参数。默认的 <code>getSingleton(beanName)</code> 会传 <code>true</code>——「允许提前引用」；传 false 就只查一级缓存。这个开关就是「要不要为循环依赖开这个口子」的意思。</p>
+
+    <h2>八、为什么把缓存放在 getBean 的第一站</h2>
+
+    <p>还有一个更根本的问题值得想：为什么不是「造完就返回，下次再查」？而是「每次都先查」？</p>
+
+    <p>因为 <code>getBean</code> 的调用频率高得离谱：依赖注入时要查、<code>getBeansOfType</code> 时要查、业务代码里手动 <code>getBean</code> 时也要查……如果每次调用都走「造对象」那条路，同一个单例会被造无数次——这显然不是「单例」。把「先查缓存」放在最前面，是让每一次 <code>getBean</code> 在已经造过的情况下「零成本」返回。</p>
+
+    <p>这也解释了为什么它是「入口」：入口第一件事，就是确认「这件事是不是已经被做过了」。</p>
+
+    <figure>
+      <svg viewBox="0 0 880 250" role="img" aria-label="getBean 的入口：先查缓存，没有再创建">
+        <defs>
+          <marker id="g6" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+        <text x="20" y="26" font-size="13" fill="#2c3e50">getBean 的第一站</text>
+
+        <rect x="20" y="70" width="150" height="50" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="95" y="100" text-anchor="middle" font-size="12" fill="#2c3e50">getBean(name)</text>
+
+        <path d="M170,95 L226,95" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g6)"/>
+
+        <rect x="232" y="70" width="180" height="50" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="322" y="90" text-anchor="middle" font-size="12" fill="#2c3e50">getSingleton(name)</text>
+        <text x="322" y="108" text-anchor="middle" font-size="11" fill="#7f8c8d">先查缓存</text>
+
+        <path d="M412,95 L468,95" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g6)"/>
+        <text x="440" y="86" text-anchor="middle" font-size="11" fill="#7f8c8d">有</text>
+
+        <rect x="474" y="70" width="180" height="50" rx="8" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="564" y="90" text-anchor="middle" font-size="12" fill="#8a5a5a">直接返回</text>
+        <text x="564" y="108" text-anchor="middle" font-size="11" fill="#b06a6a">（不再 createBean）</text>
+
+        <path d="M322,120 L322,176" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#g6)"/>
+        <text x="336" y="152" font-size="11" fill="#7f8c8d">没有</text>
+
+        <rect x="232" y="182" width="360" height="46" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="412" y="211" text-anchor="middle" font-size="12" fill="#2c3e50">getBeanDefinition(name) → createBean(...) → addSingleton(name, bean)</text>
+      </svg>
+      <figcaption>getBean 的第一站是缓存：有就直接给，没有才去造</figcaption>
+    </figure>
+
+    <h2>九、对照真 Spring</h2>
+
+    <p>名字照旧是真的：<code>AbstractBeanFactory.getBean</code>、<code>DefaultSingletonBeanRegistry</code>、<code>getSingleton</code>、<code>singletonObjects</code> / <code>earlySingletonObjects</code> / <code>singletonFactories</code>、<code>addSingleton</code>——在真 Spring 里都能找到。手写版做了两处简化：</p>
+
+    <ul>
+      <li><strong>没有加锁。</strong>真 Spring 的 <code>getSingleton</code> 用 <code>synchronized</code>（单例池的那把锁）做双检锁——手写版在注释里写了「<code>todo 源码中这里加锁了……这里先不用了</code>」；</li>
+      <li><strong>缓存是 HashMap。</strong>真 Spring 用 <code>ConcurrentHashMap</code>——手写版是 <code>HashMap</code>。</li>
+    </ul>
+
+    <p>这两处，我们这一篇先不展开——因为「并发」是一个独立的话题。这一篇只关心「缓存有几层、查的顺序是什么」。</p>
+
+    <h2>十、回头验证一下第 1 篇的那个 false</h2>
+
+    <p>第 1 篇里，我们用 <code>MiniBeanFactory</code> 做过一个实验：</p>
+
+    <pre><code>Object a = factory.getBean("userService");
+Object b = factory.getBean("userService");
+System.out.println(a == b);   // false</code></pre>
+
+    <p>那时候的容器没有缓存，所以 <code>a == b</code> 是 <code>false</code>。这一篇讲完，把这个实验再做一遍——换成 <code>DefaultListableBeanFactory</code>（图纸里 <code>scope</code> 是默认的单例）：同样的两次 <code>getBean</code>，<code>a == b</code> 应该是 <code>true</code>。<strong>两次拿到的是同一个对象</strong>——因为第一次造完就 <code>addSingleton</code> 进了一级缓存，第二次在 <code>getSingleton</code> 就命中了。</p>
+
+    <p>从 <code>false</code> 到 <code>true</code>，中间就隔着这一篇文章讲的那张表。</p>
+
+    <h2>十一、单例缓存的边界：不是所有 bean 都进</h2>
+
+    <p>再看一下图纸上的另一个字段：<code>scope</code>。只有 <code>scope = singleton</code> 的 bean 才走上面这条「查缓存 → 造 → 放缓存」的路。<code>scope = prototype</code> 的 bean：每次 <code>getBean</code> 都是一个新对象，不会存进 <code>singletonObjects</code>。</p>
+
+    <p>也就是说，「<code>getBean</code> 第一站查缓存」这个说法，准确讲是——<strong>对单例 bean 来说，第一站是缓存</strong>。这也是为什么 <code>DefaultSingletonBeanRegistry</code> 这个类名里有个 <code>Singleton</code>：它管的就是单例这一种。</p>
+
+    <p>还有一个 <code>lazyInit</code> 字段。它决定的是「什么时候第一次 <code>getBean</code>」：<code>false</code> 的 bean 在启动时 <code>preInstantiateSingletons</code> 就会被挨个 <code>getBean</code>（于是提前进了缓存）；<code>true</code> 的 bean 要等到第一次有人要它，才轮得到进缓存。两者进缓存之后的逻辑，是一模一样的。</p>
+
+    <h2>十二、怎么亲手验证「第二次没有再造」</h2>
+
+    <p>「第二次 getBean 命中了缓存、没有进 createBean」——光读代码不够过瘾，可以自己验证一下：在 <code>createBean</code> 方法里打一行日志（或者下个断点），然后连调两次 <code>factory.getBean("userService")</code>。你会看到<strong>日志只打了一次</strong>——第二次压根没进 <code>createBean</code>，在 <code>getSingleton</code> 的第一层就命中返回了。</p>
+
+    <p>这个实验做出来，你以后看任何跟「缓存」「单例」有关的源码，心里都会有一个尺子：<strong>「这个对象是每次新造，还是从哪张表里拿的？」</strong></p>
+
+    <h2>十三、一个比喻：取快递的柜子</h2>
+
+    <p>如果一定要打个比方：<code>singletonObjects</code> 像小区的快递柜——每个格子上贴着名字（beanName），格子里的东西就是那件「已经送到」的包裹。你来取件（<code>getBean</code>），先看格子里有没有（<code>getSingleton</code>）：有，拿走；没有，就打电话给商家让发一件（<code>createBean</code>），等它到了再放进格子里（<code>addSingleton</code>）。</p>
+
+    <p>二级、三级缓存，就是「还在路上、但已经告诉你运单号了」的半成品——只服务「互相等着对方先到」这种特殊的场面（循环依赖）。</p>
+
+    <h2>十四、几个常被问的问题</h2>
+
+    <p><strong>为什么不用 <code>static</code> 变量做单例？</strong><code>static</code> 是「一个类一份」，而容器要的是「一个名字一份」——名字来自图纸，不是来自类。而且 <code>static</code> 的东西不归容器管：没法换实现、没法延迟创建、没法统一生命周期。把缓存表放在容器手里，key 是名字，想放什么放什么。</p>
+
+    <p><strong>一级缓存里为什么是 <code>Object</code>，不是 <code>BeanDefinition</code>？</strong>因为 <code>BeanDefinition</code> 是图纸（怎么造），<code>singletonObjects</code> 里是成品（造好的对象）。图纸在 <code>beanDefinitionMap</code> 里，成品在 <code>singletonObjects</code> 里——两张表，各管一段。</p>
+
+    <p><strong><code>scope</code> 是 prototype 的 bean 也走这个缓存吗？</strong>不走。原型 bean 每次 <code>getBean</code> 都是新造一个。这一篇讲的是默认的 <code>singleton</code> 那条线。</p>
+
+    <p><strong><code>getSingleton</code> 每次都执行 <code>beforeSingletonCreation</code> 吗？</strong>是的——哪怕命中了一级缓存。所以「正在创建中」这个记号只在 <code>getSingleton</code> 的调用期间挂着，方法一返回就被摘掉了。它只在「外层正在创建这个 bean、内层又绕回来找它」这种场景里才有意义——那就是循环依赖。</p>
+
+    <p><strong><code>getBean</code> 和 <code>getSingleton</code> 有什么区别？</strong><code>getBean</code> 是对外门面——「给我一个 bean」，会触发创建；<code>getSingleton</code> 只查「单例缓存」，只查不造。名字长得像，但一个负责「给」，一个负责「查」。</p>
+
+    <p><strong>为什么 <code>getSingleton</code> 可以返回 null，而不是抛异常？</strong>因为「缓存里没有」是这个方法最常见的正常结果——它是「查」的语义，查不到就返回 null，由调用方决定下一步。真正「查不到就报错」的是 <code>getBeanDefinition</code>。</p>
+
+    <p><strong>为什么查缓存查的是 <code>singletonObjects</code>，不是 <code>beanDefinitionMap</code>？</strong>因为这两张表回答的是两个问题：<code>beanDefinitionMap</code> 回答「这个 bean 怎么造」，<code>singletonObjects</code> 回答「这个 bean 造过了没」。<code>getBean</code> 先问第二个。</p>
+
+    <p><strong>拿到了 null，后面的 <code>getBeanDefinition</code> 会不会空指针？</strong>不会——<code>getBean</code> 的写法是「<code>getSingleton</code> 返回空就往下走 <code>createBean</code>」，空值是「没缓存」的正常信号，不是错误。真正会抛异常的是 <code>getBeanDefinition</code> 查不到图纸的时候。</p>
+
+    <h2>十五、从调用栈看这一篇在哪</h2>
+
+    <p>把「启动容器 → 造出单例」这条调用栈从上往下写：</p>
+
+    <pre><code>refresh()
+└── finishBeanFactoryInitialization(beanFactory)
+    └── beanFactory.preInstantiateSingletons()
+        └── getBean(beanName)                      ← 本篇入口
+            ├── getSingleton(beanName)             ← 先查缓存（本篇）
+            │   ├── singletonObjects.get(..)       一级
+            │   ├── earlySingletonObjects.get(..)  二级（循环依赖）
+            │   └── singletonFactories.get(..)     三级（循环依赖）
+            ├── getBeanDefinition(beanName)        ← 查图纸
+            ├── createBean(beanName, bd)           ← 造对象（下一篇）
+            └── addSingleton(beanName, bean)       ← 放回一级缓存
+</code></pre>
+
+    <p>这张栈图值得对着看几遍。它把「读取图纸 → 改图纸 → 查缓存 → 造对象 → 放缓存」串成了一条线——前面五篇和这一篇，都在这条线上。</p>
+
+    <h2>十六、这一篇出现过的名字，一张表</h2>
+
+    <table>
+      <thead><tr><th>类 / 方法</th><th>它在这个故事里的角色</th></tr></thead>
+      <tbody>
+        <tr><td><code>AbstractBeanFactory.getBean</code></td><td>入口：先 getSingleton，再 createBean</td></tr>
+        <tr><td><code>DefaultSingletonBeanRegistry</code></td><td>三张缓存表的拥有者（AbstractBeanFactory 的父类）</td></tr>
+        <tr><td><code>singletonObjects</code></td><td>一级：成品</td></tr>
+        <tr><td><code>earlySingletonObjects</code></td><td>二级：提前暴露的半成品</td></tr>
+        <tr><td><code>singletonFactories</code></td><td>三级：能造半成品的工厂</td></tr>
+        <tr><td><code>getSingleton</code> / <code>addSingleton</code></td><td>查缓存 / 放回缓存</td></tr>
+        <tr><td><code>getObjectForBeanInstance</code></td><td>对 FactoryBean 的「换手」处理</td></tr>
+        <tr><td><code>singletonsCurrentlyInCreation</code></td><td>「正在创建中」的记号集合（为循环依赖准备）</td></tr>
+      </tbody>
+    </table>
+
+    <h2>十七、顺带一句：并发怎么办</h2>
+
+    <p>手写版的 <code>getSingleton</code> 没有加锁。单线程下当然没问题；但如果两个线程同时 <code>getBean</code> 同一个还没造过的名字，就可能两个都查不到缓存、两个都去 <code>createBean</code>——那就把「单例」造出两份了。真 Spring 在这里用 <code>synchronized</code> 锁住了单例池，做了双检锁：查缓存是快路径，不进锁；只有真的要造对象时才进锁。</p>
+
+    <p>手写版的注释里写着「<code>todo 源码中这里加锁了……这里先不用了</code>」——它是有意留白，因为「并发」本身值得单独讲。这一篇你只要知道：有这一个待补的口子；</p>
+
+    <h2>十八、读源码时可以按哪几步读</h2>
+
+    <ol>
+      <li>先读 <code>AbstractBeanFactory.getBean(String)</code>——就那几行；</li>
+      <li>再读 <code>DefaultSingletonBeanRegistry.getSingleton</code>——三张表怎么查；</li>
+      <li>最后读 <code>addSingleton</code>——一次 put 两次 remove。</li>
+    </ol>
+
+    <p>三步读完，这一篇讲的主干就在手里了。</p>
+
+    <h2>十九、为什么这一篇几乎没有「造」的代码</h2>
+
+    <p>你可能已经发现：这一篇翻来覆去讲的是 <code>getSingleton</code>、<code>addSingleton</code>、三张 map——<strong>一行「造对象」的代码都没有</strong>。这不是写漏了，恰恰是设计：<code>getBean</code> 这个入口的职责是「先确认有没有」，真正的「造」被交给了 <code>createBean</code>（下一个主题）。入口只做分岔：有就返回，没有就转交。</p>
+
+    <p>这也是读源码时一个很好用的法子：<strong>看一个方法，先问它「在这一步到底做什么、把什么交给下一步」</strong>。这一篇的答案很短：查缓存。剩下的一大坨，都在下一篇里。</p>
+
+    <h2>二十、这一篇的边界</h2>
+
+    <p>这一篇讲了「getBean → 先查缓存 → 命中就返回 / 没命中去 createBean」，以及三张 map 各自的职责。没有讲：二级、三级缓存到底是怎么在循环依赖里用起来的（第 10 篇）、<code>createBean</code> 内部怎么造对象（第 7 篇）、<code>getSingleton</code> 的锁与并发细节（后面）。</p>
+
+    <h2>二十一、读完这一篇，你应该能回答</h2>
+
+    <ul>
+      <li><code>getBean</code> 的第一行在干嘛？为什么不是 <code>createBean</code>？</li>
+      <li>三个 map 的名字与分工：一级 / 二级 / 三级各放什么？</li>
+      <li><code>addSingleton</code> 往一级放成品的同时，为什么要从二、三级里 remove？</li>
+      <li><code>getObjectForBeanInstance</code> 是干嘛的？</li>
+    </ul>
+
+    <p>四个问题能答上，这一篇就过关了。</p>
+
+    <p>顺带补一句：这一篇讲的 <code>getSingleton</code> 只是「单例」这件事的入口；它不负责「怎么造这个对象」——造对象是 <code>createBean</code> 的事，下一篇就讲。你把这一篇理解成「造之前的最后一次确认」，就对了。</p>
+
+    <h2>二十二、为什么 getBean 在 AbstractBeanFactory 上</h2>
+
+    <p>一个常见的疑惑：<code>getBean</code> 为什么不是写在大家最熟悉的 <code>DefaultListableBeanFactory</code> 里，而是在它的爷爷 <code>AbstractBeanFactory</code> 上？因为「拿到名字 → 查缓存 → 没有就造」这个流程，对所有的 BeanFactory 都是同一套——跟「图纸放哪儿、怎么注册」没关系。放到抽象父类上，子类专心去管各自的差异就好了。</p>
+
+    <h2>二十三、三句话带走</h2>
+
+    <ul>
+      <li><code>getBean</code> 的第一站是 <code>getSingleton</code>——<strong>先问有没有</strong>；</li>
+      <li>命中一级缓存就直接返回；没命中才 <code>getBeanDefinition</code> → <code>createBean</code>；</li>
+      <li>造好的单例靠 <code>addSingleton</code> 放进 <code>singletonObjects</code>——<strong>然后才轮到「造不造」</strong>。</li>
+      <li>这一篇没有造对象——「造」是下一篇 <code>createBean</code> 那道工序的事，看完这一篇，「获取」这一半就齐了，剩下的就是「造」。</li>
+    </ul>
+
+    <h2>下一篇</h2>
+
+    <p>缓存没命中，流程就落到了 <code>createBean</code>。下一篇：<code>createBean</code>——Spring 到底是怎么把 bean 造出来的？</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
