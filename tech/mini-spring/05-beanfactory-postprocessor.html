@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BeanFactoryPostProcessor 与占位符——在实例化之前改图纸 - 手写 Spring</title>
+  <meta name="description" content="图纸都加载完了、对象还一个没造——这中间有一道缝：BeanFactoryPostProcessor。它拿到图纸库，可以把所有图纸改一遍；最典型的用法，就是把 XML 里的 ${...} 占位符换成 properties 里的值。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261231b">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../index.html">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>BeanFactoryPostProcessor 与占位符——在实例化之前改图纸</h1>
+    <div class="post-meta">手写 Spring · 第 5 篇</div>
+
+    <div class="takeaway">
+      <p>图纸都加载完了、对象还一个都没造——这中间有一道缝。站在缝里的是一个只有一句话的接口：<code>BeanFactoryPostProcessor</code>。</p>
+      <p>它拿到的是「图纸库」，可以在任何 bean 出生之前，把所有图纸改一遍。最典型的用法，就是把 XML 里的 <code>${...}</code> 占位符，换成 properties 文件里的值。</p>
+    </div>
+
+    <h2>一、上一站：图纸齐了，对象还没有</h2>
+
+    <p>前四篇走完，我们手里有一堆 <code>BeanDefinition</code>：XML 里读出来的有，<code>@Component</code> 扫出来的也有。它们都在同一张 <code>beanDefinitionMap</code> 里，躺得整整齐齐。</p>
+
+    <p>但一个对象都还没有造出来。这时候有一个很自然的问题：<strong>在「图纸已经齐了、对象还没造」的这段时间里，能不能再动一动图纸？</strong></p>
+
+    <p>换个角度想：如果没有这个「改图纸」的位置，占位符这件事就得写进读 XML 的代码里。可是读 XML 的时候，properties 文件还没读呢；而且后面注解 <code>@Value</code> 也要用同一套替换——难道要在两个地方各写一遍？把「替换图纸」这件事单独做成一个后置处理器，两种来源就都能用。</p>
+
+    <p>为什么想动它？一个最常见的场景是这样的：</p>
+
+    <pre><code>&lt;bean id="dataSource" class="com.example.DataSource"&gt;
+    &lt;property name="url" value="${jdbc.url}"/&gt;
+    &lt;property name="username" value="${jdbc.username}"/&gt;
+&lt;/bean&gt;</code></pre>
+
+    <p>XML 里写的 <code>${jdbc.url}</code> 并不是最终的值——它是「占位符」，真实的值在另一个 <code>jdbc.properties</code> 文件里。这个替换必须在 bean 造出来之前做：等对象造好了、属性填完了，再改就晚了。</p>
+
+    <p>这就是 <code>BeanFactoryPostProcessor</code> 登场的时机。</p>
+
+    <h2>二、BeanFactoryPostProcessor：一句话的接口</h2>
+
+    <p>整个接口只有一个方法：</p>
+
+    <pre><code>public interface BeanFactoryPostProcessor {
+
+    void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory)
+            throws BeansException;
+}</code></pre>
+
+    <p>签名里有三个关键词：</p>
+
+    <ul>
+      <li><strong>BeanFactory</strong>：它拿到的是「图纸库」——能 <code>getBeanDefinition(name)</code>、能 <code>getBeanDefinitionNames()</code>；</li>
+      <li><strong>PostProcessor</strong>：它是一个「后置处理器」，但不是处理 bean 的，是处理「图纸」的；</li>
+      <li><strong>postProcessBeanFactory</strong>：方法名直译——「把 beanFactory 处理一下」。处理什么？由实现类说了算。</li>
+    </ul>
+
+    <p>它的时间点，接口的注释里写得清清楚楚：<strong>在所有的 beanDefinition 加载完成后、在 bean 实例化之前</strong>。</p>
+
+    <p>注意到签名里的参数类型没有？不是 <code>BeanFactory</code>，而是 <code>ConfigurableListableBeanFactory</code>。为什么？因为 BFPP 要的不是「取对象」的能力（那是 <code>BeanFactory.getBean</code>），而是「查图纸」的能力——<code>getBeanDefinition</code>、<code>getBeanDefinitionNames</code> 都在这个更宽的接口上。<strong>参数类型本身又是一条注释</strong>：它告诉你「这里我要动的是图纸」。</p>
+
+    <h2>三、它在什么时候被调</h2>
+
+    <p>在 <code>AbstractApplicationContext.refresh()</code> 里，第二件事就是它：</p>
+
+    <pre><code>@Override
+public void refresh() throws BeansException {
+    refreshBeanFactory();                       // 1. 加载图纸
+    ConfigurableListableBeanFactory beanFactory = getBeanFactory();
+
+    beanFactory.addBeanPostProcessor(new ApplicationContextAwareProcessor(this));
+
+    invokeBeanFactoryPostProcessor(beanFactory); // 2. 执行所有 BeanFactoryPostProcessor
+    ...
+    finishBeanFactoryInitialization(beanFactory); // 7. 真正造单例
+}</code></pre>
+
+    <p>再看 <code>invokeBeanFactoryPostProcessor</code> 的实现——很短：</p>
+
+    <pre><code>protected void invokeBeanFactoryPostProcessor(ConfigurableListableBeanFactory beanFactory) {
+    // 1. 先把所有 BeanFactoryPostProcessor 类型的 bean 造出来
+    Map&lt;String, BeanFactoryPostProcessor&gt; map =
+            beanFactory.getBeansOfType(BeanFactoryPostProcessor.class);
+
+    // 2. 再依次调用它们的 postProcessBeanFactory
+    for (BeanFactoryPostProcessor processor : map.values()) {
+        processor.postProcessBeanFactory(beanFactory);
+    }
+}</code></pre>
+
+    <p>注意顺序：先「造出处理器」，再「调用处理器」。也就是说，<code>BeanFactoryPostProcessor</code> 本身也是一个 bean——它也得按图纸造出来。然后它才轮得上去改别的图纸。</p>
+
+    <p>这里顺带回答一个「为什么 <code>getBeansOfType</code> 能顺带把处理器造出来」的问题。回头看第 2 篇的 <code>ListableBeanFactory</code>：<code>getBeansOfType</code> 是它的方法。它的实现是「按类型找图纸 → 逐个 getBean」——所以它既「列」又「造」。这是它有别于 <code>getBean(Class)</code> 的地方：后者要求「唯一匹配」，而 <code>getBeansOfType</code> 是「全都给我」。</p>
+
+    <p>这个时间点离<strong>真正的「造对象」</strong>还远着：<code>refresh()</code> 走到第 7 步的 <code>finishBeanFactoryInitialization</code> 才会把单例挨个造出来。中间还有注册 BeanPostProcessor、初始化事件发布者等好几步——这也是为什么说它「在实例化之前」。</p>
+
+    <h2>四、一个具体的 BeanFactoryPostProcessor：PropertyPlaceholderConfigurer</h2>
+
+    <p>把上面那段 XML 里的 <code>${jdbc.url}</code> 换成 <code>jdbc.properties</code> 里的值——这件事的干活的家伙叫 <code>PropertyPlaceholderConfigurer</code>，它实现的就是 <code>BeanFactoryPostProcessor</code>：</p>
+
+    <pre><code>public class PropertyPlaceholderConfigurer implements BeanFactoryPostProcessor {
+
+    public static final String PLACEHOLDER_PREFIX = "${";
+    public static final String PLACEHOLDER_SUFFIX = "}";
+
+    private String location;      // 属性文件在哪，比如 classpath:jdbc.properties
+
+    @Override
+    public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
+        Properties properties = loadProperties();                 // 1. 读 properties
+        processProperties(beanFactory, properties);               // 2. 替换图纸里的占位符
+        beanFactory.addEmbeddedValueResolver(                    // 3. 注册一个给 @Value 用的解析器
+                new PlaceholderResolvingStringValueResolver(properties));
+    }
+    ...
+}</code></pre>
+
+    <p>三步，一句话就能讲完：读配置文件 → 用配置里的值改图纸 → 把解析器留下来给 <code>@Value</code> 用。下面把三步拆开看。</p>
+
+    <h2>五、第一步：loadProperties</h2>
+
+    <p>就是上一篇见过的「找资源 + 读流」：</p>
+
+    <pre><code>private Properties loadProperties() {
+    try {
+        DefaultResourceLoader resourceLoader = new DefaultResourceLoader();
+        Resource resource = resourceLoader.getResource(location);
+        Properties properties = new Properties();
+        properties.load(resource.getInputStream());
+        return properties;
+    } catch (IOException e) {
+        throw new BeansException("Could not load properties", e);
+    }
+}</code></pre>
+
+    <p>这里又用到了 <code>Resource</code>、<code>ResourceLoader</code>——和第 3 篇 XML 那一路的「找资源」是同一套东西。<code>location</code> 写 <code>classpath:jdbc.properties</code>，就走 classpath；写一个 URL，就去拉它。这套抽象的复用，在这里露了出来。</p>
+
+    <h2>六、第二步：processProperties——遍历所有图纸</h2>
+
+    <pre><code>private void processProperties(ConfigurableListableBeanFactory beanFactory,
+                               Properties properties) {
+    String[] beanDefinitionNames = beanFactory.getBeanDefinitionNames();
+    for (String beanName : beanDefinitionNames) {
+        BeanDefinition beanDefinition = beanFactory.getBeanDefinition(beanName);
+        resolvePropertyValues(beanDefinition, properties);
+    }
+}</code></pre>
+
+    <p>看这个循环：<strong>拿出图纸库里的每一个名字，取到每一张图纸，然后改它</strong>。这就是 <code>BeanFactoryPostProcessor</code> 为什么能「改所有图纸」——它拿到的 <code>beanFactory</code> 上，正好有 <code>getBeanDefinitionNames</code> 和 <code>getBeanDefinition</code> 这两个方法（第 2 篇学的）。</p>
+
+    <p>改哪一部分？<code>propertyValues</code>：</p>
+
+    <pre><code>private void resolvePropertyValues(BeanDefinition beanDefinition,
+                                   Properties properties) {
+    PropertyValues propertyValues = beanDefinition.getPropertyValues();
+    for (PropertyValue propertyValue : propertyValues.getPropertyValues()) {
+        Object value = propertyValue.getValue();
+        if (value instanceof String) {
+            value = resolvePlaceholder((String) value, properties);
+            propertyValues.addPropertyValue(
+                    new PropertyValue(propertyValue.getName(), value));
+        }
+    }
+}</code></pre>
+
+    <p>一层层下去：图纸 → <code>propertyValues</code> → 每一条 <code>PropertyValue</code> 的 <code>value</code>，只要是 <code>String</code>，就过一遍占位符解析。到这里，我们第一次真正「改了一张图纸」。</p>
+
+    <h2>七、resolvePlaceholder：一个很土的替换</h2>
+
+    <pre><code>private String resolvePlaceholder(String value, Properties properties) {
+    String strVal = value;
+    StringBuffer buf = new StringBuffer(strVal);
+    int startIndex = strVal.indexOf(PLACEHOLDER_PREFIX);   // 找 "${"
+    int endIndex = strVal.indexOf(PLACEHOLDER_SUFFIX);     // 找 "}"
+    if (startIndex != -1 && endIndex != -1 && startIndex &lt; endIndex) {
+        String propKey = strVal.substring(startIndex + 2, endIndex);  // 取出 key
+        String propVal = properties.getProperty(propKey);
+        buf.replace(startIndex, endIndex + 1, propVal);               // 换掉
+    }
+    return buf.toString();
+}</code></pre>
+
+    <p>找 <code>${</code>、找 <code>}</code>、把中间那段当成 key、去 properties 里取值、替换。就这样。</p>
+
+    <p>走一个具体的例子。假设 <code>jdbc.properties</code> 里写着：</p>
+
+    <pre><code>jdbc.url=jdbc:mysql://localhost:3306/app
+jdbc.username=root</code></pre>
+
+    <p>XML 里有：</p>
+
+    <pre><code>&lt;bean id="dataSource" class="com.example.DataSource"&gt;
+    &lt;property name="url" value="${jdbc.url}"/&gt;
+    &lt;property name="username" value="${jdbc.username}"/&gt;
+&lt;/bean&gt;</code></pre>
+
+    <p>经过 <code>PropertyPlaceholderConfigurer</code> 之后，这张图纸上两条 <code>PropertyValue</code> 的 value 就变成了真实的 URL 和用户名。等后面真去造 <code>DataSource</code> 的时候，填进去的就是这些真实值。</p>
+
+    <p>这里要老实交代一句：手写版只处理「一个占位符」的情形——代码里有一行注释写着 <code>TODO 仅简单支持一个占位符的格式</code>。真 Spring 会处理多个占位符、嵌套占位符、带默认值的 <code>${key:default}</code> 这些。但骨架就是这三步：<strong>找边界 → 取 key → 换值</strong>。</p>
+
+    <h2>八、第三步：把解析器留下来，给 @Value 用</h2>
+
+    <p>除了改图纸，<code>postProcessBeanFactory</code> 的最后还做了一件事：</p>
+
+    <pre><code>beanFactory.addEmbeddedValueResolver(
+        new PlaceholderResolvingStringValueResolver(properties));</code></pre>
+
+    <p><code>EmbeddedValueResolver</code>（内嵌值解析器）是干什么的？它是给 <code>@Value</code> 用的。<code>@Value("${jdbc.url}")</code> 写在字段上时，容器要把这个字符串解析成真正的值——走的正是这个解析器。它是 <code>PropertyPlaceholderConfigurer</code> 的一个内部类，逻辑就是复用 <code>resolvePlaceholder</code>。</p>
+
+    <p>有意思的是，这个解析器就挂在 <code>AbstractBeanFactory</code> 的一个链表上：</p>
+
+    <pre><code>private final List&lt;StringValueResolver&gt; embeddedValueResolvers = new ArrayList&lt;&gt;();
+
+public void addEmbeddedValueResolver(StringValueResolver valueResolver) {
+    this.embeddedValueResolvers.add(valueResolver);
+}</code></pre>
+
+    <p>所以 <code>@Value</code> 的占位符解析，和 XML 里的占位符解析，用的其实是<strong>同一套替换逻辑</strong>——只是触发点不同：一个在「改图纸」时，一个在「填字段」时（第 11 篇）。这里先把电源插上：注册好解析器，等 <code>@Value</code> 的时候再通电。</p>
+
+    <h2>九、为什么要设计成「处理器」</h2>
+
+    <p>回到那个问题：为什么要有 <code>BeanFactoryPostProcessor</code> 这个接口，而不是在容器里硬编码「读 properties、替换占位符」？</p>
+
+    <p>因为「拿到图纸库、改一改」这件事本身是通用的。占位符只是其中一种玩法。以后你可能想做的还有：把所有标记为某个类的 bean 的 scope 改掉、动态地加几行新图纸、把某个现成的 bean 定义删掉……只要实现对图纸库的操作，就能在「图纸齐了、对象没造」这个时间窗口里做任何事。</p>
+
+    <p>这就是「扩展点」这个词的意思：容器不预先知道你会想改什么，于是留一个「这里可以上手」的位置，让你把自己的一段代码塞进来。<code>BeanFactoryPostProcessor</code> 正是 Spring 在「造对象之前」留的那个位置。</p>
+
+    <p>反过来说，如果容器把「占位符替换」直接写死在 <code>Refresh</code> 的代码里，那你就永远只能用它的那一套。做成扩展点之后，你也可以写一个自己的处理器——不用改 Spring 一行源码。这就是「把可变的部分留给配置、把不变的部分留给框架」。</p>
+
+    <p>说到这里，可能有个疑惑：这跟「依赖注入」有什么关系？关系不大——这一篇改的是<strong>图纸上的值</strong>，还没到「把一个 bean 塞进另一个 bean 的字段」那一步。依赖注入（属性填充）发生在第 8 篇，那时对象已经造出来了。</p>
+
+    <figure>
+      <svg viewBox="0 0 880 220" role="img" aria-label="BeanFactoryPostProcessor 在启动流程中的位置">
+        <defs>
+          <marker id="bf5" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+        <text x="20" y="26" font-size="13" fill="#2c3e50">refresh() 里的位置</text>
+
+        <rect x="20" y="66" width="130" height="50" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="85" y="96" text-anchor="middle" font-size="12" fill="#2c3e50">加载图纸</text>
+
+        <path d="M150,91 L206,91" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#bf5)"/>
+
+        <rect x="212" y="66" width="220" height="50" rx="8" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="322" y="88" text-anchor="middle" font-size="12" fill="#8a5a5a">BeanFactoryPostProcessor</text>
+        <text x="322" y="106" text-anchor="middle" font-size="11" fill="#b06a6a">改图纸（${...} 替换）</text>
+
+        <path d="M432,91 L488,91" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#bf5)"/>
+
+        <rect x="494" y="66" width="170" height="50" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="579" y="88" text-anchor="middle" font-size="12" fill="#2c3e50">BeanPostProcessor</text>
+        <text x="579" y="106" text-anchor="middle" font-size="11" fill="#7f8c8d">注册（还没轮到）</text>
+
+        <path d="M664,91 L720,91" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#bf5)"/>
+
+        <rect x="726" y="66" width="130" height="50" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="791" y="96" text-anchor="middle" font-size="12" fill="#2c3e50">造单例对象</text>
+
+        <text x="20" y="170" font-size="11" fill="#7f8c8d">此刻：所有图纸都在，还没有对象。</text>
+        <text x="20" y="192" font-size="11" fill="#7f8c8d">BFPP 拿到的正是整张图纸库，所以它能改一切图纸。</text>
+      </svg>
+      <figcaption>BeanFactoryPostProcessor 站在「图纸齐了、对象没造」的那一瞬</figcaption>
+    </figure>
+
+    <p>还有一个小问题：<code>PropertyPlaceholderConfigurer</code> 的 <code>location</code> 是怎么来的？——它不是构造参数，是一个有 setter 的属性。所以在 XML 里这样写，它自己也是一个 bean：</p>
+
+    <pre><code>&lt;bean class="com.example.PropertyPlaceholderConfigurer"&gt;
+    &lt;property name="location" value="classpath:jdbc.properties"/&gt;
+&lt;/bean&gt;</code></pre>
+
+    <p>这也解释了一个「先有鸡还是先有蛋」的问题：它自己也是从图纸造出来的——是 <code>invokeBeanFactoryPostProcessor</code> 里那一步 <code>getBeansOfType</code> 把它造出来，然后它才去改别的图纸。它改的图纸里，也包括自己吗？——<code>processProperties</code> 会遍历所有图纸，当然也包括它自己；只不过它自己的 <code>location</code> 没有占位符，替换是个空操作。</p>
+
+    <h2>十、对照真 Spring</h2>
+
+    <p>名字都是真的：<code>BeanFactoryPostProcessor</code>、<code>postProcessBeanFactory</code>、<code>PropertyPlaceholderConfigurer</code>、<code>addEmbeddedValueResolver</code>。真 Spring 里还有两个相关的：</p>
+
+    <ul>
+      <li><strong><code>BeanDefinitionRegistryPostProcessor</code></strong>：<code>BeanFactoryPostProcessor</code> 的子接口，多一个方法，跑得更早——还能「往图纸库里注册新图纸」。比如 <code>@ComponentScan</code> 注解触发的扫描，背后就有 <code>ConfigurationClassPostProcessor</code>——它就是一个 <code>BeanDefinitionRegistryPostProcessor</code>。</li>
+    <li><strong><code>PropertySourcesPlaceholderConfigurer</code></strong>：今天 Spring 里更常用的占位符处理器——我们看的 <code>PropertyPlaceholderConfigurer</code> 是它前身那一代的写法；逻辑一样。</li>
+    </ul>
+
+    <p>还有个细节：真 Spring 的占位符支持 <code>${key:default}</code> 的默认值、多层嵌套、多个占位符并存——手写版只做了其中最土的那一种。写这一篇的目的不是复刻它，而是让您看清「在造对象之前，有一个能改图纸的位置」这件事本身。</p>
+
+    <h2>十一、常被搞混的：BeanFactoryPostProcessor 与 BeanPostProcessor</h2>
+
+    <p>名字只差一个词，但完全不是一回事。这里先把两者的区别摆清楚——因为第 9 篇会讲 <code>BeanPostProcessor</code>，别到时候晕了：</p>
+
+    <table>
+      <thead>
+        <tr><th></th><th>BeanFactoryPostProcessor</th><th>BeanPostProcessor</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>处理的对象</td><td><strong>图纸</strong>（BeanDefinition）</td><td><strong>对象</strong>（bean 实例）</td></tr>
+        <tr><td>什么时候</td><td>造对象<strong>之前</strong></td><td>对象造出来的<strong>前后</strong></td></tr>
+        <tr><td>能干什么</td><td>改图纸：属性值、scope、甚至增删图纸</td><td>改对象：初始化前/后各插一手（AOP、注入都是它）</td></tr>
+        <tr><td>典型例子</td><td>PropertyPlaceholderConfigurer</td><td>AutowiredAnnotationBeanPostProcessor</td></tr>
+      </tbody>
+    </table>
+
+    <p>一句话记：<strong>一个改纸，一个改人</strong>。这也解释了为什么 <code>BeanFactoryPostProcessor</code> 先跑——得先把纸上写的改对，才能照着它造人。</p>
+
+    <h2>十二、几个常被问的问题</h2>
+
+    <p><strong>这个接口的处理器会执行几次？</strong>一般是一次：容器启动，<code>refresh()</code> 里的 <code>invokeBeanFactoryPostProcessor</code> 走一遍。它不是在每次 <code>getBean</code> 时跑的——根本没那时候的事了，因为那时图纸已经定型、对象正在被造。</p>
+
+    <p><strong>它能不能「加」一张新图纸？</strong>手写的这个 <code>BeanFactoryPostProcessor</code> 接口只有 <code>postProcessBeanFactory</code> 一个方法——理论上你可以在里面自己 <code>registerBeanDefinition</code>，但更正式的做法是用 <code>BeanDefinitionRegistryPostProcessor</code>（真 Spring 里的子接口），它能光明正大地往图纸库里注册新图纸。我们这一篇没做它——知道有这个东西就行。</p>
+
+
+    <p><strong>为什么 <code>invokeBeanFactoryPostProcessor</code> 要先 <code>getBeansOfType</code> 把处理器造出来？</strong>因为处理器本身也是一个 bean——它也是从图纸来的。想执行它，就得先把它造出来。用 <code>getBeansOfType</code> 一趟就能把所有「实现了这个接口的 bean」找齐并造好。</p>
+
+    <p><strong>那我写的 <code>BeanFactoryPostProcessor</code> 没生效，可能是什么原因？</strong>最常见的是：没注册成 bean（XML 里没写 <code>&lt;bean&gt;</code>，或者类没被扫描到）。它得先是一张图纸、被造出来，才能被 <code>getBeansOfType</code> 找到。</p>
+
+    <p><strong>占位符和 <code>@Value</code> 用的是同一个解析器吗？</strong>是同一段逻辑（<code>resolvePlaceholder</code>），但不是同一个调用点：XML 的占位符在 <code>processProperties</code> 里改图纸时解析；<code>@Value</code> 则是在后面「填字段」时，从 <code>embeddedValueResolvers</code> 里取出解析器来解析。</p>
+
+    <p><strong>为什么不能等 bean 造好了再替换？</strong>因为「占位符是字段的初值」——它写的就是图纸上的 value。等对象造好、字段填完，那已经是最终的属性值了，改它的成本要高得多。趁图纸还在手里，改它最省事。</p>
+
+    <p><strong><code>PropertyPlaceholderConfigurer</code> 和 <code>PropertySourcesPlaceholderConfigurer</code> 是什么关系？</strong>前后两代。老的那个只认 properties 文件；新的那个能接 Spring 的 <code>Environment</code>（多个 PropertySource 叠加）。手写版只做了老的那一个——就够说明原理了。</p>
+
+    <p><strong>为什么这些处理器都在「造对象之前」跑，而不是每造一个对象前跑一次？</strong>因为它们处理的是「整体的图纸」——比如占位符替换要扫一遍全部图纸。这件事做一次就够了：图纸改好了，再照着它逐个造对象。一句话：BFPP 是「批量处理图纸」，不是「逐个处理对象」——这也是它和 BeanPostProcessor 最大的区别。</p>
+
+    <h2>十三、用这个接口还能干什么</h2>
+
+    <p>占位符只是 <code>BeanFactoryPostProcessor</code> 的一个用法。凡是「在不造对象的前提下、要对图纸做点事」的需求，都能挂在这个点上：</p>
+
+    <ul>
+      <li>把某些 bean 的 <code>scope</code> 改掉（比如测试环境把某几个 prototype 改成 singleton）；</li>
+      <li>把某张图纸的 <code>beanClass</code> 换成子类（一个很土但有效的替换手段）；</li>
+      <li>删掉某个不该有的图纸（<code>getBeanDefinitionNames</code> + 反射调 <code>beanDefinitionMap</code> 的 remove……真 Spring 用的是 <code>removeBeanDefinition</code>）；</li>
+      <li>给图纸补上属性——比如从配置中心拉下来的那些。</li>
+    </ul>
+
+    <p>你会发现，这些「玩法」都有一个共同点：<strong>只在改图纸，绝不在造对象</strong>。这就是这个扩展点的边界，也是它成立的根据。</p>
+
+    <h2>十四、自己写一个 BeanFactoryPostProcessor</h2>
+
+    <p>想体会「改图纸」的能力，可以自己写一个：实现 <code>BeanFactoryPostProcessor</code>，在 <code>postProcessBeanFactory</code> 里遍历全部图纸，把某个 bean 的 scope 从 singleton 改成 prototype，或者把所有 <code>PropertyValue</code> 的值统一加上一个前缀。写两行、跑一下，你就懂了「这个扩展点是干什么用的」。</p>
+
+    <p>把这一篇的时间线再标一遍：<code>refresh</code> → <code>refreshBeanFactory</code>（读图和扫描）→ <strong><code>invokeBeanFactoryPostProcessor</code>（本篇）</strong> → <code>registerBeanPostProcessor</code> → …… → <code>finishBeanFactoryInitialization</code>（造单例）。在这条线上，BFPP 卡在「读图之后、造对象之前」的正中间——它的所有能力、所有限制，都来自这个位置。</p>
+
+    <p>打个比方：BFPP 像是「开工前审图纸」的那个人。图纸还没变成房子，这时候改图纸最便宜——改一个数字，不用拆墙。等房子盖好了（对象造出来了）再想改，就得动结构了。</p>
+
+    <h2>十五、这一篇的源码有多少</h2>
+
+    <p>手写版里这一篇涉及的文件很少：<code>BeanFactoryPostProcessor</code> 一个接口，<code>PropertyPlaceholderConfigurer</code> 一个实现类（一百多行），再加一个 <code>StringValueResolver</code> 的小接口、和一个内部类。加起来两三百行——正好是一个晚上能读完的量。</p>
+
+    <p>如果你想把它和真 Spring 对照着看：真 Spring 的 <code>PropertyPlaceholderConfigurer</code> 在 <code>org.springframework.beans.factory.config</code> 包下；它的后辈 <code>PropertySourcesPlaceholderConfigurer</code> 在 <code>context.support</code> 下。名字稍有差，但都是 <code>BeanFactoryPostProcessor</code> 的实现——这就是「接口比实现长寿」的一个活例子。</p>
+
+    <h2>十六、动手试一下</h2>
+
+    <p>想亲手确认这一篇讲的，可以搭一个小实验：写一个 XML，里面放一个 <code>&lt;bean&gt;</code>，属性值写成 <code>${xxx}</code>；再写一份 properties，配上 <code>xxx=真实值</code>；再在 XML 里把 <code>PropertyPlaceholderConfigurer</code> 这个 bean 也写上。用 <code>XmlBeanDefinitionReader</code> 读完之后，看看 <code>getBeanDefinition("...").getPropertyValues()</code> 里那条 <code>PropertyValue</code>——如果值已经换成真值，说明 BFPP 跑过了。</p>
+
+    <p>再把那个 <code>PropertyPlaceholderConfigurer</code> 的 bean 删掉试试——值会原样留着 <code>${xxx}</code>。这个对照最能说明「谁来改的图纸」。</p>
+
+    <p>一个常见误解：「<code>BeanFactoryPostProcessor</code> 里可以 <code>getBean</code> 吗？」——可以调，但要小心：此时大量图纸尚未处理完，提早把某个 bean 造出来可能让它错过后面该走的流程。真 Spring 对此甚至专门加了一句警告。所以这个位置上，<strong>只动图纸，不动对象</strong>，是一个稳妥的习惯。</p>
+
+    <h2>十七、这一篇的边界</h2>
+
+    <p>这一篇只做了「读取 properties → 替换 <code>${...}</code> → 留下 <code>@Value</code> 的解析器」。没做：<code>${key:default}</code> 默认值、多个参数、嵌套占位符、环境变量/系统属性参与解析；也没做 <code>BeanDefinitionRegistryPostProcessor</code>（能加新图纸的那一代）。</p>
+
+    <h2>十八、读完这一篇，你应该能回答</h2>
+
+    <ul>
+      <li><code>BeanFactoryPostProcessor</code> 在启动流程的哪一步被调用？它比「造对象」早还是晚？</li>
+      <li>它为什么能改到「所有」图纸？靠的是 <code>beanFactory</code> 上的哪两个方法？</li>
+      <li><code>${jdbc.url}</code> 这条占位符，是在哪一步、被谁替换掉的？</li>
+      <li><code>addEmbeddedValueResolver</code> 留下的解析器，后面给谁用？</li>
+    </ul>
+
+    <p>四个问题能答上，并且能讲给别人听，这一篇就过关了。别忘了：<code>BeanFactoryPostProcessor</code> 自己也是一个 bean，它也要先被造出来，才轮得到去改别人的图纸。</p>
+
+    <p>这一篇还有一个名字值得记住：<code>PropertyPlaceholderConfigurer</code>——它把「配置」和「代码」拆开了。XML 里写的是占位符，值放在 properties 里；同一份 XML，换一份 properties 就是另一个环境。这个思路，后面讲 <code>Environment</code>（Boot 那一列）时还会遇到。</p>
+
+    <h2>十九、最后一句</h2>
+
+    <p>这一篇其实就讲了一个「位置」：<code>refresh()</code> 里、读图纸之后、造对象之前，有一个扩展点可以被塞进来。占位符是它最有名的用法，但不是唯一的用法。记住这个位置，比记住 <code>PropertyPlaceholderConfigurer</code> 的名字更重要——以后你看到任何一个 <code>XxxPostProcessor</code>，都可以问一句：它是改图纸的，还是改对象的？</p>
+
+    <h2>下一篇</h2>
+
+    <p>图纸改完了。接下来是「拿到图纸 → 造对象」的正题——从 <code>getBean</code> 的第一行开始。下一篇：<code>getBean</code> 的入口——为什么第一步不是创建，而是先查缓存？</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
