@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>先跑起来——50 行写出一个能 getBean 的容器 - 手写 Spring</title>
+  <meta name="description" content="IoC 容器的最小内核只有三样东西：一张图纸表、一次反射、一个 getBean。50 行跑通最小闭环，再看它离一个完整的 Spring 容器还差哪 19 篇。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261231b">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../index.html">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>先跑起来——50 行写出一个能 getBean 的容器</h1>
+    <div class="post-meta">手写 Spring · 第 1 篇</div>
+
+    <div class="takeaway">
+      <p>一个 IoC 容器的最小内核只有三样东西：<strong>一张「名字 → 怎么造它」的图纸表、一次反射、一个 getBean</strong>。这一篇用 50 行把它跑起来。</p>
+      <p>跑通之后的第一件事不是庆祝，而是问一句：它离一个能用的 Spring 容器，还差哪 19 篇？</p>
+    </div>
+
+    <h2>一、先看没有容器的时候</h2>
+
+    <p>先看一段再普通不过的 Java 代码：</p>
+
+    <pre><code>public class OrderService {
+    private final OrderDao orderDao = new OrderDaoImpl();  // 依赖写死在字段上
+
+    public void submit(Long orderId) {
+        orderDao.save(orderId);
+    }
+}</code></pre>
+
+    <p>这段代码谁都写过，它没有错。但它把三个决定一起绑死在了这个类里：</p>
+
+    <ul>
+      <li><strong>用哪个实现</strong>：<code>new OrderDaoImpl()</code> 写死在字段上。想换一个实现——测试时换个 Mock、运行时换个别的实现——都得回头改 <code>OrderService</code> 的源码；</li>
+      <li><strong>造几个</strong>：<code>OrderService</code> 自己 new 了一个 Dao。每 new 一个 <code>OrderService</code>，后面就跟出一个新的 Dao。有些对象本该全局只有一份（连接池、配置、共享的缓存），在这里根本无从谈起；</li>
+      <li><strong>谁来造</strong>：对象在哪儿诞生，散落在各个类的字段和构造器里。你没有一个统一的入口，能看到「这个系统里一共有哪些对象、每一个是怎么被造出来的」。</li>
+    </ul>
+
+    <p>设想有人问你两个问题：这个系统里一共有哪些对象？它们各自被造了几次？——上面那段代码答不上来。因为「造对象」这件事，压根没有入口。</p>
+
+    <p>举个具体的例子：<code>OrderService</code> 里现在依赖的是 <code>OrderDaoImpl</code>。某天要换成走缓存的 <code>CachedOrderDao</code>，你就得回到 <code>OrderService</code> 的源码里，把 <code>new OrderDaoImpl()</code> 改成 <code>new CachedOrderDao()</code>；再换回来，又得改一次。改得多了，每个类里都会留下一串被注释掉的历史。如果依赖是由容器「送」进来的，<code>OrderService</code> 一个字都不用动——只要告诉容器「这次的 OrderDao 用哪个」。</p>
+
+    <p>IoC 容器要做的第一件事，就是把这三个决定从业务类里拿走，交给一个统一的地方。这就是「控制反转」的字面含义：<strong>被反转的只有一件事——造对象的权力</strong>。业务类不再自己 new 依赖，而是从容器里「要」；容器照着事先写好的说明，来决定造什么、造几个、什么时候造。</p>
+
+    <p>Spring 里那些注解、<code>@Autowired</code>、<code>@Component</code>、AOP、循环依赖……全都是「控制反转」这个决定落地之后，长出来的东西。要看懂它们，绕不开先把最原始的那个内核跑起来。</p>
+
+    <p>顺带说一句：<code>@Autowired</code> 这类注解看上去是「自动」的，其实它只是给容器看的一张纸条——「这个字段的依赖，你帮我填」。真正干活的，还是容器里那套寻找、创建、装配的流程。这一篇先不管注解：先用最笨的方式，把这个流程的骨架搭出来。</p>
+
+    <p>所以这个系列不打算先带大家读源码。先自己写一个小小的——<strong>先跑起来，再谈设计</strong>。</p>
+
+    <p>还要说一句范围：这个系列只顺着一条线走——IoC 容器 + AOP。Spring 全家桶里还有 MVC、WebFlux、数据访问等等，那些另说。我们手写的这份实现只有几千行，目的不是复刻 Spring，而是把它的骨架剥出来：先写一遍最小实现，再对着真源码校一遍。</p>
+
+    <h2>二、最小容器：三样东西</h2>
+
+    <p>把一个 IoC 容器一层层剥掉，剥到最里面，它只需要三样东西：</p>
+
+    <ol>
+      <li><strong>图纸</strong>——一条「怎么造这个对象」的说明。最小版本里，图纸上只写一条信息：这个 bean 用哪个类来造。为了给「图纸」一个名字，我们把它写成一个类——<code>BeanDefinition</code>。将来它能往上挂属性、作用域、初始化方法……但这一步，它只有一个字段；</li>
+      <li><strong>图纸表</strong>——一个按名字索引的字典：<code>名字 → 图纸</code>。用 <code>Map</code>，是因为取对象时要按名字查；</li>
+      <li><strong>getBean</strong>——给一个名字，查表拿到图纸，用反射把对象造出来，返回。</li>
+    </ol>
+
+    <p>这三个角色在真 Spring 里都有对应的名字：</p>
+
+    <table>
+      <thead>
+        <tr><th>角色</th><th>最小版</th><th>真 Spring</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>图纸</td>
+          <td><code>BeanDefinition</code>（只有一个 <code>beanClass</code> 字段）</td>
+          <td><code>BeanDefinition</code>（beanClass、scope、lazyInit、propertyValues、initMethodName、destroyMethodName……）</td>
+        </tr>
+        <tr>
+          <td>图纸表</td>
+          <td><code>MiniBeanFactory.beanDefinitions</code></td>
+          <td><code>DefaultListableBeanFactory.beanDefinitionMap</code></td>
+        </tr>
+        <tr>
+          <td>取对象</td>
+          <td><code>MiniBeanFactory.getBean</code></td>
+          <td><code>AbstractBeanFactory.getBean</code> → <code>doGetBean</code></td>
+        </tr>
+        <tr>
+          <td>造对象</td>
+          <td><code>Class.newInstance()</code></td>
+          <td><code>createBeanInstance()</code>（InstantiationStrategy：JDK 反射 / CGLIB）</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>名字不是随便起的：<code>BeanDefinition</code>、<code>BeanFactory</code>、<code>getBean</code> 这几个词，等你回头去读真 Spring 源码时，会看到一模一样的东西。我们只是先走一遍最简版本——带着这个模型去看源码，每读到一个类都能问一句：它在最小模型里，是哪一步？</p>
+
+    <h2>三、写这 50 行</h2>
+
+    <p>下面是完整的最小实现。一个文件，零依赖：</p>
+
+    <pre><code>import java.util.HashMap;
+import java.util.Map;
+
+/** 图纸：只记一件事——这个 bean 用哪个类来造 */
+class BeanDefinition {
+    private final Class&lt;?&gt; beanClass;
+
+    BeanDefinition(Class&lt;?&gt; beanClass) {
+        this.beanClass = beanClass;
+    }
+
+    Class&lt;?&gt; getBeanClass() {
+        return beanClass;
+    }
+}
+
+public class MiniBeanFactory {
+
+    // 图纸表：bean 名 -> 怎么造它
+    private final Map&lt;String, BeanDefinition&gt; beanDefinitions = new HashMap&lt;&gt;();
+
+    public void registerBeanDefinition(String name, BeanDefinition definition) {
+        beanDefinitions.put(name, definition);
+    }
+
+    public Object getBean(String name) {
+        BeanDefinition definition = beanDefinitions.get(name);
+        if (definition == null) {
+            throw new IllegalArgumentException("No bean named '" + name + "'");
+        }
+        try {
+            // 反射：照着图纸上的类，造一个对象出来
+            return definition.getBeanClass().getDeclaredConstructor().newInstance();
+        } catch (Exception e) {
+            throw new RuntimeException("Create bean failed: " + name, e);
+        }
+    }
+
+    public static void main(String[] args) {
+        MiniBeanFactory factory = new MiniBeanFactory();
+        factory.registerBeanDefinition("userDao", new BeanDefinition(UserDao.class));
+        factory.registerBeanDefinition("userService", new BeanDefinition(UserService.class));
+
+        UserService service = (UserService) factory.getBean("userService");
+        System.out.println(service.hello());
+    }
+}
+
+// 两个演示用的 bean（无参构造、没有依赖）
+class UserDao { }
+
+class UserService {
+    String hello() {
+        return "hello from MiniBeanFactory";
+    }
+}</code></pre>
+
+    <p>把代码拆成三块看：</p>
+
+    <ul>
+      <li><code>BeanDefinition</code>：只有 <code>beanClass</code> 一个字段。注意它是<strong>图纸，不是对象</strong>——它只描述「怎么造」，不承载「造出来的东西」；</li>
+      <li><code>beanDefinitions</code>：一张 <code>Map&lt;String, BeanDefinition&gt;</code>。<code>registerBeanDefinition</code> 就是往表里 put 一张图纸——「名字叫 userService 的 bean，用 UserService 这个类来造」；</li>
+      <li><code>getBean(name)</code>：按名字查表 → 判空 → <code>getDeclaredConstructor().newInstance()</code> 反射造对象 → 返回。整个方法，就这三步。</li>
+    </ul>
+
+    <p>这里有一个细节值得说：为什么图纸是一个类（<code>BeanDefinition</code>），而不是直接把 <code>Class</code> 放进 Map 里？——因为「怎么造」这件事，将来不止「用哪个类」一条信息。作用域是不是单例、要不要懒加载、有哪些属性要填、有没有初始化方法……每多一条，就往图纸上多一个字段。<code>BeanDefinition</code> 这个类本身，就是为「以后会多出来的信息」预留的位置。最小版里它只有一个 <code>beanClass</code> 字段，也正是为了让「其它字段是后面加进去的」这件事显得清楚。</p>
+
+    <p>再补一句代码上的小事：<code>beanDefinitions</code> 这里用的是 <code>HashMap</code>，没有考虑并发；<code>registerBeanDefinition</code> 也没有检查重名。这些都不重要——我们写的是「最小模型」，不是「生产版本」。等到真要讨论这些，说明前面的功能已经成立；现在先把模型立起来。</p>
+
+    <p>有一个小地方值得说一句：这里没用 <code>Class.newInstance()</code>，而是 <code>getDeclaredConstructor().newInstance()</code>。因为前者从 JDK 9 起就被标成了过时 API，后者包住了受检异常，出错时还能说清是哪个 bean 创建失败。</p>
+
+    <p>跑起来：</p>
+
+    <pre><code>$ javac MiniBeanFactory.java
+$ java MiniBeanFactory
+hello from MiniBeanFactory</code></pre>
+
+    <p>这就是一个 IoC 容器。它只有 50 来行，能把「造对象」这件事从业务类里拿出来，而且它是真的在跑。</p>
+
+    <p>不过先别急着高兴，我们立刻做一个小验证——两次 getBean，拿到的是同一个对象吗？</p>
+
+    <pre><code>Object a = factory.getBean("userService");
+Object b = factory.getBean("userService");
+System.out.println(a == b);   // false</code></pre>
+
+    <p>答案是 <code>false</code>。这不是 bug，而是这个最小版本最直白的缺口：<strong>每次 getBean，都重新 new 了一个</strong>。</p>
+
+    <p>这个 <code>false</code> 把一件事点得很透：现在的「容器」只是「按图纸造一个新的工厂」，连「同一个名字对应同一个对象」这种最基本的心智模型都还没有建立。</p>
+
+    <figure>
+      <svg viewBox="0 0 880 240" role="img" aria-label="最小 IoC 容器的结构：图纸表经 getBean 反射造出对象">
+        <defs>
+          <marker id="ms1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#9aa4b2"/>
+          </marker>
+        </defs>
+
+        <text x="20" y="26" font-size="13" fill="#2c3e50">最小容器：一张图纸表 + 一次反射</text>
+
+        <rect x="20" y="48" width="330" height="140" rx="8" fill="#f2f4ff" stroke="#667eea"/>
+        <text x="40" y="76" font-size="13" font-weight="600" fill="#2c3e50">beanDefinitions（图纸表）</text>
+        <text x="40" y="104" font-size="12" fill="#2c3e50">"userDao" → BeanDefinition(UserDao.class)</text>
+        <text x="40" y="128" font-size="12" fill="#2c3e50">"userService" → BeanDefinition(UserService.class)</text>
+        <text x="40" y="160" font-size="11" fill="#7f8c8d">Map&lt;String, BeanDefinition&gt;</text>
+
+        <path d="M350,118 L410,118" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ms1)"/>
+
+        <rect x="416" y="48" width="250" height="140" rx="8" fill="#eef7f1" stroke="#3f9a63"/>
+        <text x="436" y="76" font-size="13" font-weight="600" fill="#2c3e50">getBean("userService")</text>
+        <text x="436" y="104" font-size="12" fill="#2c3e50">1. 查表 → 拿到图纸</text>
+        <text x="436" y="128" font-size="12" fill="#2c3e50">2. Class.newInstance() 反射</text>
+        <text x="436" y="152" font-size="12" fill="#2c3e50">3. 返回对象</text>
+
+        <path d="M666,118 L726,118" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#ms1)"/>
+
+        <rect x="732" y="70" width="128" height="96" rx="8" fill="#fdf3f3" stroke="#d98b8b"/>
+        <text x="796" y="112" text-anchor="middle" font-size="13" fill="#8a5a5a">UserService</text>
+        <text x="796" y="134" text-anchor="middle" font-size="11" fill="#b06a6a">对象</text>
+
+        <text x="520" y="212" text-anchor="middle" font-size="11" fill="#7f8c8d">查表 → 反射 → 返回：getBean 的全部动作</text>
+      </svg>
+      <figcaption>最小容器的三样东西：图纸表、反射、getBean</figcaption>
+    </figure>
+
+    <p>还记得开头那段 <code>new OrderDaoImpl()</code> 的代码吗？把依赖的创建搬进容器之后，<code>OrderService</code> 里那行 <code>new</code> 就不必自己写了——不过「怎么把依赖塞进去」，这 50 行同样还回答不了。</p>
+
+    <p>到这一步，这个最小容器至少让「对象」有了统一入口：统一登记（<code>registerBeanDefinition</code>）、统一创建（反射）、统一取用（<code>getBean</code>）。这三件事立住了，才轮得到后面去讨论「造几次」「怎么把依赖填进去」。</p>
+
+    <h2>四、跑通之后，立刻能看见的缺口</h2>
+
+    <p>别急着往下加功能。先盯着这 50 行，一条一条问：它哪儿不够用？</p>
+
+    <table>
+      <thead>
+        <tr><th>现在是这样</th><th>会出什么事</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>每次 getBean 都 <code>newInstance()</code></td><td>两次 getBean 拿到的不是同一个对象</td></tr>
+        <tr><td>只能造无参构造的 bean</td><td>构造器要参数、要依赖，就造不出来</td></tr>
+        <tr><td>依赖只能写死在字段里</td><td>想把另一个 bean 塞进来，没有入口</td></tr>
+        <tr><td>bean 只能手写 register</td><td>不会读 XML，也不会扫 <code>@Component</code></td></tr>
+        <tr><td>造对象前不能改图纸</td><td>占位符这类「先改再产」的活没地方干</td></tr>
+        <tr><td>造对象时不能插手</td><td>生命周期回调、注解注入、AOP 代理都没地方挂</td></tr>
+        <tr><td>没有 init / destroy</td><td>该开的资源没人开，该关的没人关</td></tr>
+        <tr><td>没有处理循环依赖</td><td>A 依赖 B、B 依赖 A 时，谁先造不知道</td></tr>
+        <tr><td>没有类型转换</td><td>一个 <code>"10"</code> 塞不进 <code>int</code> 字段</td></tr>
+        <tr><td>没有启动与关闭的流程</td><td>不知道什么时候初始化、什么时候销毁、什么时候算「启动完了」</td></tr>
+      </tbody>
+    </table>
+
+    <p>逐条往下想，其实每一行都是一个设计问题的起点：</p>
+
+    <p>你先别把它们当成十个并列的待办。它们其实有先后关系：没有缓存，就谈不上循环依赖里「提前暴露」的那一步；没有 <code>BeanPostProcessor</code>，AOP 的代理也没地方挂。</p>
+
+    <p><strong>每次 getBean 都 new。</strong>两个地方各 getBean 了一次 <code>userService</code>，拿到的是两个不同的对象。那要不要「只造一次」？如果只造一次，造好的对象存在哪？第一次 getBean 时放进去，还是容器启动时就全造好？——「单例缓存」这条线，就是从这里长出来的。</p>
+
+    <p><strong>依赖怎么办。</strong><code>OrderService</code> 现在还是自己 new Dao 的。想做到「造 service 的时候，把另一个 bean 塞进它的字段」，就需要在造对象之后，再多一个「把属性值填进去」的步骤。这一步在 Spring 里叫 <code>populateBean</code>。</p>
+
+    <p><strong>图纸从哪来。</strong>现在每张图纸都要手写 <code>registerBeanDefinition</code>。真实项目里，bean 是用 XML 或注解声明的——所以得有一个「把 XML / 注解读成 BeanDefinition」的入口，这就是 reader 和 scanner 要做的事。</p>
+
+    <p><strong>造之前想改图纸。</strong>假设图纸上写着 <code>${db.url}</code>，得在对象造出来之前先把这个占位符换掉。这就要在「看图纸」和「造对象」之间留一个「改图纸」的口子——<code>BeanFactoryPostProcessor</code> 站的位置，就是这里。</p>
+
+    <p><strong>造对象时想插一手。</strong>一个 bean 造出来，可能要初始化，可能要注入，可能要被包成代理（AOP）……这些都得在对象诞生的前后插一手。这个位置叫 <code>BeanPostProcessor</code>，后面一半的扩展点都从它出发。</p>
+
+    <p><strong>初始化与销毁、循环依赖、类型转换、启停流程。</strong>同样是各自独立、又互相关联的缺口：init / destroy 要等生命周期成型才挂得上；循环依赖要等缓存和提前暴露都在位才会出现；类型转换是把字符串变成字段值的那道工序；启停流程则要回答「一次启动，这些步骤的先后顺序是什么」。</p>
+
+    <p>这十条缺口，就是这个系列接下来 19 篇的目录——每一篇只补其中一块，而且每一块都长在这个最小模型的骨头上。</p>
+
+    <h2>五、这个最小模型立住了什么</h2>
+
+    <p>回头看，这 50 行最值钱的地方不是代码，而是它把一件看起来神秘的事，还原成了两个动作：</p>
+
+    <ul>
+      <li><strong>查表</strong>——把「名字」翻译成「怎么造它」；</li>
+      <li><strong>反射</strong>——按图纸把对象造出来。</li>
+    </ul>
+
+    <p>带着这两个动作再去看 Spring，会发现它没有魔法：多出来的东西，都是围着那条路径开出来的缝。</p>
+
+    <p>换句话说，把「查表 → 反射 → 返回」这一条链记牢，后面遇到的所有新名词，都能在这条链上找到它的挂靠点。这个系列也不会每篇都从零写一个新容器——它会一直在这一篇的 <code>MiniBeanFactory</code> 上长出新的部分。</p>
+
+    <ul>
+      <li>造之前改图纸 → <code>BeanFactoryPostProcessor</code>；</li>
+      <li>造之前 / 之后插手 → <code>BeanPostProcessor</code>；</li>
+      <li>返回之前把对象换一个 → AOP 代理；</li>
+      <li>造一次就存起来 → 单例缓存；</li>
+      <li>把依赖填进字段 → 属性填充。</li>
+    </ul>
+
+    <p>这也是为什么这个系列要先写 50 行、而不是先讲注解：有了一个能对照的最小模型，每读到一个 Spring 的类，都可以问一句——它在最小模型里，是哪一步？答得上来，这个类就落位了；答不上来，说明还缺一块。</p>
+
+    <p>后面 19 篇，就是一块一块把这个模型补完整。</p>
+
+    <p>还有一句关于「读法」：这个最小模型里没有出现任何一个 Spring 的注解，也没有反射之外的技巧。这恰好说明——Spring 那些看起来复杂的东西，不是「容器」本身的门槛，而是后面一个个具体问题逼出来的解法。所以读 Spring 的顺序，也许不是按它现在的结构去背，而是顺着问题走：一个需求来了，开一个口子；一个新口子，又派生出一批类。</p>
+
+    <h2>六、三个容易混淆的地方</h2>
+
+    <p>写到这里，有三组概念值得先分开，否则后面容易越读越乱：</p>
+
+    <p><strong>IoC 不等于依赖注入。</strong>IoC 是一个更宽的说法：把控制权交出去。依赖注入（DI）只是 IoC 的一种做法——依赖不从类里 new，而是从外面送进来。这 50 行没有注入任何一个依赖，但它已经是一个 IoC 容器了。</p>
+
+    <p><strong>BeanDefinition 不是 bean。</strong>图纸和造出来的东西，是两回事。图纸放在表里，它不会被调用；被调用的是它造出来的那个对象。这一点在后面看到「<code>BeanDefinition</code> 上有 <code>getBeanClass()</code>，而业务方法在造出来的 bean 上」时会更直观。</p>
+
+    <p><strong>容器并不神秘。</strong>「Spring 的容器」听上去像一个大工程，但它的最底下就是这一张 Map 和一次反射。它「大」，是因为对着上面列出来的那十条缺口，每一条都给出了完整的答案；不是因为它生来就该是一个庞然大物。</p>
+
+    <h2>七、读完这一篇，你应该能回答</h2>
+
+    <ul>
+      <li><code>getBean</code> 一共做了哪两件事？——<strong>查表 + 反射</strong>。</li>
+      <li>为什么图纸要是一个类，而不是直接把 <code>Class</code> 放进 Map？——因为「怎么造」不止「用哪个类」一条信息，<code>BeanDefinition</code> 是给将来多出来的字段留的位置。</li>
+      <li>这 50 行还缺什么？——至少十处：单例缓存、依赖填充、XML / 注解入口、造前改图纸、造时插手、init / destroy、循环依赖、类型转换、启停流程……</li>
+    </ul>
+
+    <p>如果你之后读到 Spring 源码里一个又长又绕的类，先别急着背它。先问：它对应的是上面那张缺口表里的哪一行？它是在「查表 → 反射 → 返回」这条路径的哪个位置开的口子？想清楚位置，再看细节，顺序才对。</p>
+
+    <p>所以读这个系列，关键不是记住每一个类的名字，而是记住：它补的是哪一条缺口、坐在 <code>getBean</code> 路径的哪一个位置。</p>
+
+    <p>一句话收尾：一个 IoC 容器 = 一张图纸表 + 一次反射 + 一个 getBean。这 50 行你已经写出来了。从下一篇开始，往这张表上「加字段」、往 getBean 这条路上「开缝」，一步步把它变成 Spring。</p>
+
+    <h2>八、这一篇的边界</h2>
+
+    <p>标一下这一篇没写的：单例缓存、依赖注入、生命周期、XML 与注解、AOP、循环依赖、类型转换、事件、关闭流程——一个都没有。它只做到「能 getBean 取出一个对象」。这正是下一篇要接着走的原因。</p>
+
+    <h2>九、怎么读这个系列</h2>
+
+    <p>最后交代一下这个系列的读法。每一篇大体按同一个节奏：<strong>先看效果 → 再拆源码 → 最后标边界</strong>。效果就是上面那种「跑一下给你看」的小例子；拆源码是逐行对着手写实现看；边界则是说清这一篇「没写什么」——比如这一篇就没写缓存、没写注入。</p>
+
+    <p>建议按顺序读。因为每一篇都会回来用上一篇立住的模型：第二篇会回来用这一篇的 <code>BeanDefinition</code>，第六篇会回来用第二篇的图纸表……跳着读，会一直在问「这是哪一步」。如果只是想查某个点，可以看每篇开头的 takeaway 和结尾的下一篇。</p>
+
+    <p>读这个系列只需要：用过 Spring、知道 <code>@Autowired</code> 是什么。不需要读过 Spring 源码。代码用的是 Java 17 的语法，但没有用到什么冷门写法。</p>
+
+    <p>至于这个手写实现本身——它约 6,000 行、一百来个类，包名和 Spring 的对应关系一分不差：<code>beans.factory</code> 就是 Spring 的 <code>beans.factory</code>，<code>context</code> 就是 <code>context</code>，<code>aop</code> 就是 <code>aop</code>。跟着走完，再看真 Spring 的源码，就是在一个熟悉的街区里找路。</p>
+
+    <h2>下一篇</h2>
+
+    <p>这 50 行里，图纸只是一张 <code>Map&lt;String, Class&gt;</code>，图纸本身也只是个只有 <code>beanClass</code> 的 <code>BeanDefinition</code>。下一篇把这张最小图纸换成正式的 <code>BeanDefinition</code>，再看拿着图纸的 <code>BeanFactory</code>——图纸与保管处。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
