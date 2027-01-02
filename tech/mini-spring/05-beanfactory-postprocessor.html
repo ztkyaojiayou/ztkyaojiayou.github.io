@@ -110,6 +110,8 @@ public void refresh() throws BeansException {
 
     <p>这里顺带回答一个「为什么 <code>getBeansOfType</code> 能顺带把处理器造出来」的问题。回头看第 2 篇的 <code>ListableBeanFactory</code>：<code>getBeansOfType</code> 是它的方法。它的实现是「按类型找图纸 → 逐个 getBean」——所以它既「列」又「造」。这是它有别于 <code>getBean(Class)</code> 的地方：后者要求「唯一匹配」，而 <code>getBeansOfType</code> 是「全都给我」。</p>
 
+    <p>一个小提醒：手写版里 <code>invokeBeanFactoryPostProcessor</code> 是直接 <code>for</code> 一遍 <code>map.values()</code> 的——<code>HashMap</code> 的遍历顺序没有保证。也就是说，如果你写了两个 <code>BeanFactoryPostProcessor</code> 且它们之间有依赖，手写版不保证谁先跑。真 Spring 会用 <code>PriorityOrdered</code> / <code>Ordered</code> 接口来给处理器排序，我们这一版没做。</p>
+
     <p>这个时间点离<strong>真正的「造对象」</strong>还远着：<code>refresh()</code> 走到第 7 步的 <code>finishBeanFactoryInitialization</code> 才会把单例挨个造出来。中间还有注册 BeanPostProcessor、初始化事件发布者等好几步——这也是为什么说它「在实例化之前」。</p>
 
     <h2>四、一个具体的 BeanFactoryPostProcessor：PropertyPlaceholderConfigurer</h2>
@@ -183,6 +185,18 @@ public void refresh() throws BeansException {
 
     <p>一层层下去：图纸 → <code>propertyValues</code> → 每一条 <code>PropertyValue</code> 的 <code>value</code>，只要是 <code>String</code>，就过一遍占位符解析。到这里，我们第一次真正「改了一张图纸」。</p>
 
+    <p>顺便把这两个类的形状摆出来——后面还会一直见到它们：</p>
+
+    <pre><code>PropertyValue                       // 一条属性：name + value
+  ├── name                          // 比如 "url"
+  └── value                         // 字符串，或一个 BeanReference
+
+PropertyValues                      // 一张「属性清单」
+  └── List&lt;PropertyValue&gt; values   // addPropertyValue / getPropertyValues
+</code></pre>
+
+    <p>所以「改图纸的属性」，落到实处就是：从 <code>PropertyValues</code> 里拿出每一条 <code>PropertyValue</code>，看它的 <code>value</code> 是不是字符串，是的话换掉，再放回去。注意这里的「换掉」不是原地改 <code>PropertyValue</code>，而是 <code>addPropertyValue(new PropertyValue(name, 新值))</code>——旧的还在列表里，新的排在后面。真到取值的时候，取的是后面那份（同名覆盖）。这和「属性值是个列表」这个设计是一件事的两种说法。</p>
+
     <h2>七、resolvePlaceholder：一个很土的替换</h2>
 
     <pre><code>private String resolvePlaceholder(String value, Properties properties) {
@@ -214,6 +228,8 @@ jdbc.username=root</code></pre>
 
     <p>经过 <code>PropertyPlaceholderConfigurer</code> 之后，这张图纸上两条 <code>PropertyValue</code> 的 value 就变成了真实的 URL 和用户名。等后面真去造 <code>DataSource</code> 的时候，填进去的就是这些真实值。</p>
 
+    <p>顺带一个小点：因为用的是 <code>indexOf</code> 定位、<code>substring</code> 截 key、<code>replace</code> 换值，所以占位符出现在字符串的中间也照样能换——比如 <code>"jdbc:" + "${host}"</code> 这种拼接出来的值。它只是不支持「同一串里有两个占位符」。</p>
+
     <p>这里要老实交代一句：手写版只处理「一个占位符」的情形——代码里有一行注释写着 <code>TODO 仅简单支持一个占位符的格式</code>。真 Spring 会处理多个占位符、嵌套占位符、带默认值的 <code>${key:default}</code> 这些。但骨架就是这三步：<strong>找边界 → 取 key → 换值</strong>。</p>
 
     <h2>八、第三步：把解析器留下来，给 @Value 用</h2>
@@ -224,6 +240,13 @@ jdbc.username=root</code></pre>
         new PlaceholderResolvingStringValueResolver(properties));</code></pre>
 
     <p><code>EmbeddedValueResolver</code>（内嵌值解析器）是干什么的？它是给 <code>@Value</code> 用的。<code>@Value("${jdbc.url}")</code> 写在字段上时，容器要把这个字符串解析成真正的值——走的正是这个解析器。它是 <code>PropertyPlaceholderConfigurer</code> 的一个内部类，逻辑就是复用 <code>resolvePlaceholder</code>。</p>
+
+    <p>举一个 <code>@Value</code> 的写法：</p>
+
+    <pre><code>@Value("${jdbc.url}")
+private String url;</code></pre>
+
+    <p>这里的 <code>${jdbc.url}</code> 走的就是上面注册的那个解析器。第 11 篇讲 <code>@Autowired</code> / <code>@Value</code> 时，会再回到这里。</p>
 
     <p>有意思的是，这个解析器就挂在 <code>AbstractBeanFactory</code> 的一个链表上：</p>
 
@@ -242,6 +265,8 @@ public void addEmbeddedValueResolver(StringValueResolver valueResolver) {
     <p>因为「拿到图纸库、改一改」这件事本身是通用的。占位符只是其中一种玩法。以后你可能想做的还有：把所有标记为某个类的 bean 的 scope 改掉、动态地加几行新图纸、把某个现成的 bean 定义删掉……只要实现对图纸库的操作，就能在「图纸齐了、对象没造」这个时间窗口里做任何事。</p>
 
     <p>这就是「扩展点」这个词的意思：容器不预先知道你会想改什么，于是留一个「这里可以上手」的位置，让你把自己的一段代码塞进来。<code>BeanFactoryPostProcessor</code> 正是 Spring 在「造对象之前」留的那个位置。</p>
+
+    <p>顺带说一下「PostProcessor」里的 Post：它是「后置」——放在哪之后？放在「读图纸」之后。名字里这个 post，对照的是 <code>XmlBeanDefinitionReader</code> 的「读」；它的另一半含义是：放在「造对象」之前。两个坐标一定，位置就唯一了。</p>
 
     <p>反过来说，如果容器把「占位符替换」直接写死在 <code>Refresh</code> 的代码里，那你就永远只能用它的那一套。做成扩展点之后，你也可以写一个自己的处理器——不用改 Spring 一行源码。这就是「把可变的部分留给配置、把不变的部分留给框架」。</p>
 
@@ -336,6 +361,8 @@ public void addEmbeddedValueResolver(StringValueResolver valueResolver) {
 
     <p><strong><code>PropertyPlaceholderConfigurer</code> 和 <code>PropertySourcesPlaceholderConfigurer</code> 是什么关系？</strong>前后两代。老的那个只认 properties 文件；新的那个能接 Spring 的 <code>Environment</code>（多个 PropertySource 叠加）。手写版只做了老的那一个——就够说明原理了。</p>
 
+    <p><strong>properties 里没有那个 key，会怎样？</strong>手写版这里没有判空：<code>properties.getProperty(propKey)</code> 返回 <code>null</code>，接着 <code>buf.replace(start, end + 1, null)</code> 会抛 <code>NullPointerException</code>。真 Spring 会保留原样、给出明确提示，还可以用 <code>${key:default}</code> 兜底。这是「简化版」的一个坑，知道就好。</p>
+
     <p><strong>为什么这些处理器都在「造对象之前」跑，而不是每造一个对象前跑一次？</strong>因为它们处理的是「整体的图纸」——比如占位符替换要扫一遍全部图纸。这件事做一次就够了：图纸改好了，再照着它逐个造对象。一句话：BFPP 是「批量处理图纸」，不是「逐个处理对象」——这也是它和 BeanPostProcessor 最大的区别。</p>
 
     <h2>十三、用这个接口还能干什么</h2>
@@ -354,6 +381,27 @@ public void addEmbeddedValueResolver(StringValueResolver valueResolver) {
     <h2>十四、自己写一个 BeanFactoryPostProcessor</h2>
 
     <p>想体会「改图纸」的能力，可以自己写一个：实现 <code>BeanFactoryPostProcessor</code>，在 <code>postProcessBeanFactory</code> 里遍历全部图纸，把某个 bean 的 scope 从 singleton 改成 prototype，或者把所有 <code>PropertyValue</code> 的值统一加上一个前缀。写两行、跑一下，你就懂了「这个扩展点是干什么用的」。</p>
+
+    <p>给一段最小的样子：</p>
+
+    <pre><code>public class PrefixPostProcessor implements BeanFactoryPostProcessor {
+
+    @Override
+    public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
+        for (String name : beanFactory.getBeanDefinitionNames()) {
+            BeanDefinition bd = beanFactory.getBeanDefinition(name);
+            bd.getPropertyValues().getPropertyValues().forEach(pv -&gt; {
+                Object v = pv.getValue();
+                if (v instanceof String) {
+                    bd.getPropertyValues().addPropertyValue(
+                        new PropertyValue(pv.getName(), "prefix-" + v));
+                }
+            });
+        }
+    }
+}</code></pre>
+
+    <p>这段代码把每张图纸里的字符串属性都加了个前缀——没什么实际用途，但它把「拿到 beanFactory → 遍历图纸 → 改 PropertyValue」这条路径走了一遍，和 <code>PropertyPlaceholderConfigurer</code> 干的是同一类事。区别只是：它读的不是 properties 文件，而是直接写死了一段规则。</p>
 
     <p>把这一篇的时间线再标一遍：<code>refresh</code> → <code>refreshBeanFactory</code>（读图和扫描）→ <strong><code>invokeBeanFactoryPostProcessor</code>（本篇）</strong> → <code>registerBeanPostProcessor</code> → …… → <code>finishBeanFactoryInitialization</code>（造单例）。在这条线上，BFPP 卡在「读图之后、造对象之前」的正中间——它的所有能力、所有限制，都来自这个位置。</p>
 
@@ -393,6 +441,18 @@ public void addEmbeddedValueResolver(StringValueResolver valueResolver) {
     <h2>十九、最后一句</h2>
 
     <p>这一篇其实就讲了一个「位置」：<code>refresh()</code> 里、读图纸之后、造对象之前，有一个扩展点可以被塞进来。占位符是它最有名的用法，但不是唯一的用法。记住这个位置，比记住 <code>PropertyPlaceholderConfigurer</code> 的名字更重要——以后你看到任何一个 <code>XxxPostProcessor</code>，都可以问一句：它是改图纸的，还是改对象的？</p>
+
+    <h2>十九、把真 Spring 的源码按哪几处读</h2>
+
+    <p>如果你要照着这一篇去读真源码，其实只需要找三处：</p>
+
+    <ol>
+      <li><code>BeanFactoryPostProcessor</code> 这个接口——先看它的注释写了什么时机、什么参数；</li>
+      <li><code>PropertyPlaceholderConfigurer</code>（或它的后辈 <code>PropertySourcesPlaceholderConfigurer</code>）的 <code>postProcessBeanFactory</code>——看它三步做了什么；</li>
+      <li><code>AbstractApplicationContext.invokeBeanFactoryPostProcessors</code>——看它怎么找到这些处理器、按什么顺序调。</li>
+    </ol>
+
+    <p>三处看完，这一篇的内容就串成了真源码。这比「把 Spring 所有类照着念一遍」省力得多。</p>
 
     <h2>下一篇</h2>
 
