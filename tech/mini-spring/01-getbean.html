@@ -345,7 +345,7 @@ System.out.println(a == b);   // false</code></pre>
 
     <p>建议按顺序读。因为每一篇都会回来用上一篇立住的模型：第二篇会回来用这一篇的 <code>BeanDefinition</code>，第六篇会回来用第二篇的图纸表……跳着读，会一直在问「这是哪一步」。如果只是想查某个点，可以看每篇开头的 takeaway 和结尾的下一篇。</p>
 
-    <p>读这个系列只需要：用过 Spring、知道 <code>@Autowired</code> 是什么。不需要读过 Spring 源码。代码用的是 Java 17 的语法，但没有用到什么冷门写法。</p>
+    <p>读这个系列只需要：用过 Spring、知道 <code>@Autowired</code> 是什么。不需要读过 Spring 源码。代码用的是 JDK 8 的语法，没有用到什么冷门写法。</p>
 
     <p>至于这个手写实现本身——它约 6,000 行、一百来个类，包名和 Spring 的对应关系一分不差：<code>beans.factory</code> 就是 Spring 的 <code>beans.factory</code>，<code>context</code> 就是 <code>context</code>，<code>aop</code> 就是 <code>aop</code>。跟着走完，再看真 Spring 的源码，就是在一个熟悉的街区里找路。</p>
 

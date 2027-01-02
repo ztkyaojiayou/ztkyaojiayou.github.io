@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BeanDefinition 与 BeanFactory——图纸与保管处 - 手写 Spring</title>
+  <meta name="description" content="BeanDefinition 是「怎么造一个对象」的图纸，BeanDefinitionRegistry 是图纸库，BeanFactory 是拿着图纸造 bean 的保管处——三个名字讲清 IoC 的最小数据结构。">
+  <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+  <link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../styles/styles.css?v=20261126">
+  <link rel="stylesheet" href="../../styles/blog-style.css?v=20261231b">
+</head>
+<body>
+
+  <!-- ===== 导航栏 ===== -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-logo"><a href="../../index.html">Alex Zou</a></div>
+      <ul class="nav-menu">
+        <li><a href="../../index.html#about">关于我</a></li>
+        <li><a href="../../index.html#skills">技术能力</a></li>
+        <li><a href="../../index.html#works">成功案例</a></li>
+        <li><a href="../index.html">技术文章</a></li>
+        <li><a href="../../index.html#contact">联系咨询</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <article class="post-body">
+
+    <h1>BeanDefinition 与 BeanFactory——图纸与保管处</h1>
+    <div class="post-meta">手写 Spring · 第 2 篇</div>
+
+    <div class="takeaway">
+      <p>上一篇里，图纸是一张 <code>Map&lt;String, Class&gt;</code>。真实 Spring 把它拆成了三样东西：<strong>BeanDefinition（图纸）、BeanDefinitionRegistry（图纸库）、BeanFactory（保管处）</strong>。</p>
+      <p>这一篇不造新东西——只是把上一版的三样东西，换成它们在 Spring 里真正的名字。</p>
+    </div>
+
+    <h2>一、先把三个名字对上号</h2>
+
+    <p>上一篇我们写了一个 50 行的 <code>MiniBeanFactory</code>，里面其实只用到两样东西：一张 <code>Map&lt;String, Class&gt;</code>，一个 <code>getBean</code>。到了真实的 Spring，这两样东西有了很多正式的名字：</p>
+
+    <table>
+      <thead>
+        <tr><th>上一篇写的</th><th>Spring 里的正式名字</th><th>它是什么</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Map 里的那一条记录（名字 → 类）</td>
+          <td><code>BeanDefinition</code></td>
+          <td>一张<strong>图纸</strong>：怎么造这个 bean</td>
+        </tr>
+        <tr>
+          <td>整张 Map</td>
+          <td><code>BeanDefinitionRegistry</code></td>
+          <td><strong>图纸库</strong>：保管全部图纸的地方</td>
+        </tr>
+        <tr>
+          <td><code>MiniBeanFactory</code></td>
+          <td><code>BeanFactory</code> / <code>DefaultListableBeanFactory</code></td>
+          <td><strong>保管处</strong>：拿图纸造对象的工厂</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>三个词，三件事：<strong>图纸（一条记录）→ 图纸库（一张表）→ 保管处（拿图纸造对象的工厂）</strong>。这一篇要讲的就是这三者——图纸上写什么、图纸库有哪几个动作、保管处从哪进门。</p>
+
+    <p>这一篇的读法建议：先认名字，不必急着背每个方法。把「图纸 / 图纸库 / 保管处」这三个词对上号，后面读真 Spring 的源码时，遇到一个长名字也能立刻拆开——它是图纸、是库，还是保管处。</p>
+
+    <p>先记住一句话：<strong><code>BeanDefinition</code> 不是 bean，它是造 bean 的说明书</strong>。后面会反复看到「图纸」与「造出来的对象」被混着说的情况，把这句话放在心里，就不会晕。</p>
+
+    <p>打个比方：<code>BeanDefinition</code> 像一张菜谱（要什么材料、怎么做）；<code>BeanDefinitionRegistry</code> 像放菜谱的抽屉；<code>BeanFactory</code> 像照着菜谱做菜的厨房。菜谱本身不会被吃——被吃的是做出来的菜。</p>
+
+    <p>这三个名字在真 Spring 源码里的位置也值得提前知道：<code>BeanDefinition</code> 在 <code>beans/factory/config</code> 包下；<code>BeanDefinitionRegistry</code> 在 <code>beans/factory/support</code>；<code>BeanFactory</code> 在 <code>beans/factory</code>。我们手写版的目录结构是照着它抄的——以后你打开真源码，按包名就能找到它们。</p>
+
+    <h2>二、BeanDefinition：图纸上写什么</h2>
+
+    <p>上一篇的「图纸」只有一个字段：<code>beanClass</code>。到了正式版，图纸里会写的东西多了一些：</p>
+
+    <pre><code>public class BeanDefinition {
+
+    public static final String SCOPE_SINGLETON = "singleton";
+    public static final String SCOPE_PROTOTYPE = "prototype";
+
+    private Class&lt;?&gt; beanClass;                 // 用哪个类来造
+    private PropertyValues propertyValues;      // 要往对象里填哪些字段
+    private String initMethodName;              // 造好之后调哪个方法
+    private String destroyMethodName;           // 销毁之前调哪个方法
+    private String scope = SCOPE_SINGLETON;     // 单例还是多例
+    private boolean lazyInit = false;           // 要不要延迟到第一次用才造
+
+    // 省略 getter / setter
+}</code></pre>
+
+    <p>一行一行看，这些字段其实就是「造一个对象时会冒出来的问题」：</p>
+
+    <ul>
+      <li><code>beanClass</code>：用哪个类造——上一篇就有；</li>
+      <li><code>scope</code>：单例还是多例？同一个名字每次拿到的，是同一个对象，还是新造一个？</li>
+      <li><code>lazyInit</code>：是一启动就造，还是等到第一次 <code>getBean</code> 才造？</li>
+      <li><code>propertyValues</code>：这个对象造出来之后，哪些字段要填值？填什么？</li>
+      <li><code>initMethodName</code> / <code>destroyMethodName</code>：造好之后、销毁之前，各要调哪个方法？</li>
+    </ul>
+
+    <p>这些字段，这一篇先不解释它们「怎么被用上」——你只要先知道它们<strong>长在图纸上</strong>。后面每讲一块，就是在讲图纸上某一个字段被读的那一步：讲属性填充，会回来看 <code>propertyValues</code>；讲生命周期，会回来看 <code>initMethodName</code>。</p>
+
+    <p>拿 <code>scope</code> 举个例子：同一个 <code>getBean("userService")</code>，如果图纸上的 <code>scope</code> 写的是 <code>singleton</code>，你每次拿到的应该是同一个对象；写的是 <code>prototype</code>，每次 getBean 都该给你一个新的。这个决定记在哪？记在图纸上——而不是记在 getBean 的方法体里。</p>
+
+    <p>另外，<code>BeanDefinition</code> 里还有一个「一个字段管三个字段」的小设计：<code>setScope()</code> 除了给 <code>scope</code> 字符串赋值，还会顺手把 <code>singleton</code> / <code>prototype</code> 两个布尔标记设上。这样读的时候 <code>isSingleton()</code> 就不用每次比字符串了。</p>
+
+    <p>再看 <code>lazyInit</code>：它回答的是「什么时候造」。false 意味着容器一启动就把这个 bean 造好；true 意味着等到第一次 getBean 才造。一个字段，回答一个时机问题。</p>
+
+    <p>还有 <code>propertyValues</code> 和 <code>initMethodName</code>——它们分别对应「造出来之后，字段填什么」和「造好之后，调哪个方法」。你会发现，图纸上的每一个字段，都是后面某一篇要讲的一个问题。<strong>图纸本身就是这个系列的地图</strong>：每多懂一个字段，就多懂一篇。</p>
+
+    <p>再强调一次图纸与成品的关系：<code>BeanDefinition</code> 放在图纸库里，它本身不会被「调用」；真正被调用的是 getBean 之后拿到的那一个对象。图纸能做的，只有「被读」——被解析器读、被工厂读。理解了这一点，后面讲 BeanPostProcessor 时就好懂了：它们改的是图纸、或者改的是造出来的那个对象。</p>
+
+    <p>顺便回答了上一篇留下的那个问题——「为什么图纸要是一个类，而不是直接把 <code>Class</code> 放进 Map？」因为图纸是「怎么造这个 bean」的<strong>全部说明</strong>，不只是「用哪个类」这一条。字段多了，就得有一个自己的类型来装它。</p>
+
+    <h2>三、BeanDefinitionRegistry：图纸库的四个动作</h2>
+
+    <p>图纸库的接口很短，只有四个方法：</p>
+
+    <pre><code>public interface BeanDefinitionRegistry {
+
+    void registerBeanDefinition(String beanName, BeanDefinition beanDefinition);
+
+    BeanDefinition getBeanDefinition(String beanName) throws BeansException;
+
+    boolean containsBeanDefinition(String beanName);
+
+    String[] getBeanDefinitionNames();
+}</code></pre>
+
+    <p>四个动作：<strong>存、取、在不在、列名单</strong>。</p>
+
+    <p>顺便区分两个长得很像的方法：<code>BeanDefinitionRegistry.containsBeanDefinition</code> 问的是「图纸在不在」；<code>BeanFactory.containsBean</code> 问的是「这个 bean 拿得到吗」。前者看的是图纸库，后者看的是工厂——两个问题，分别落在两个接口上。</p>
+
+    <ul>
+      <li><code>registerBeanDefinition</code>：把一张图纸存进来，起一个名字；</li>
+      <li><code>getBeanDefinition</code>：按名字取图纸；取不到就抛异常；</li>
+      <li><code>containsBeanDefinition</code>：问「这个名字在不在」——安静的询问，不抛异常；</li>
+      <li><code>getBeanDefinitionNames</code>：列出库里所有名字。</li>
+    </ul>
+
+    <p>请留意：<strong>这个接口里没有 getBean</strong>。图纸库只管保管图纸，它不负责造对象——那是下一节的事。它就是上一篇那张 Map 的位置。只是现在它有了名字、有了接口：一个只做四件事的「表」。</p>
+
+    <p>还有一个容易忽略的点：它是一个<strong>接口</strong>，不是具体类。真正实现它的是下一节会看到的 <code>DefaultListableBeanFactory</code>。为什么要多这一层接口？因为「保管图纸」这件事，会被很多角色用到：读 XML 的解析器要往里注册图纸，扫注解的扫描器也要往里注册图纸——它们都不需要知道完整的 BeanFactory 长什么样，只要知道「能用 registerBeanDefinition」就够了。</p>
+
+    <h2>四、BeanFactory：保管处的门</h2>
+
+    <p>保管处对外的「门」，是 <code>BeanFactory</code> 这个接口：</p>
+
+    <pre><code>public interface BeanFactory {
+
+    Object getBean(String beanName) throws BeansException;
+
+    &lt;T&gt; T getBean(String name, Class&lt;T&gt; requiredType) throws BeansException;
+
+    &lt;T&gt; T getBean(Class&lt;T&gt; requiredType) throws BeansException;
+
+    boolean containsBean(String name);
+}</code></pre>
+
+    <p>四个方法，三个是 <code>getBean</code> 的重载：按名字取、按名字 + 类型取、按类型取。另一个 <code>containsBean</code>，问「这个 bean 在不在」。</p>
+
+    <p>相比上一篇的 <code>MiniBeanFactory.getBean(String)</code>，这里多了「按类型取」——<code>getBean(Class&lt;T&gt;)</code>。这在后面会很常用：Spring 里很多地方并不知道 bean 叫什么名字，只知道它的类型（比如「给我一个 <code>ConversionService</code>」）。</p>
+
+    <p>还有一层值得看：<code>BeanFactory</code> 这个契约其实很薄——<strong>给我一个名字（或类型），还我一个对象</strong>。至于对象怎么造、造出来放哪、造几次，接口一概不管。那些是实现的事。</p>
+
+    <p>再啰嗦一句名字。<code>BeanFactory</code> 直译是「bean 工厂」。这个「工厂」不是说它用了设计模式里的 Factory 模式；它更像一个「保管处」——手里有一张图纸，你要谁，它照着图纸给你造一个（或把造好的给你）。「Factory」说的是「产出对象」，不是「一种模式」。</p>
+
+    <p>把上一篇的写法，换成这一套名字，大概是这样：</p>
+
+    <pre><code>DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+
+// 造一张图纸，写上类
+BeanDefinition definition = new BeanDefinition(UserService.class);
+factory.registerBeanDefinition("userService", definition);
+
+// 从保管处取出来
+Object bean = factory.getBean("userService");</code></pre>
+
+    <p>还可以试试「两个身份」的用法：</p>
+
+    <pre><code>BeanDefinitionRegistry registry = factory;   // 只当图纸库用
+BeanFactory beanFactory = factory;           // 只当保管处用
+
+registry.registerBeanDefinition("userDao", new BeanDefinition(UserDao.class));
+UserDao dao = (UserDao) beanFactory.getBean("userDao");</code></pre>
+
+    <p>同一个 <code>factory</code>，换一个接口引用，能用的方法就变了——这就是「接口是视角」的意思。</p>
+
+    <p>顺带看一眼这个名字：<code>DefaultListableBeanFactory</code>。把它拆开念：<code>Default</code> 是默认实现，<code>Listable</code> 是「能列出来」（<code>getBeansOfType</code>、<code>getBeanDefinitionNames</code> 这些），<code>BeanFactory</code> 是「造对象的工厂」。一个类名，把它的三个身份都说完了。</p>
+
+    <p>「按类型取」在真 Spring 里有多常用？举两个例子：启动时想把所有实现了某个接口的 bean 都找出来（<code>getBeansOfType</code>），或者某段框架代码只想拿一个 <code>ConversionService</code>（<code>getBean(ConversionService.class)</code>）。这类调用都没有「名字」可用——因为调的人根本不知道你给它起了什么名字。所以 <code>BeanFactory</code> 的三个 <code>getBean</code> 重载里，有两个跟「类型」有关。</p>
+
+    <h2>五、DefaultListableBeanFactory：一个类，两个身份</h2>
+
+    <p>把图纸库和保管处装在一起的，是 <code>DefaultListableBeanFactory</code>：</p>
+
+    <pre><code>public class DefaultListableBeanFactory
+        extends AbstractAutowireCapableBeanFactory
+        implements ConfigurableListableBeanFactory, BeanDefinitionRegistry {
+
+    // 就是上一篇那张 Map——现在它有了正式的名字
+    private final Map&lt;String, BeanDefinition&gt; beanDefinitionMap = new ConcurrentHashMap&lt;&gt;();
+
+    @Override
+    public void registerBeanDefinition(String beanName, BeanDefinition beanDefinition) {
+        beanDefinitionMap.put(beanName, beanDefinition);
+    }
+
+    @Override
+    public BeanDefinition getBeanDefinition(String beanName) {
+        BeanDefinition beanDefinition = beanDefinitionMap.get(beanName);
+        if (beanDefinition == null) {
+            throw new BeansException("当前bean没有被定义：" + beanName);
+        }
+        return beanDefinition;
+    }
+    ...
+}</code></pre>
+
+    <p>看它的 <code>implements</code> 那一行：<code>ConfigurableListableBeanFactory</code>（能 getBean）和 <code>BeanDefinitionRegistry</code>（能存图纸）。<strong>同一个类，两个身份</strong>——左手是图纸库，右手是保管处。</p>
+
+    <p>这也解释了我们平时为什么拿到的总是「同一个家伙」：我们从 <code>BeanDefinitionRegistry</code> 的引用去 <code>registerBeanDefinition</code>，再换成 <code>BeanFactory</code> 的引用去 <code>getBean</code>——其实背后是同一个对象。接口只是「视角」：拿 <code>BeanDefinitionRegistry</code> 的引用，你只能存、取图纸；拿 <code>BeanFactory</code> 的引用，你只能 getBean。</p>
+
+    <p>还有一个小细节：这张表的实现从上一篇的 <code>HashMap</code> 换成了 <code>ConcurrentHashMap</code>——从这一篇开始，「并发」这件事被记在心上了。为什么是它，后面讲到并发时再说。</p>
+
+    <p>再看一眼这个字段的名字：<code>beanDefinitionMap</code>。真 Spring 的 <code>DefaultListableBeanFactory</code> 里也有同名字段——同样的名字、同样的位置。以后读源码看到它，你会想：这不就是那张图纸表。</p>
+
+    <h2>六、为什么接口这么多：BeanFactory 的家族</h2>
+
+    <p>一个 <code>BeanFactory</code> 其实够用——一个 <code>getBean</code> 就是全部。但真 Spring 的接口不止一个：它把不同的能力拆成不同的接口，谁需要什么就用什么。</p>
+
+    <ul>
+      <li><code>BeanFactory</code>——契约的根：<code>getBean</code> / <code>containsBean</code>；</li>
+      <li><code>ListableBeanFactory</code>——能「按类型列一批」：<code>getBeansOfType</code>、<code>getBeanDefinitionNames</code>；</li>
+      <li><code>HierarchicalBeanFactory</code>——能拿到父容器（父子容器，后面讲 MVC 时会用到）；</li>
+      <li><code>ConfigurableBeanFactory</code>——能配置它：<code>addBeanPostProcessor</code>、<code>destroySingletons</code>；</li>
+      <li><code>ConfigurableListableBeanFactory</code>——上面几个的合体，再加上 <code>getBeanDefinition</code>、<code>preInstantiateSingletons</code>；</li>
+      <li><code>BeanDefinitionRegistry</code>——图纸库，和上面几个不是一条继承线，是另一个接口。</li>
+    </ul>
+
+    <p>还有一条没列进去的：<code>AutowireCapableBeanFactory</code>——它让容器能给「在容器外面自己 new 出来的对象」做自动装配（<code>@Autowired</code> 那一篇会再见到它）。这也是接口家族里的一个规律：每一个子接口，都是往 <code>BeanFactory</code> 上加一项特定能力。</p>
+
+    <ul>
+    </ul>
+
+    <pre><code>BeanFactory
+├── ListableBeanFactory ────────────────┐
+└── HierarchicalBeanFactory             │
+        └── ConfigurableBeanFactory ────┤
+                                        ▼
+                    ConfigurableListableBeanFactory
+                                        ▲
+                    DefaultListableBeanFactory
+                                        ▲
+                              BeanDefinitionRegistry</code></pre>
+
+    <p>这些接口的继承关系，现在不用死记。你只要记住一句话：<strong>接口是一份『能做什么』的约定；把不同的约定拆开，是为了让需要的人只看见自己需要的那部分能力</strong>。比如写一个 BeanPostProcessor 的注册逻辑，它只关心 <code>ConfigurableBeanFactory</code>；它不需要知道图纸库长什么样。</p>
+
+    <p>你可能会问：既然一个 <code>BeanFactory</code> 就够用，为什么要拆这么多接口？答案是：<strong>能力被拆开，调用方就能只依赖自己关心的那一部分</strong>。比如一个只在启动时把单例都造出来的组件，它需要的是 <code>preInstantiateSingletons</code>——它拿到的接口就应该是 <code>ConfigurableListableBeanFactory</code>，而不是最底层的 <code>BeanFactory</code>。接口越窄，改动的冲击面越小。</p>
+
+    <p>反过来，对读源码也有个好处：看到某个方法收的是 <code>ConfigurableBeanFactory</code>，就知道它要用到「添加 BeanPostProcessor」这类能力；看到收的是 <code>BeanFactory</code>，就知道它只会 getBean。<strong>参数类型本身就是一条注释</strong>。</p>
+
+    <h2>七、真 Spring 里，也是这些名字</h2>
+
+    <p>这一篇的所有接口名——<code>BeanDefinition</code>、<code>BeanDefinitionRegistry</code>、<code>BeanFactory</code>、<code>DefaultListableBeanFactory</code>、<code>ConfigurableListableBeanFactory</code>——在真 Spring 里都能找到同名同位的对应物。我们手写的这份，只是把它们的最小骨架摆了出来。</p>
+
+    <p>差别主要在「量」：真 Spring 的 <code>BeanDefinition</code> 字段更多（<code>dependsOn</code>、<code>autowireCandidate</code>、<code>primary</code>、<code>abstract</code>……），接口也更多。我们只保留后面讲得到的那几样——多出来的，等用到它的那一篇再补；现在补，只会让你「记住一堆用不上的名字」。</p>
+
+    <p>你之后读到 Spring 源码时，还会看到很多手写版里没有的名字：<code>AbstractBeanFactory</code>、<code>AbstractAutowireCapableBeanFactory</code>……它们就是 <code>DefaultListableBeanFactory</code> 继承链上的父类。别被它们吓到：这一篇里 <code>DefaultListableBeanFactory</code> 的 <code>extends</code> 那一行已经写了它——继承链的每一层，后面讲到对应的事（单例缓存、属性填充）时再一层层剥开。</p>
+
+    <p>还有一个细节：真 Spring 里的 <code>BeanDefinition</code> 是一个接口（<code>AbstractBeanDefinition</code> 等是它的实现），我们这里因为只有一份实现，就简化成了一个类。读真源码时看到 <code>BeanDefinition</code> 是接口，不必奇怪——它只是有多个实现版本而已。</p>
+
+    <h2>八、读接口家族的一个小方法</h2>
+
+    <p>Spring 的接口家族看起来吓人，其实只用一个方法就能读：<strong>从你手上的接口出发，沿着 implements / extends 往上走，每一层只问一句——「这一层多了什么方法？」</strong></p>
+
+    <p>比如：<code>BeanFactory</code> 只有 <code>getBean</code> 和 <code>containsBean</code>；往上一层 <code>ListableBeanFactory</code>，多了两个「列一批」的方法；再往上是 <code>ConfigurableListableBeanFactory</code>，多了「查图纸」「提前造单例」这些只有容器内部才用得上的能力。每多一层，能力多一点，能用它的人也少一点。</p>
+
+    <h2>九、两个常被问的问题</h2>
+
+    <p><strong>为什么 <code>getBeanDefinition</code> 不在 <code>BeanFactory</code> 里？</strong>因为「查图纸」不是「拿对象」这件契约的一部分。<code>BeanFactory</code> 对外只保证一件事：给我名字或类型，我给你对象。能查图纸的 <code>getBeanDefinition</code> 放在更「里面」的接口（<code>ConfigurableListableBeanFactory</code>）和 <code>BeanDefinitionRegistry</code> 上——需要用它的，是容器自己的内部逻辑，不是普通的调用方。</p>
+
+    <p><strong>BeanDefinition 为什么不直接当 bean 用？</strong>因为它只是一份描述，不是一个能干活的实例。它上面没有业务方法；它的作用是被读、被改（比如占位符替换就是改图纸）、被拿来造对象。把「描述」和「实例」分开，才能做到「一份图纸造很多个对象」——<code>prototype</code> 就是靠这个。</p>
+
+    <p>这也解释了一个常见困惑：我明明拿的是 <code>BeanFactory</code>，为什么调用 <code>registerBeanDefinition</code> 会编译不过？因为它不在 <code>BeanFactory</code> 的契约里。要调它，得先把引用换成 <code>BeanDefinitionRegistry</code>——而真实类型 <code>DefaultListableBeanFactory</code> 同时实现了两者。</p>
+
+    <h2>十、这一篇的边界</h2>
+
+    <p>这一篇只认了名字和接口，没有写「一个 bean 怎么被造出来」——<code>getBean</code> 里面到底做了什么，要到第 6 篇、第 7 篇才会展开。这里也没有讲 <code>preInstantiateSingletons</code>（启动时把所有单例造好）是怎么走的。</p>
+
+    <h2>十一、三句话记住这一篇</h2>
+
+    <p>如果只记一句，那就记这一句：<strong>图纸是 BeanDefinition，图纸库是 BeanDefinitionRegistry，保管处是 BeanFactory；三者被 DefaultListableBeanFactory 装进同一个类里。</strong></p>
+
+    <ul>
+      <li><strong>图纸 = BeanDefinition</strong>：不是 bean，是「怎么造 bean」的说明书；字段是后面每一篇的地图；</li>
+      <li><strong>图纸库 = BeanDefinitionRegistry</strong>：只有四个动作——存、取、在不在、列名单；</li>
+      <li><strong>保管处 = BeanFactory</strong>：只有一道门——getBean；<code>DefaultListableBeanFactory</code> 同时是两者。</li>
+    </ul>
+
+    <h2>十二、把上一篇的 50 行换成这一套名字</h2>
+
+    <p>上一篇的 <code>MiniBeanFactory</code> 也不难改写：把 <code>Map&lt;String, Class&gt;</code> 换成 <code>Map&lt;String, BeanDefinition&gt;</code>，把 register / getBean 的方法签名对齐到 <code>BeanDefinitionRegistry</code> 与 <code>BeanFactory</code>。名字换了，做的事没变——这也是这一篇想让你先体会的一点：它没有发明任何新功能，只是把上一篇的 50 行，放进了正式的名字里。</p>
+
+    <p>区别在于：现在「图纸」可以带更多的字段了（scope、lazyInit……），「图纸库」和「保管处」也被拆成两个接口——调用方只拿自己需要的那个接口。功能没变，结构变了；而结构，就是后面所有扩展点能挂上去的前提。</p>
+
+    <p>如果一开始就直接背这些接口，会觉得它们故弄玄虚：一个 getBean 为什么要绕这么多层？但你先写过那 50 行，就知道每一层其实都在回答一个具体的问题——为什么要按类型取、为什么要能列一批、为什么图纸要单独一个类。带着这些问题回去看接口，它们就不像「规定」，更像是「答案」。</p>
+
+    <h2>十二、一个小练习</h2>
+
+    <p>读完这一篇，可以自己动手试一下：写一个测试类，用 <code>DefaultListableBeanFactory</code> 注册 <code>UserService</code>、<code>UserDao</code> 两个 bean，然后分别用 <code>getBean(String)</code> 和 <code>getBean(Class)</code> 各取一次；再把图纸的 <code>scope</code> 设成 <code>prototype</code>，看看两次拿到的是不是同一个对象。这个「是不是同一个」的问题，正是后面讲单例缓存时要回答的。</p>
+
+    <p>顺带说一句 <code>getBean(Class&lt;T&gt;)</code> 的语义：找「唯一匹配」——恰好一个就返回；一个都没有、或者有多个，都会抛异常。手写版照搬了这个行为。</p>
+
+    <p>这一篇的「看懂标准」也只有一个：下次再看到 <code>DefaultListableBeanFactory</code> 这个类名，你能立刻拆出它是谁——一个能 getBean 的 BeanFactory、一个能按类型列一批的 ListableBeanFactory、一个能注册图纸的 BeanDefinitionRegistry。做完这一步，你对「图纸 / 图纸库 / 保管处」三者的关系，就有了一个亲手摸过的印象。</p>
+
+    <h2>下一篇</h2>
+
+    <p>图纸有了，图纸库和保管处也都认了。可是图纸从哪儿来？总不能每次都手写 <code>registerBeanDefinition</code>。下一篇：XML 是怎么被读成 <code>BeanDefinition</code> 的。</p>
+
+    <p>下一篇会看到：XML 里的一行 <code>&lt;bean id="..." class="..."/&gt;</code>，是怎么被 <code>XmlBeanDefinitionReader</code> 读成一张 <code>BeanDefinition</code>，又怎么被塞进图纸库的。</p>
+
+    <p><a href="index.html" class="back-link">← 返回系列目录</a></p>
+
+  </article>
+
+  <!-- ===== 页脚 ===== -->
+  <footer class="footer">
+    <div class="container">
+      <p>&copy; 2026 Alex Zou · 保留所有权利</p>
+    </div>
+  </footer>
+
+</body>
+</html>
